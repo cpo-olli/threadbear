@@ -123,9 +123,6 @@ export function cursorLimits(usage: unknown, planAnswer?: unknown, me?: unknown)
 
 export type CursorReadOptions = { dataDir?: string; env: NodeJS.ProcessEnv; fetch?: typeof fetch; timeoutMs?: number };
 
-// Why a read gave nothing, for the log. A missing key isn't a failure.
-export class CursorUsageError extends Error {}
-
 async function post(f: typeof fetch, url: string, token: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<unknown> {
   const res = await f(url, {
     method: 'POST',
@@ -134,12 +131,12 @@ async function post(f: typeof fetch, url: string, token: string, timeoutMs: numb
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new CursorUsageError(`${new URL(url).pathname} answered HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`${new URL(url).pathname} answered HTTP ${res.status}`);
   return res.json();
 }
 
-// The login's reading, or undefined with no key. Throws CursorUsageError
-// (or a network error) when Cursor can't be read.
+// The login's reading, or undefined with no key. Throws, with why for the
+// log, when Cursor can't be read.
 export async function readCursorUsage(o: CursorReadOptions): Promise<Limits | undefined> {
   const key = cursorApiKey(o.dataDir, o.env);
   if (!key) return undefined;
@@ -147,11 +144,11 @@ export async function readCursorUsage(o: CursorReadOptions): Promise<Limits | un
   const ms = o.timeoutMs ?? CURSOR_REQUEST_MS;
   const exchanged = await post(f, `${CURSOR_API}/auth/exchange_user_api_key`, key, ms);
   const token = isPlainObject(exchanged) && typeof exchanged.accessToken === 'string' ? exchanged.accessToken : '';
-  if (!token) throw new CursorUsageError('the key exchange gave no access token');
+  if (!token) throw new Error('the key exchange gave no access token');
   const rpc = (name: string) => post(f, `${CURSOR_API}/aiserver.v1.DashboardService/${name}`, token, ms, { 'connect-protocol-version': '1', 'x-cursor-client-type': 'cli' });
   // The plan and the email only add to the reading, so either may fail.
   const [usage, plan, me] = await Promise.all([rpc('GetCurrentPeriodUsage'), rpc('GetPlanInfo').catch(() => undefined), rpc('GetMe').catch(() => undefined)]);
   const limits = cursorLimits(usage, plan, me);
-  if (!limits) throw new CursorUsageError("Cursor's usage answer had no share used");
+  if (!limits) throw new Error("Cursor's usage answer had no share used");
   return limits;
 }

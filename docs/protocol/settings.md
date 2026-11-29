@@ -124,30 +124,14 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH).
   `_meta.antigravity.tier.name` ("Google AI Ultra"), sent only with a reading. An answer that doesn't
   read, or no Gemini group (or two), is no reading: nothing is recorded and
   nothing is shown as an error. The login's token is never read.
-- **Cursor's plan usage** (since 29 Nov 2026). Cursor's turns carry no
-  usage reading and its sessions list no usage command, so the runner reads
-  the plan from Cursor's dashboard service, as T3 Code and the CLI's own
-  usage screen do (`runner/src/adapters/acp/cursor-usage.ts`). It needs a
-  Cursor user API key the user makes for Threadbear
-  (cursor.com/dashboard/integrations, User API Keys), saved as
-  `<data dir>/secrets/cursor-api-key`, or `CURSOR_API_KEY` in the runner's
-  environment; the CLI's own login is never read. The key goes to
-  `POST https://api2.cursor.sh/auth/exchange_user_api_key` for an access
-  token, which asks `aiserver.v1.DashboardService/GetCurrentPeriodUsage`,
-  `GetPlanInfo` and `GetMe` (Connect JSON, empty bodies). No process
-  starts. It's read on the same timetable as Gemini's (`LIMITS_POLL_MS`,
-  and 5 seconds after a Cursor turn ends, at most every 2 minutes).
-  `planUsage.totalPercentUsed` (or `includedSpend / limit`) becomes one
-  window on the period `planInfo.includedUsagePeriod` names (`weekly`,
-  `monthly` or `daily`; the billing cycle's length when it names none),
-  resetting at `includedUsageResetsAt` (or `billingCycleEnd`). When
-  `autoPercentUsed` and `apiPercentUsed` are both there they add `<period>
-  Auto` and `<period> API` windows that never decide the login's room
-  (`aside`). `plan` is `planName`, `email` is GetMe's. `blocked` is never
-  set, as Cursor can go on past its included usage (on-demand, Auto). No
-  key is no reading and nothing sent; a refused key or a failed read is
-  logged and no reading. The desktop's Cursor card with no reading says
-  "Needs a Cursor API key".
+- **Cursor's plan usage** (since 29 Nov 2026). Cursor's turns and sessions
+  can't say, so with a Cursor user API key in `<data dir>/secrets/cursor-api-key`
+  (or `CURSOR_API_KEY`) the runner trades it for a token at api2.cursor.sh and
+  asks the dashboard's `GetCurrentPeriodUsage`, `GetPlanInfo` and `GetMe`, on
+  Gemini's timetable, with no process. The included usage is one window on the
+  period Cursor names; Auto and API, when both are given, are `aside`;
+  `blocked` is never set. No key is no reading; the card then says "Needs a
+  Cursor API key" (`runner/src/adapters/acp/cursor-usage.ts` has the rest).
 - **Cards for ACP tools.** Every frame of a tool call (its updates and its
   permission requests) is kept by id for the session, and a call is judged
   on all of them: what it said earlier can't be washed out by a later
