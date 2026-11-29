@@ -5,9 +5,9 @@
 //
 // Threadbear never reads the CLI's own login. It reads a Cursor user API key
 // the user made for it (cursor.com/dashboard/integrations, User API Keys),
-// kept in the runner's secrets folder as `cursor-api-key` (agents can't read
-// that folder: secrets-guard.ts), or CURSOR_API_KEY in the runner's
-// environment. The key is traded for an access token, as `@cursor/sdk` does,
+// kept in the runner's secrets folder as `cursor-api-key`, or CURSOR_API_KEY
+// in the runner's environment. secrets-guard.ts keeps Claude threads without
+// Full access out of that folder; a Full access thread can read it. The key is traded for an access token, as `@cursor/sdk` does,
 // and the token asks three RPCs. Without a key nothing is sent.
 //
 // GetCurrentPeriodUsage, as seen on 29 Nov 2026 (a Super plan; values are
@@ -24,8 +24,9 @@
 // cycle's length when that says nothing). Auto and API are shown as windows
 // of their own only when Cursor reports both, and never decide the login's
 // room. `blocked` is left out: Cursor can carry on past its included usage
-// (on-demand spend, Auto), and a turn that really runs out marks the login
-// as any other's does.
+// (on-demand spend, Auto). A turn that fails with a 402 or an out-of-usage
+// message marks the login as for any ACP agent (connection.ts, outOfUsage);
+// Cursor's own failure hasn't been seen.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UsageWindow, UsageWindowKind } from '../../protocol.ts';
