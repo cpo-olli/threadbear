@@ -1940,7 +1940,7 @@ the login look full.
 
 A Cursor login shows how much of its plan's included usage is used this
 period (weekly or monthly, as Cursor says), read from Cursor every 10 minutes
-and after each Cursor turn. It needs a Cursor API key, as Cursor's CLI
+and after each Cursor turn, with its account's email as its name. It needs a Cursor API key, as Cursor's CLI
 doesn't say: make a User API key at cursor.com/dashboard/integrations, and
 save it in a file named `cursor-api-key` in the `secrets` folder of
 Threadbear's data folder (`~/Library/Application Support/Threadbear/secrets/`
