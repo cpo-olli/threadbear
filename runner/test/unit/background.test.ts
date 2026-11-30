@@ -1,9 +1,10 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
+import { PATIENCE_MS, patiently, unlessStarved } from '../helpers/patience.ts';
 import { asAgent, backgroundPid, inBackground, jobPriority, TASKPOLICY, unwrapped } from '../../src/background.ts';
 import { AcpProcess } from '../../src/adapters/acp/connection.ts';
 import { ACP_AGENTS } from '../../src/adapters/acp/agents.ts';
@@ -133,7 +134,17 @@ function withPriority(p: string): () => void {
 const onMac = process.platform === 'darwin' && fs.existsSync(TASKPOLICY);
 const PRI = 'ps -o pri= -p $$';
 
-test('runCommand: background runs at background priority', { skip: !onMac }, async (t) => {
+// The tests that have a process really run in the background, and so can't
+// tell anything on a Mac where those don't get to run (unlessStarved).
+function inTheBackground(name: string, skip: string | false, fn: (t: TestContext) => Promise<void>): void {
+  test(name, { skip }, async (t) => {
+    const starved = await unlessStarved(() => fn(t));
+    if (starved) t.skip(starved);
+  });
+}
+const noTaskpolicy = onMac ? false : 'needs taskpolicy';
+
+inTheBackground('runCommand: background runs at background priority', noTaskpolicy, async (t) => {
   t.after(withPriority('background'));
   const r = await runCommand(PRI, { cwd: tmpDir(), env: { PATH: '/usr/bin:/bin' }, shell: ['/bin/sh', '-c'], background: true });
   assert.equal(r.ok, true, r.text);
@@ -165,7 +176,7 @@ async function landPriority(command: string): Promise<string> {
   return fs.readFileSync(pri, 'utf8').trim();
 }
 
-test('land: the check runs at background priority when runner.json says so', { skip: !onMac }, async (t) => {
+inTheBackground('land: the check runs at background priority when runner.json says so', noTaskpolicy, async (t) => {
   t.after(withPriority('background'));
   assert.equal(await landPriority(PRI), '4');
 });
@@ -179,7 +190,7 @@ test('land: the check runs niced by default', async (t) => {
   assert.equal(got, Math.min(own + 10, process.platform === 'darwin' ? 20 : 19));
 });
 
-test('runner: a turn hook runs at background priority unless the runner is told otherwise', { skip: !onMac }, async (t) => {
+inTheBackground('runner: a turn hook runs at background priority unless the runner is told otherwise', noTaskpolicy, async (t) => {
   t.after(withPriority('background'));
   const pri = async (backgroundJobs: boolean): Promise<string | undefined> => {
     const root = tmpDir();
@@ -187,7 +198,7 @@ test('runner: a turn hook runs at background priority unless the runner is told 
     fs.mkdirSync(path.join(project, '.git'), { recursive: true });
     fs.mkdirSync(path.join(project, '.threadbear', 'patches'), { recursive: true });
     fs.writeFileSync(path.join(project, '.threadbear', 'patches', 'hooks.ts'), `export default { hooks: [{ title: "Pri", on: "turn.end", run: "${PRI}", tell: "never" }] };\n`);
-    const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 20_000, backgroundJobs });
+    const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: PATIENCE_MS, backgroundJobs });
     const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: project });
     await new Promise((r) => setImmediate(r));
     await h.runner.patchesIdle();
@@ -195,7 +206,7 @@ test('runner: a turn hook runs at background priority unless the runner is told 
     s.init();
     s.result('completed');
     const runs = () => h.events(thread.id).filter((e) => e.type === 'action.run');
-    for (let i = 0; i < 2000 && !runs().length; i++) await new Promise((r) => setTimeout(r, 10));
+    await patiently(() => runs().length > 0);
     return (runs()[0] as { text?: string } | undefined)?.text?.trim();
   };
   assert.equal(await pri(true), '4');
@@ -229,7 +240,7 @@ async function acpPri(lowered: boolean): Promise<string> {
   return fs.readFileSync(out, 'utf8').trim();
 }
 
-test("a thread's ACP agent starts in the background at that job priority; the model list and small jobs as they are", { skip: !onMac ? 'needs taskpolicy' : inBg ? 'this suite is already in the background' : false }, async (t) => {
+inTheBackground("a thread's ACP agent starts in the background at that job priority; the model list and small jobs as they are", noTaskpolicy || (inBg && 'this suite is already in the background'), async (t) => {
   t.after(withPriority('background'));
   assert.equal(await acpPri(true), '4');
   assert.notEqual(await acpPri(false), '4');
@@ -247,7 +258,7 @@ test('Codex starts niced, not in the background, at that job priority', { skip: 
   if (onMac) assert.notEqual(pri, 4);
 });
 
-test('AcpProcess: lowerAfterInit boots out of background during initialize, then enters background (and children inherit it)', { skip: !onMac ? 'needs taskpolicy' : inBg ? 'this suite is already in the background' : false }, async (t) => {
+inTheBackground('AcpProcess: lowerAfterInit boots out of background during initialize, then enters background (and children inherit it)', noTaskpolicy || (inBg && 'this suite is already in the background'), async (t) => {
   t.after(withPriority('background'));
   const { root, registry } = agentRig();
   const bin = path.join(root, 'fake-acp.mjs');

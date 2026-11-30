@@ -483,8 +483,15 @@ cp -R "$source/desktop/scripts/shared-cargo" "$dest/desktop/scripts/"
   // And cargo through the whole chain: this, build-priority's, then the real one, once.
   const log = path.join(h.root, 'cargo.log');
   fs.writeFileSync(path.join(h.bin, 'cargo'), `#!/bin/bash\necho "$(pwd -P) $CARGO_TARGET_DIR $*" >>${JSON.stringify(log)}\n`, { mode: 0o755 });
+  // A stand-in for taskpolicy -b: at real background priority a busy Mac gave
+  // this build no time at all in four minutes (30 Nov).
+  const taskpolicy = path.join(h.bin, 'fake-taskpolicy');
+  const lowered = path.join(h.root, 'lowered.log');
+  fs.writeFileSync(taskpolicy, `#!/bin/bash\necho "$1" >>${JSON.stringify(lowered)}\nshift\nexec "$@"\n`, { mode: 0o755 });
+  Object.assign(env, { THREADBEAR_TASKPOLICY: taskpolicy });
   const built = run('host3', 'bash', '-c', 'cd desktop && cargo build -p x');
   assert.equal(built.status, 0, built.stderr);
+  if (process.platform === 'darwin') assert.equal(fs.readFileSync(lowered, 'utf8'), '-b\n');
   const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
   assert.equal(lines.length, 1, lines.join('\n'));
   assert.match(lines[0], new RegExp(`/shared-1/src/desktop ${h.base}/shared-1/target build -p x$`));

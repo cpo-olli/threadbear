@@ -32,7 +32,8 @@ WRAPPER
     [ "$threadbear_build_tool" != cargo ] || printf 'export THREADBEAR_PERF_BUILD_ACTION="$action"\n'
     printf 'case "$action" in\n  %s) ' "$threadbear_build_actions"
     if [ "$(uname -s)" = Darwin ]; then
-      printf 'exec /usr/sbin/taskpolicy -b %s%q "$@" ;;\n' "$threadbear_build_prefix" "$threadbear_build_real"
+      # THREADBEAR_TASKPOLICY is remote-cache.test.ts's stand-in.
+      printf 'exec %q -b %s%q "$@" ;;\n' "${THREADBEAR_TASKPOLICY:-/usr/sbin/taskpolicy}" "$threadbear_build_prefix" "$threadbear_build_real"
     else
       printf 'exec nice -n 10 %s%q "$@" ;;\n' "$threadbear_build_prefix" "$threadbear_build_real"
     fi
