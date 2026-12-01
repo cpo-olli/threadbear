@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { tmpDir } from '../helpers/fakes.ts';
+import { tmpDir } from '../helpers/tmp.ts';
 import { readToken } from '../../src/config.ts';
 import { RunnerClient } from '../../src/client.ts';
 import { PATIENCE_MS, patiently } from '../helpers/patience.ts';
@@ -93,8 +93,8 @@ test('after ERROR_EXITS restarts in the window the next error is only logged, an
     assert.match(logOf(home), /stopped restarting for uncaught errors/);
     // Still serving: a client connecting now hears the warning after hello.
     const notices: { level: string; message: string }[] = [];
-    // On a busy Mac the runner can fail to look up who connected, and closes
-    // with 4503, which means try again (30 Nov).
+    // On a busy Mac the runner can fail to tell who connected and close with
+    // 4503, which means try again (Crispaul Obana, 30 Nov 2026).
     const end = Date.now() + PATIENCE_MS;
     for (;;) {
       try {

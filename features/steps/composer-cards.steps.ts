@@ -235,19 +235,6 @@ Then('the done card says {string}', async function (this: ThreadbearWorld, words
   await this.until(`"${words}" on the done card`, (d) => cardLines(d)[0] === 'Done' && cardLines(d)[1] === words);
 });
 
-// The done card's Archive menu (the inboxGuess experiment): "Didn't need
-// this", "Glad I saw this" or "Not sure", each of which archives with that answer.
-Then('the Archive menu offers {string}', async function (this: ThreadbearWorld, list: string) {
-  const result = String(await this.app.do({ cmd: 'menu-popover' }));
-  assert.match(result, /shown true/, `no menu showing: ${result}`);
-  const shown = JSON.parse(result.slice(result.indexOf('['))) as string[];
-  assert.deepEqual(shown, list.split(' | '));
-});
-
-When('I pick {string} from the Archive menu', async function (this: ThreadbearWorld, title: string) {
-  await this.app.do({ cmd: 'menu-popover', click: title });
-});
-
 // What the runner got with the archive: the verdict, or "" for none.
 Then('the runner was told I archived {string} as {string}', async function (this: ThreadbearWorld, title: string, verdict: string) {
   type Archived = { threadId?: string; verdict?: string | null };

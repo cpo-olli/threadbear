@@ -161,8 +161,9 @@ test('the real probe sees a process blocked in open', { skip: process.platform !
   const cat = spawn('/bin/cat', [fifo], { stdio: 'ignore' });
   const sleeper = spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
   try {
-    // The probe gives up on a sample or a ps after 30 s, which a busy Mac can
-    // take (30 Nov), and cat may not have got to its open yet: look again.
+    // cat may not have got to its open yet, and on a busy Mac the probe's
+    // sample or ps can give up at 30 s: look again rather than sleep and
+    // hope (Crispaul Obana, 30 Nov 2026).
     const probe = realProbe();
     const end = Date.now() + 2 * PATIENCE_MS;
     let stuck: string | undefined;
@@ -171,7 +172,7 @@ test('the real probe sees a process blocked in open', { skip: process.platform !
     assert.equal(await probe.stuckIn(sleeper.pid!), undefined);
     let procs: Proc[] | undefined;
     while (!procs) {
-      procs = await probe.processes().catch((e) => {
+      procs = await probe.processes().catch((e: { killed?: boolean }) => {
         if (!e.killed || Date.now() > end) throw e;
         return undefined;
       });
