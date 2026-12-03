@@ -126,8 +126,7 @@ Feature: The open card in the composer
 
   # 27 Nov: a plain "Done" read the same whether the check had found nothing
   # or hadn't come back yet, so a clear check now says the thread can go.
-  # The Swift app is frozen, so it stays pending there.
-  @card.done @swift-pending
+  @card.done
   Scenario: A done card says when the thread can be archived
     When I open the thread "Tidy the imports in the uploader"
     And the runner finds nothing left open on "Tidy the imports in the uploader"
