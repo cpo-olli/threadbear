@@ -155,7 +155,7 @@ test('only notes waiting on cef-rs when no bindings are newer than the pin, and 
     clock.advance(14 * DAY_MS);
     // Nothing anyone can do: a quiet note, not a flagged problem.
     assert.equal(check.problem(), undefined);
-    assert.equal(check.note(), `Web runtime: CEF ${PIN.split('+')[0]} is over two weeks behind stable ${next}. Waiting on cef-rs to support ${next}. Chromium's sandbox is off.`);
+    assert.equal(check.note(), `Web runtime: CEF ${PIN.split('+')[0]} is over two weeks behind stable ${next}. Waiting on cef-rs to support ${next}. Chromium's browser process isn't sandboxed.`);
     crates = [...crates, crate(`${major + 1}.0.0+${next}`)];
     await check.check();
     assert.ok(check.problem()!.includes(`Ask your agent to update it to ${next}, the newest cef-rs supports.`));
