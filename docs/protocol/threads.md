@@ -649,19 +649,16 @@ every 5 seconds), and when a thread it started completes a turn or is
 archived. Clients show an unknown `kind` as its `text`.
 
 The Mac app lists them under "Still open" (a `thread` one links
-`thread:<id>`); `scheduled` ones alone go under "Coming back". With none
-left it showed just Done (a "Nothing left open" label beside it was cut on
-9 Nov), but then a clear check looked the same as no check. So since
-27 Nov the GPUI app tells `ends: []` from an absent field. A clear check
-puts "Nothing left to follow up. You can archive this thread." under
-Done and fills Archive in, and a check with only `scheduled` ones does the
-same. With open ones it says how many and the button reads Archive anyway.
-An absent field leaves just Done (`archive_advice` in composer_card.rs).
-The website does the same from the row's `looseEnds` (`web/src/archive-advice.ts`),
-and shows its done card for a clear check even with no follow-ups on it. The phone and the website show them the same way on their done
-cards, from the thread row's `looseEnds` (backend API 73: the summary's
-`ends`, sent only while its card stands, so idle, `needs: "nothing"` and
-not archived; an older backend's row goes without it). Another runner's
+`thread:<id>`); `scheduled` ones alone go under "Coming back". Since 27
+Nov the GPUI app tells `ends: []` from an absent field. With none open
+(scheduled ones aside) it puts "Nothing left to follow up. You can archive
+this thread." under Done and fills Archive in, open ones get a count, and
+no field leaves just Done (`archive_advice` in composer_card.rs). The
+website does the same (`web/src/archive-advice.ts`) and shows its done
+card for a clear check even with no follow-ups. The phone shows them the
+same way, and both read the thread row's `looseEnds` (backend API 73: the
+summary's `ends`, sent only while its card stands, so idle, `needs:
+"nothing"` and not archived; an older backend's row goes without it). Another runner's
 thread on the Mac shows them too (since 12 Nov 2026): the relay reads them
 from that thread's backend row while it's open and puts them on its row in
 `remoteThreads.list`/`.updated` (and a `thread.updated`) as `looseEnds:
