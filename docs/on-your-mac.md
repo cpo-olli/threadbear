@@ -174,7 +174,10 @@ output cannot renew image work. Rejected oversized output imports no images.
   would otherwise ask the Keychain for one: they're protected by your
   account's file permissions); and
   `web-runtime.log`, Chromium's warnings. The download goes through
-  `download/` and is deleted once it's unpacked. Chromium runs inside the
+  `download/` and is deleted once it's unpacked. When an update to the
+  installed app moves the pinned build and an older one was installed
+  here, the app downloads the new build by itself (same checks), then
+  deletes the older one's folder. Chromium runs inside the
   GPUI app's own process, started the first time something needs it, and
   its helpers as child processes of the app (its renderers, GPU and network
   processes), all stopping when the app quits. Each time the app is built
@@ -591,7 +594,9 @@ output cannot renew image work. Rejected oversized output imports no images.
   (`claude-<n>`: the token file only you can read, a `.claude.json` that is
   its own with this login's profile, links to its own `~/.claude`'s
   `CLAUDE.md`, `settings.json` and `skills`, and a `threadbear-shared.json`
-  marker). It sends again when a token here is made or renewed (looked at
+  marker), and notes when the newest share it took was sent in
+  `accounts/.shared-newest.json`, so an older one turning up late is
+  refused. It sends again when a token here is made or renewed (looked at
   on every login change and every 10 minutes), and adds those emails to
   that runner's shared-logins list in your backend. Your main Mac keeps the
   switches in `login-share.json` in its data folder: which runners, when it
@@ -940,7 +945,10 @@ output cannot renew image work. Rejected oversized output imports no images.
   `mailWatch.command`, which prints your new emails. If you also set
   `mailWatch.watchCommand`, it keeps that command running while the watcher
   is on (stopping it when you pause, starting it again if it ends) and looks
-  each time it prints a line. The runner holds no mail
+  each time it prints a line. If you set `mailWatch.markCommand`, it runs that
+  command after each batch (and for dropped CI/build emails) with a JSON list
+  of outcomes on stdin, so your script can stamp status labels back in your
+  mailbox. The runner holds no mail
   login and reads no mailbox itself. Automated CI/build run notifications
   (GitHub Actions and GitLab pipelines) are dropped before sorting; each other
   new email's sender, subject and first 1,500 characters go to the model, with

@@ -27,7 +27,7 @@ pub const CDN: &str = "https://cef-builds.spotifycdn.com";
 
 /// One system's build, pinned. `sha1` is what Spotify's index.json (and the
 /// `.sha1` file beside the archive) says; `sha256` was worked out from the
-/// file that matched it, on 27 Nov 2026, so a download is checked against a
+/// file that matched it, on 4 Dec 2026, so a download is checked against a
 /// hash that isn't SHA-1 alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Archive {
@@ -151,7 +151,7 @@ impl Layout {
     /// runtime installed once, or an empty folder), else the data folder's
     /// `web-runtime`. It doesn't follow THREADBEAR_HOME: the runtime belongs
     /// to the machine, not to whichever runner the app is talking to, so a
-    /// dev runner doesn't mean another 135 MB download.
+    /// dev runner doesn't mean another 141 MB download.
     pub fn default_root() -> Option<PathBuf> {
         if let Some(dir) = std::env::var_os("THREADBEAR_WEB_RUNTIME_DIR").filter(|d| !d.is_empty())
         {
@@ -521,20 +521,39 @@ fn install_checked(
     Ok(())
 }
 
+/// Other builds' folders under the root (a half-made one too).
+fn other_builds(layout: &Layout) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(&layout.root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && name.contains("chromium-")
+                && name != CEF_VERSION
+                && entry.path().is_dir()
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
 /// Older builds' folders, and anything half-made. The profile, the log and
 /// the download folder stay.
 fn remove_other_builds(layout: &Layout) {
-    let Ok(entries) = std::fs::read_dir(&layout.root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let looks_like_build =
-            name.chars().next().is_some_and(|c| c.is_ascii_digit()) && name.contains("chromium-");
-        if looks_like_build && name != CEF_VERSION && entry.path().is_dir() {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
+    for dir in other_builds(layout) {
+        let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// Another build was installed here, finished (its marker is there): the
+/// user installed the runtime once and a Threadbear update moved the pin, so
+/// the app fetches this build without asking again.
+pub fn had_other_build(layout: &Layout) -> bool {
+    other_builds(layout)
+        .iter()
+        .any(|dir| dir.join("installed.json").is_file())
 }
 
 /// Whether the pinned build is installed: its marker names this build and
@@ -1121,7 +1140,12 @@ mod tests {
         // An older build's folder goes once this one's in place.
         let old = layout.root.join("150.0.1+gabc+chromium-150.0.1.1");
         std::fs::create_dir_all(&old).unwrap();
+        // Half-made, it isn't one the user had installed.
+        assert!(!had_other_build(&layout));
+        std::fs::write(old.join("installed.json"), "{}").unwrap();
+        assert!(had_other_build(&layout));
         install_from_file(&file, &pin, &layout).unwrap();
+        assert!(!had_other_build(&layout));
         assert!(is_installed(&layout, &pin));
         assert!(!old.exists(), "the older build was removed");
         let fw = layout.framework();

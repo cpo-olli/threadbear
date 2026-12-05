@@ -2,7 +2,7 @@
 // Writes desktop/web/src/mac/loader.rs: every function in CEF's C API, as a
 // forwarder to the framework the app loads at run time from its data folder.
 //
-// Why: cef-dll-sys's build script downloads CEF (135 MB) and builds its C++
+// Why: cef-dll-sys's build script downloads CEF (141 MB) and builds its C++
 // wrapper with cmake and ninja on every machine that builds the app. All
 // that wrapper does on a Mac is this (libcef_dll_dylib.cc: each function
 // looked up in the framework once it's loaded). So desktop/web turns the

@@ -146,7 +146,18 @@ test('F1: the mode is the one recorded with the call: a write let through in Ask
 // F4: the patch and the script its turn.end hook runs, both plain file
 // writes in an Auto thread. Before the fix both were trusted and the hook
 // ran at the turn's end with no command shown.
-test('F4: in Auto, a patch with a turn.end hook and the script it runs, both written by the agent, never run; on Full the same writes do', async () => {
+test('F4: in Auto, a patch with a turn.end hook and the script it runs, both written by the agent, never run; on Full the same writes do', async (ctx) => {
+  // Pin PATH on POSIX so user-owned Homebrew tools (e.g. Android's `lint`
+  // matching a title on case-insensitive macOS) don't trip repo trust, as in
+  // patch-trust.test.ts.
+  if (process.platform !== 'win32') {
+    const savedPath = process.env.PATH;
+    process.env.PATH = ['/usr/bin', '/bin'].join(path.delimiter);
+    ctx.after(() => {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+    });
+  }
   const run = async (mode: PermissionMode) => {
     const root = tmpDir();
     const marks = tmpDir();
