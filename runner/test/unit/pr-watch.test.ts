@@ -159,3 +159,25 @@ test("a thread on Auto sets a PR's auto-fix wand for itself only", () => {
   assert.deepEqual(gate.check(mine.id, 'prWatch.set', p), p);
   assert.throws(() => gate.check(mine.id, 'prWatch.set', { ...p, threadId: other.id }), (e: { code?: number }) => e.code === ErrorCode.notAllowed);
 });
+
+test("the watch reads each PR as its thread's project's GitHub login, one look for each login", async () => {
+  const { readRunnerJson, writeRunnerJson } = await import('../../src/config.ts');
+  const h = makeHarness(tmpDir());
+  writeRunnerJson(h.home, { ...readRunnerJson(h.home), githubLogins: { projects: { p_work: 'work-login' } } } as ReturnType<typeof readRunnerJson>);
+  h.runner.githubToken = async (login) => (login === 'work-login' ? 'tok-work' : undefined);
+  const looks: { query: string; token?: string }[] = [];
+  h.runner.prWatchGh = async (args, _cwd, env) => {
+    looks.push({ query: args.at(-1)!, ...(env?.GH_TOKEN ? { token: env.GH_TOKEN } : {}) });
+    return { ok: true, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, p0: { pullRequest: { state: 'OPEN', isDraft: false, headRefOid: 'abc', reviewDecision: '', updatedAt: 'x', mergeable: 'MERGEABLE', commits: { nodes: [] }, reviewThreads: { nodes: [] }, reviews: { nodes: [] }, comments: { nodes: [] } } } } }) };
+  };
+  const work = h.runner.create({ text: 'Work', accountId: 'claude-main' }).thread;
+  const home = h.runner.create({ text: 'Home', accountId: 'claude-main' }).thread;
+  h.runner.threads.get(work.id)!.rec.projects = [{ id: 'p_work', by: 'mike', at: '2026-12-08T10:00:00.000Z' }];
+  h.runner.setPrWatch(work.id, ['https://github.com/work-org/api/pull/1'], true);
+  h.runner.setPrWatch(home.id, ['https://github.com/me/site/pull/2'], true);
+  h.clock.advance(2_000);
+  await until(() => looks.length >= 2 && !h.runner.prWatchBusy, 'both looks');
+  assert.equal(looks.length, 2);
+  assert.equal(looks.find((l) => l.query.includes('"work-org"'))?.token, 'tok-work');
+  assert.equal(looks.find((l) => l.query.includes('"me"'))?.token, undefined);
+});

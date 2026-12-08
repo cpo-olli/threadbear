@@ -1260,19 +1260,35 @@ export class RpcServer {
       }
       // A GitHub PR for the app's PR tab (github-pr.ts). Mike's clicks only:
       // not in rpc-gate's reads, so a thread's key can't merge or comment.
-      case 'github.pr':
-        return ghCall(() => fetchPr(reqPrRef(p), undefined, { files: p.files !== false }));
-      case 'github.prFiles':
-        return ghCall(() => fetchPrFiles(reqPrRef(p)));
+      // Each read as the GitHub login its repo's threads use (runner/github-logins.ts).
+      case 'github.pr': {
+        const ref = reqPrRef(p);
+        return ghCall(async () => fetchPr(ref, await r.ghForRepo(ref.owner, ref.repo), { files: p.files !== false }));
+      }
+      case 'github.prFiles': {
+        const ref = reqPrRef(p);
+        return ghCall(async () => fetchPrFiles(ref, await r.ghForRepo(ref.owner, ref.repo)));
+      }
       case 'github.prStates': {
         if (!Array.isArray(p.urls) || p.urls.some((u) => typeof u !== 'string')) throw bad('urls must be an array of strings');
-        return ghCall(async () => ({ states: await prStates(p.urls as string[]) }));
+        const urls = p.urls as string[];
+        return ghCall(async () => {
+          const parts = await Promise.all((await r.ghGroups(urls)).map((g) => prStates(g.urls, g.gh)));
+          return { states: Object.assign({}, ...parts) as Record<string, string> };
+        });
       }
       // What decides whether each of a thread's PRs can merge, for
       // Highlights' Pull requests.
       case 'github.prStatus': {
         if (!Array.isArray(p.urls) || p.urls.some((u) => typeof u !== 'string')) throw bad('urls must be an array of strings');
-        return ghCall(async () => ({ prs: await prStatus(p.urls as string[]) }));
+        const urls = p.urls as string[];
+        return ghCall(async () => {
+          // One login's failure fails the call only when every login's did.
+          const looks = await Promise.allSettled((await r.ghGroups(urls)).map((g) => prStatus(g.urls, g.gh)));
+          const failed = looks.find((l): l is PromiseRejectedResult => l.status === 'rejected');
+          if (failed && looks.every((l) => l.status === 'rejected')) throw failed.reason;
+          return { prs: Object.assign({}, ...looks.map((l) => (l.status === 'fulfilled' ? l.value : {}))) as Record<string, unknown> };
+        });
       }
       // A PR's auto-fix wand (runner/pr-watch.ts).
       case 'prWatch.set': {
@@ -1287,7 +1303,7 @@ export class RpcServer {
         const action = { action: reqString(p, 'action'), method: optString(p, 'method'), body: optString(p, 'body') } as PrAction;
         return ghCall(async () => {
           try {
-            await prAct(ref, action);
+            await prAct(ref, action, await r.ghForRepo(ref.owner, ref.repo));
           } finally {
             forgetStates(ref);
           }

@@ -27,7 +27,9 @@ const GH_TIMEOUT_MS = 20_000;
 const MAYBE_RUNS = /->|workflow_dispatch|actions\/runs\/|[Rr]equested rerun/;
 const MAYBE_RUN_COMMAND = /\bgit\b[^\n]*\bpush\b|\bgh\s+(?:workflow\s+run|run\s+rerun)\b/;
 
-export type CiShell = (cwd: string, command: string) => Promise<string>;
+// `env` is added to the shell's environment: GH_TOKEN for the thread's
+// GitHub login (github-logins.ts), on gh's calls only.
+export type CiShell = (cwd: string, command: string, env?: Record<string, string>) => Promise<string>;
 
 // A thread in a folder of repos pushes from one of them after a `cd` in an
 // earlier command, often with the push's output cut short (`| tail -2`), so
@@ -38,10 +40,10 @@ function findInRepos(commit: string): string {
   return `find . -mindepth 2 -maxdepth 3 -name .git -not -path '*/node_modules/*' 2>/dev/null | head -n 300 | while IFS= read -r g; do d="\${g%/.git}"; f=$(git -C "$d" rev-parse --verify -q ${commit} 2>/dev/null) && { printf '%s\\n%s\\n' "$d" "$f"; break; }; done; true`;
 }
 
-function shell(cwd: string, command: string): Promise<string> {
+function shell(cwd: string, command: string, env: Record<string, string> = {}): Promise<string> {
   const [bin, ...args] = loginShell();
   return new Promise((resolve, reject) => {
-    execFile(bin, [...args, command], { cwd, encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+    execFile(bin, [...args, command], { cwd, encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', ...env } }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
   });
 }
 
@@ -81,7 +83,10 @@ export const ciRunsPart = {
     if (!state || st.rt.deleted || st.rec.archivedAt || this.stopping || this.draining) return;
     const run = this.ciShell ?? shell;
     const cwd = st.rec.cwd;
-    const gh: Gh = (args, dir) => run(dir ?? cwd, `gh ${shellQuote(args)}`);
+    // As the thread's project's GitHub login, when runner.json names one.
+    // Read on gh's first call, so nothing waits before ciChecking is set.
+    let ghEnv: Promise<Record<string, string>> | undefined;
+    const gh: Gh = async (args, dir) => run(dir ?? cwd, `gh ${shellQuote(args)}`, await (ghEnv ??= this.ghEnvForThread(st.rec)));
     const findCommit: FindCommit = async (sha, dir) => {
       if (!/^[0-9a-f]{4,40}$/.test(sha)) return undefined;
       const commit = shellQuote([`${sha}^{commit}`]);

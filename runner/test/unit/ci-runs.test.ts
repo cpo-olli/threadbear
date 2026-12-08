@@ -449,3 +449,96 @@ test('waitForRuns: a named run on another repo is watched by id, and a restart l
   h.clock.advance(5_000);
   await until(() => commands.some((c) => c.startsWith("gh 'run' 'view' '77' '-R' 'fork/r'")), 'the run asked about');
 });
+
+// ---- GitHub logins (github-logins.ts, runner/github-logins.ts) ----
+import { loginForOwner, loginForProjects, parseGithubLogins, tokenReader } from '../../src/github-logins.ts';
+import { readRunnerJson, writeRunnerJson } from '../../src/config.ts';
+
+test('githubLogins: runner.json picks a login per project and per owner, and anything else is dropped', () => {
+  const logins = parseGithubLogins({
+    projects: { p_work: 'work-login', p_home: 'home-login', p_bad: '-not a login', notAProject: 'x' },
+    owners: { 'Work-Org': 'work-login', 'bad owner': 'x' },
+    extra: true,
+  });
+  assert.deepEqual(logins, { projects: { p_work: 'work-login', p_home: 'home-login' }, owners: { 'work-org': 'work-login' } });
+  assert.equal(loginForProjects(logins, ['p_other', 'p_home', 'p_work']), 'home-login');
+  assert.equal(loginForProjects(logins, ['p_other']), undefined);
+  assert.equal(loginForOwner(logins, 'WORK-org'), 'work-login');
+  assert.deepEqual(parseGithubLogins(undefined), { projects: {}, owners: {} });
+  assert.deepEqual(parseGithubLogins(['p_work']), { projects: {}, owners: {} });
+});
+
+test('githubLogins: a token is read once for a while, and a login gh lacks is asked about again after a minute', async () => {
+  let now = 0;
+  const asked: string[] = [];
+  const read = tokenReader(async (login) => {
+    asked.push(login);
+    return login === 'work-login' ? 'tok-work' : undefined;
+  }, () => now);
+  assert.equal(await read('work-login'), 'tok-work');
+  assert.equal(await read('work-login'), 'tok-work');
+  assert.equal(await read('gone'), undefined);
+  assert.equal(await read('-bad'), undefined);
+  assert.deepEqual(asked, ['work-login', 'gone']);
+  now += 61_000;
+  await read('work-login');
+  await read('gone');
+  assert.deepEqual(asked, ['work-login', 'gone', 'gone']);
+  now += 10 * 60_000;
+  await read('work-login');
+  assert.deepEqual(asked, ['work-login', 'gone', 'gone', 'work-login']);
+});
+
+function withLogins(h: ReturnType<typeof makeHarness>, githubLogins: unknown): void {
+  writeRunnerJson(h.home, { ...readRunnerJson(h.home), githubLogins } as ReturnType<typeof readRunnerJson>);
+  h.runner.githubToken = async (login) => (login === 'work-login' ? 'tok-work' : undefined);
+}
+
+test("githubLogins: a thread in a project with a login asks gh as that login, with the token on gh's calls only", async () => {
+  const { h, id, push, setRuns } = setup();
+  withLogins(h, { projects: { p_work: 'work-login' } });
+  h.runner.threads.get(id)!.rec.projects = [{ id: 'p_work', by: 'mike', at: '2026-12-08T10:00:00.000Z' }];
+  const calls: [string, Record<string, string> | undefined][] = [];
+  h.runner.ciShell = async (_cwd, command, env) => {
+    calls.push([command, env]);
+    if (command.startsWith('git rev-parse')) return `${FULL}\n`;
+    return JSON.stringify([ghRun(1, 'CI', 'in_progress')]);
+  };
+  setRuns([]);
+  push();
+  await until(() => Boolean(h.runner.threads.get(id)!.rt.ciTimer), 'a look booked');
+  h.clock.advance(5_000);
+  await until(() => (h.runner.highlights(id).runs?.length ?? 0) > 0, 'the run');
+  const gh = calls.filter(([c]) => c.startsWith('gh'));
+  assert.ok(gh.length > 0);
+  for (const [, env] of gh) assert.deepEqual(env, { GH_TOKEN: 'tok-work' });
+  for (const [, env] of calls.filter(([c]) => c.startsWith('git'))) assert.equal(env?.GH_TOKEN, undefined);
+
+  // Its CLI is told the login's name, never the token.
+  const rec = h.runner.threads.get(id)!.rec;
+  const env = h.runner.sessionEnv(rec);
+  assert.equal(env.THREADBEAR_GITHUB_LOGIN, process.platform === 'win32' ? '' : 'work-login');
+  assert.ok(!JSON.stringify(env).includes('tok-work'));
+  rec.projects = [];
+  assert.equal(h.runner.sessionEnv(rec).THREADBEAR_GITHUB_LOGIN, '');
+  assert.deepEqual(await h.runner.ghEnvForThread(rec), {});
+});
+
+test("githubLogins: a PR's login is that of a thread with it in Highlights, else runner.json's owner, else gh's own", async () => {
+  const h = makeHarness(tmpDir());
+  withLogins(h, { projects: { p_work: 'work-login' }, owners: { 'Work-Org': 'work-login' } });
+  const { thread } = h.runner.create({ text: 'Opened https://github.com/acme/api/pull/7', accountId: 'claude-main' });
+  const s = h.adapter.sessions.at(-1)!;
+  s.init();
+  s.out({ kind: 'event', event: { type: 'assistant.text', itemId: 'a', text: 'Opened https://github.com/acme/api/pull/7' } });
+  s.result();
+  await until(() => h.runner.get(thread.id).status === 'idle', 'the turn to end');
+  h.runner.catchUpHighlights(h.runner.threads.get(thread.id)!);
+  assert.equal(h.runner.githubLoginForRepo('acme', 'api'), undefined, 'not in a project yet');
+  h.runner.threads.get(thread.id)!.rec.projects = [{ id: 'p_work', by: 'mike', at: '2026-12-08T10:00:00.000Z' }];
+  assert.equal(h.runner.githubLoginForRepo('ACME', 'api'), 'work-login');
+  assert.equal(h.runner.githubLoginForRepo('acme', 'web'), undefined);
+  assert.equal(h.runner.githubLoginForRepo('work-org', 'anything'), 'work-login');
+  const groups = await h.runner.ghGroups(['https://github.com/acme/api/pull/7', 'https://github.com/other/x/pull/1', 'https://github.com/Work-Org/y/pull/2', 'not a link']);
+  assert.deepEqual(groups.map((g) => g.urls), [['https://github.com/acme/api/pull/7', 'https://github.com/Work-Org/y/pull/2'], ['https://github.com/other/x/pull/1', 'not a link']]);
+});

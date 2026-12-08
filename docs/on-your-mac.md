@@ -1221,6 +1221,13 @@ output cannot renew image work. Rejected oversized output imports no images.
   `settings.json` (the model) and `threadbear-token.json` if there is one,
   and Claude runs with `CLAUDE_CONFIG_DIR` set to it
   (`runner/src/claude-logins.ts`, `runner/src/accounts.ts`).
+- A GitHub login's token, with `gh auth token -u <login>`, for a login
+  runner.json's `githubLogins` names, when the runner asks GitHub about
+  a thread or PR that goes with it. Held in memory for 10 minutes, passed to
+  that one `gh` call as `GH_TOKEN`, never written down or logged. A thread
+  in such a project gets `THREADBEAR_GITHUB_LOGIN` (the name only), and
+  `runner/bin/gh`, first on its `PATH`, does the same for each `gh` the agent
+  runs (`runner/src/github-logins.ts`).
 - The GPUI app's setup cards, the first time it opens (or from Help > Set
   Up Threadbear): which account GitHub's CLI is signed in as, by running
   `gh auth status` once, and nothing else of `gh`'s. Add on its Your agents

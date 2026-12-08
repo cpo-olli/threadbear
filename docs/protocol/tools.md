@@ -151,9 +151,12 @@ runner's threads only.
 | `THREADBEAR_RUNNER_VERSION` | the runner's version, as in `hello` |
 | `THREADBEAR_MEDIA_DIR` | the thread's media folder (`<data dir>/threads/<id>/media`): the only place a shared page's pictures come from (see "Sharing") |
 | `THREADBEAR_NODE` | the Node binary the runner runs on, so the repo's scripts a thread runs (`check.sh`, `tb land`, `deploy-runner.sh`, a worktree's setup) use the same one (`runner/scripts/find-node.sh`) |
+| `THREADBEAR_GITHUB_LOGIN` | the GitHub login runner.json's `githubLogins` picks for the thread's project, or empty. The `gh` in the runner's `bin/` (below) runs the real `gh` as that login, reading its token from gh for each call: the token itself is never in the CLI's environment (guide, "GitHub logins"). Not on Windows |
 
-The runner also puts a `bin/` with `tb` in it at the front of `PATH`, so a
-bare `tb` in a thread is the `tb` that matches the runner: on macOS and
+The runner also puts a `bin/` with `tb` and `gh` in it at the front of `PATH`, so a
+bare `tb` in a thread is the `tb` that matches the runner (its `gh` finds the
+real one further along `PATH`, and only changes what it runs as when
+`THREADBEAR_GITHUB_LOGIN` is set): on macOS and
 Linux a release's runner gives `<data dir>/runner/current/bin`, the link each
 deploy and rollback moves, so a CLI that outlives the runner that started it
 still gets the release this Mac runs now; a runner run from source, and any

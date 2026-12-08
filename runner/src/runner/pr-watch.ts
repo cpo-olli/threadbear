@@ -10,6 +10,7 @@ import type { RunnerPart } from './part.ts';
 import { ErrorCode, RpcError } from '../protocol.ts';
 import { atomicWriteFileSync } from '../fsutil.ts';
 import { gh as realGh } from '../land-gate.ts';
+import { ghEnvFor, readToken } from '../github-logins.ts';
 import { parsePrUrl } from '../github-pr.ts';
 import { fetchWatched, plan, prKey, type PrWatchState } from '../pr-watch.ts';
 
@@ -85,6 +86,29 @@ export const prWatchPart = {
     this.prWatchTimer = this.clock.setTimeout(() => void this.lookAtPrWatch(), ms);
   },
 
+  // The watched PRs, each read as its thread's GitHub login
+  // (github-logins.ts): one look for each login. One login's failure fails
+  // the look only when every login's did.
+  async fetchPrWatch(this: Runner, entries: { url: string; thread: string }[]): Promise<Awaited<ReturnType<typeof fetchWatched>>> {
+    const byLogin = new Map<string, string[]>();
+    for (const e of entries) {
+      const rec = this.threads.get(e.thread)?.rec;
+      const login = (rec && this.githubLoginOf(rec)) ?? '';
+      byLogin.set(login, [...(byLogin.get(login) ?? []), e.url]);
+    }
+    const looks = await Promise.allSettled([...byLogin].map(async ([login, urls]) => {
+      const gh = this.prWatchGh ?? realGh;
+      const env = login ? await ghEnvFor(login, this.githubToken ?? readToken) : {};
+      return fetchWatched(urls, (args, cwd) => gh(args, cwd, env));
+    }));
+    const out: Awaited<ReturnType<typeof fetchWatched>> = new Map();
+    for (const l of looks) if (l.status === 'fulfilled') for (const [k, v] of l.value) out.set(k, v);
+    const failed = looks.find((l): l is PromiseRejectedResult => l.status === 'rejected');
+    if (failed && looks.every((l) => l.status === 'rejected')) throw failed.reason;
+    if (failed) this.log.warn('pr watch: looking at some PRs failed', { error: String(failed.reason) });
+    return out;
+  },
+
   async lookAtPrWatch(this: Runner): Promise<void> {
     this.prWatchTimer = undefined;
     if (this.stopping || this.draining || this.prWatchBusy) return;
@@ -92,7 +116,7 @@ export const prWatchPart = {
     if (!Object.keys(state).length) return;
     this.prWatchBusy = true;
     try {
-      const prs = await fetchWatched(Object.values(state).map((e) => e.url), this.prWatchGh ?? realGh);
+      const prs = await this.fetchPrWatch(Object.values(state));
       if (this.stopping || this.draining) return;
       const threadOf = (id: string) => {
         const st = this.threads.get(id);

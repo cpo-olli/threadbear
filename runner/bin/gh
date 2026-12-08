@@ -1,0 +1,32 @@
+#!/bin/sh
+# gh for a thread's commands (runner/src/github-logins.ts). This folder is
+# first on a thread's PATH, so this runs the real gh, further along PATH, as
+# THREADBEAR_GITHUB_LOGIN: the GitHub login runner.json's githubLogins picks
+# for the thread's project. That login's token goes in GH_TOKEN for this one
+# call only, read from gh's own store each time, so the thread's environment
+# never holds it. Without a login, with GH_TOKEN or GITHUB_TOKEN already set,
+# for gh auth (its status, switch and git-credential stay gh's own), or when
+# gh hasn't got that login, the real gh runs as it would.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+real=
+old_ifs=$IFS
+IFS=:
+for d in $PATH; do
+  [ -n "$d" ] || continue
+  [ "$(CDPATH= cd -- "$d" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  for f in "$d/gh" "$d/gh.exe"; do
+    if [ -f "$f" ] && [ -x "$f" ]; then real=$f; break 2; fi
+  done
+done
+IFS=$old_ifs
+if [ -z "$real" ]; then
+  echo "gh: command not found" >&2
+  exit 127
+fi
+if [ -n "$THREADBEAR_GITHUB_LOGIN" ] && [ -z "$GH_TOKEN" ] && [ -z "$GITHUB_TOKEN" ] && [ "$1" != auth ]; then
+  if token=$("$real" auth token -h github.com -u "$THREADBEAR_GITHUB_LOGIN" 2>/dev/null) && [ -n "$token" ]; then
+    GH_TOKEN=$token
+    export GH_TOKEN
+  fi
+fi
+exec "$real" "$@"

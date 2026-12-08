@@ -255,15 +255,17 @@ export type PrLookup = (repo: string, branch: string, owner: string) => Promise<
 // itself included, as opening a thread checks again every few seconds.
 const PR_TTL_MS = 60_000;
 const prCache = new Map<string, { at: number; pr: Promise<Pr | undefined> }>();
-export const githubPr: PrLookup = (repo, branch, owner) => {
-  const key = `${repo}#${owner}:${branch}`;
+// `login` names the GitHub login `env` signs gh in as (GH_TOKEN, from
+// github-logins.ts), '' for gh's active one.
+export const githubPrAs = (login: string, env: Record<string, string>): PrLookup => (repo, branch, owner) => {
+  const key = `${login}@${repo}#${owner}:${branch}`;
   const hit = prCache.get(key);
   if (hit && Date.now() - hit.at < PR_TTL_MS) return hit.pr;
   const pr = new Promise<Pr | undefined>((resolve) => {
     execFile(
       'gh',
       ['api', '-X', 'GET', `repos/${repo}/pulls`, '-f', `head=${owner}:${branch}`, '-f', 'state=all', '-f', 'per_page=1'],
-      { cwd: os.tmpdir(), timeout: 15_000, killSignal: 'SIGKILL', env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } },
+      { cwd: os.tmpdir(), timeout: 15_000, killSignal: 'SIGKILL', env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', ...env } },
       (err, stdout) => {
         if (err) return resolve(undefined);
         try {
@@ -277,6 +279,7 @@ export const githubPr: PrLookup = (repo, branch, owner) => {
   prCache.set(key, { at: Date.now(), pr });
   return pr;
 };
+export const githubPr: PrLookup = githubPrAs('', {});
 
 // GitHub's pulls list, newest first, as a Pr: a closed one with merged_at
 // set was merged.

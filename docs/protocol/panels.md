@@ -307,7 +307,10 @@ than in the browser. Un-moved PR panels follow their thread (closing on
 switch and returning with the thread); dragging one to another group or a
 window of its own keeps it open across threads. The runner reads it with
 the gh CLI (`runner/src/github-pr.ts`), signed in as whoever `gh auth` is
-on this Mac: `github.pr` runs `gh pr view`, `gh pr diff` and `gh repo view`
+on this Mac, or as the GitHub login the PR's repo goes with when runner.json's
+`githubLogins` picks one (a thread in a project with a login has a PR or run in
+that repo in its Highlights, or the repo's owner is under `owners`;
+`runner/src/runner/github-logins.ts`, guide "GitHub logins"): `github.pr` runs `gh pr view`, `gh pr diff` and `gh repo view`
 with `-R owner/repo` from the temp folder, never inside a checkout, so no
 repo's git config or hooks run.
 

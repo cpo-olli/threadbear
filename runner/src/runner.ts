@@ -163,6 +163,8 @@ import { isInside, withThreadId } from './patches.ts';
 import { highlightsPart, type HighlightsPart } from './runner/highlights.ts';
 import { ciRunsPart, type CiRunsPart, type CiShell } from './runner/ci-runs.ts';
 import { prWatchPart, type PrWatchPart } from './runner/pr-watch.ts';
+import { githubLoginsPart, type GithubLoginsPart } from './runner/github-logins.ts';
+import type { ReadToken } from './github-logins.ts';
 import type { PrWatchState } from './pr-watch.ts';
 import type { Gh } from './land-gate.ts';
 import { titlesPart, type TitlesPart } from './runner/titles.ts';
@@ -962,7 +964,7 @@ const ACCOUNT_RESCAN_MS = 10_000;
 // this often, always ending on the latest list.
 const ACCOUNTS_THROTTLE_MS = 5_000;
 // Parts of the Runner that live in runner/ (see each file's top).
-export interface Runner extends LooseEndsPart, QuietInboxPart, InboxGuessPart, NestedPart, CeilingPart, MailPart, OutsidePart, ColdCompactPart, LabReviewPart, NewThreadsPart, HibernationPart, TitlesPart, HighlightsPart, CiRunsPart, PrWatchPart, PatchesPart, EditingPart, ClisPart, ReviewsPart, ButtonsPart, ApprovalsPart, ProjectsHostPart, StoppedWorkPart, HandoversPart, PoolsPart, NetworkPart, WorktreesPart, CommandsPart, ContextUsagePart, MovesPart, WarmStartPart {}
+export interface Runner extends LooseEndsPart, QuietInboxPart, InboxGuessPart, NestedPart, CeilingPart, MailPart, OutsidePart, ColdCompactPart, LabReviewPart, NewThreadsPart, HibernationPart, TitlesPart, HighlightsPart, CiRunsPart, PrWatchPart, GithubLoginsPart, PatchesPart, EditingPart, ClisPart, ReviewsPart, ButtonsPart, ApprovalsPart, ProjectsHostPart, StoppedWorkPart, HandoversPart, PoolsPart, NetworkPart, WorktreesPart, CommandsPart, ContextUsagePart, MovesPart, WarmStartPart {}
 export class Runner {
   // While main.ts is still starting up: waking a thread for its waits
   // (reconcileWaits) would start a CLI whose tools aren't ready, so they
@@ -997,6 +999,8 @@ export class Runner {
   // Runs `gh` and `git` for GitHub Actions runs (runner/ci-runs.ts); tests
   // set a fake.
   ciShell?: CiShell;
+  // Reads a gh login's token (github-logins.ts); tests set a fake.
+  githubToken?: ReadToken;
   pickAccount: AccountPicker;
   clis?: CliControl;
   clock: Clock;
@@ -3735,7 +3739,7 @@ export class Runner {
       blobsDir: this.store.blobsDir(rec.id),
       tmpDir: path.join(paths.run(this.cfg.home), 'tmp'),
       allowRules: rec.allowRules ?? [],
-      env: threadEnv(rec.id, this.cfg.home, undefined, this.threadKey?.(rec.id)),
+      env: this.sessionEnv(rec),
       ...this.briefFor(rec, resume, st.rt),
       ...(claudeSkipped ? { untrustedProjectSettings: claudeSettingsWithoutCommands(rec.cwd) } : {}),
       ...(this.followCheckout ? { followCheckout: this.followCheckout } : {}),
@@ -3747,6 +3751,17 @@ export class Runner {
       ...(this.coordinators?.session(rec.id) ? { coordinator: this.coordinators.session(rec.id) } : {}),
     };
     return { opts, claude, claudeSkipped, heldGrants };
+  }
+
+  // The CLI's own environment. With THREADBEAR_GITHUB_LOGIN, the login its
+  // project's GitHub calls use (runner/github-logins.ts), runner/bin/gh runs
+  // the agent's gh as that login. Only the name: never the token. Read when
+  // the CLI starts, so a project joined later counts from the next one.
+  // Empty when there's none, so a dev runner started from a thread doesn't
+  // pass the thread's login on to everything it starts.
+  sessionEnv(rec: ThreadRecord): Record<string, string> {
+    const env = threadEnv(rec.id, this.cfg.home, undefined, this.threadKey?.(rec.id));
+    return { ...env, THREADBEAR_GITHUB_LOGIN: (process.platform !== 'win32' && this.githubLoginOf(rec)) || '' };
   }
 
   // Tracks when any thread's CLI is active below Full access so RunnerUpdater
@@ -7911,7 +7926,7 @@ export class Runner {
 
 // The Runner's other methods live in parts under runner/, one area each;
 // they go onto its prototype here, as the class's own methods would be.
-for (const part of [looseEndsPart, quietInboxPart, inboxGuessPart, nestedPart, ceilingPart, mailPart, outsidePart, coldCompactPart, labReviewPart, newThreadsPart, hibernationPart, titlesPart, highlightsPart, ciRunsPart, prWatchPart, patchesPart, editingPart, clisPart, reviewsPart, buttonsPart, approvalsPart, projectsHostPart, stoppedWorkPart, handoversPart, poolsPart, networkPart, worktreesPart, commandsPart, contextUsagePart, movesPart, warmStartPart]) {
+for (const part of [looseEndsPart, quietInboxPart, inboxGuessPart, nestedPart, ceilingPart, mailPart, outsidePart, coldCompactPart, labReviewPart, newThreadsPart, hibernationPart, titlesPart, highlightsPart, ciRunsPart, prWatchPart, githubLoginsPart, patchesPart, editingPart, clisPart, reviewsPart, buttonsPart, approvalsPart, projectsHostPart, stoppedWorkPart, handoversPart, poolsPart, networkPart, worktreesPart, commandsPart, contextUsagePart, movesPart, warmStartPart]) {
   for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(part))) {
     Object.defineProperty(Runner.prototype, key, { ...d, enumerable: false });
   }
