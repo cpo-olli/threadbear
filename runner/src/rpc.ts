@@ -1294,7 +1294,13 @@ export class RpcServer {
         if (!Array.isArray(p.folders) || p.folders.some((f) => typeof f !== 'string')) throw bad('folders must be an array of strings');
         const state = p.state === 'all' ? 'all' : 'open';
         const force = p.force === true;
-        return ghCall(() => listRepoPrs(p.folders as string[], { state, force }));
+        // Each repo read as the GitHub login its threads use (runner/github-logins.ts).
+        return ghCall(async () => {
+          const looks = await Promise.all((await r.ghFolderGroups(p.folders as string[])).map((g) => listRepoPrs(g.folders, { state, force, resolveRepo: g.resolveRepo }, g.gh)));
+          const prs = looks.flatMap((l) => l.prs).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number);
+          const error = looks.find((l) => l.error)?.error;
+          return { prs, repos: looks.flatMap((l) => l.repos), ...(error && !prs.length ? { error } : {}) };
+        });
       }
       // A PR's auto-fix wand (runner/pr-watch.ts).
       case 'prWatch.set': {

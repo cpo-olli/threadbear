@@ -1446,8 +1446,9 @@ threads in that project, following workflow runs (Highlights' Runs and
 run as that login. So does `gh` in the thread's own shell, from its next
 start: the thread is told the login's name, and the `gh` Threadbear puts first
 on its `PATH` reads that login's token from `gh` for each call, so the token
-never sits in the thread's environment. The PR panel, the marks on PR links
-and Highlights' Pull requests don't know which thread asked, so they use the
+never sits in the thread's environment. The PR panel, the marks on PR links,
+Highlights' Pull requests and a project's Pull requests list don't know which
+thread asked, so they use the
 login of a thread in such a project that has a PR or run in that repo, else
 the repo owner's login under `owners`, else the active one. A thread in no
 project with a login, or a login `gh` hasn't got, works as before. Changes to

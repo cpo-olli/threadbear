@@ -485,7 +485,7 @@ export function parseGithubRepoUrl(remote: string): { owner: string; repo: strin
 }
 
 /** Resolves a local folder's origin remote to its GitHub owner/repo safely. */
-function repoFromFolder(folder: string): { owner: string; repo: string } | undefined {
+export function repoFromFolder(folder: string): { owner: string; repo: string } | undefined {
   const r = untrustedGitRunSync(folder, ['remote', 'get-url', 'origin']);
   if (!r.ok || !r.stdout.trim()) return undefined;
   return parseGithubRepoUrl(r.stdout.trim());

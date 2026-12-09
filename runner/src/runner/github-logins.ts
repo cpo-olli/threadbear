@@ -7,7 +7,7 @@ import type { RunnerPart } from './part.ts';
 import type { ThreadRecord } from '../store.ts';
 import { ghEnvFor, loginForOwner, loginForProjects, readGithubLogins, readToken } from '../github-logins.ts';
 import { ghWith, type Gh } from '../land-gate.ts';
-import { parsePrUrl } from '../github-pr.ts';
+import { parsePrUrl, repoFromFolder } from '../github-pr.ts';
 
 const repoKey = (owner: string, repo: string) => `${owner}/${repo}`.toLowerCase();
 
@@ -68,6 +68,21 @@ export const githubLoginsPart = {
       byLogin.set(login, [...(byLogin.get(login) ?? []), url]);
     }
     return Promise.all([...byLogin].map(async ([login, list]) => ({ urls: list, gh: ghWith(await ghEnvFor(login || undefined, this.githubToken ?? readToken)) })));
+  },
+
+  // A project's folders grouped the same way, for github.repoPrs, each
+  // folder's repo looked up once and handed on as resolveRepo.
+  async ghFolderGroups(this: Runner, folders: string[]): Promise<{ folders: string[]; gh: Gh; resolveRepo: (folder: string) => { owner: string; repo: string } | undefined }[]> {
+    const repos = new Map<string, { owner: string; repo: string } | undefined>();
+    const byLogin = new Map<string, string[]>();
+    for (const folder of folders) {
+      if (!repos.has(folder)) repos.set(folder, folder.trim() ? repoFromFolder(folder) : undefined);
+      const found = repos.get(folder);
+      const login = (found && this.githubLoginForRepo(found.owner, found.repo)) ?? '';
+      byLogin.set(login, [...(byLogin.get(login) ?? []), folder]);
+    }
+    const resolveRepo = (folder: string) => repos.get(folder);
+    return Promise.all([...byLogin].map(async ([login, list]) => ({ folders: list, gh: ghWith(await ghEnvFor(login || undefined, this.githubToken ?? readToken)), resolveRepo })));
   },
 };
 
