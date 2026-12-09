@@ -19,7 +19,7 @@ import { ForeignPeer, type PeerCaller, type PeerSocket } from './peer.ts';
 import { cutSafely } from './safe-cut.ts';
 import { wellFormedJson } from './well-formed-json.ts';
 import { unsupportedResetMessage } from './reset-hint.ts';
-import { fetchPr, fetchPrFiles, forgetStates, parsePrUrl, prAct, prStates, prStatus, type PrAction, type PrRef } from './github-pr.ts';
+import { fetchPr, fetchPrFiles, forgetStates, listRepoPrs, parsePrUrl, prAct, prStates, prStatus, type PrAction, type PrRef } from './github-pr.ts';
 
 type Conn = {
   id: number;
@@ -1289,6 +1289,12 @@ export class RpcServer {
           if (failed && looks.every((l) => l.status === 'rejected')) throw failed.reason;
           return { prs: Object.assign({}, ...looks.map((l) => (l.status === 'fulfilled' ? l.value : {}))) as Record<string, unknown> };
         });
+      }
+      case 'github.repoPrs': {
+        if (!Array.isArray(p.folders) || p.folders.some((f) => typeof f !== 'string')) throw bad('folders must be an array of strings');
+        const state = p.state === 'all' ? 'all' : 'open';
+        const force = p.force === true;
+        return ghCall(() => listRepoPrs(p.folders as string[], { state, force }));
       }
       // A PR's auto-fix wand (runner/pr-watch.ts).
       case 'prWatch.set': {
