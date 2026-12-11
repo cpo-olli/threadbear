@@ -279,7 +279,7 @@ export const githubPrAs = (login: string, env: Record<string, string>): PrLookup
   prCache.set(key, { at: Date.now(), pr });
   return pr;
 };
-export const githubPr: PrLookup = githubPrAs('', {});
+const githubPr: PrLookup = githubPrAs('', {});
 
 // GitHub's pulls list, newest first, as a Pr: a closed one with merged_at
 // set was merged.
