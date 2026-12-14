@@ -1,6 +1,7 @@
 // settings.get and settings.update (docs/protocol.md): the runner's side
 // of the Settings window. Everything lives in runner.json.
 import { DEFAULT_LAB_REVIEWERS, labReviewerProblem, parseLabReviewers, ticked, type LabReviewer } from './lab-reviewers.ts';
+import { parseThreadDefaults, patchedThreadDefaults, threadDefaults, type ThreadDefaults, type ThreadDefaultsPatch } from './thread-defaults.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from './config.ts';
@@ -23,6 +24,7 @@ type ExperimentSetting = {
 
 export type Settings = {
   defaultCwd: string;
+  newThreads: ThreadDefaults;
   idleMinutes: number;
   maxLiveCLIs: number;
   followMain: boolean;
@@ -77,6 +79,7 @@ export type Settings = {
 
 export type SettingsUpdate = {
   defaultCwd?: string;
+  newThreads?: ThreadDefaultsPatch;
   idleMinutes?: number;
   maxLiveCLIs?: number;
   followMain?: boolean;
@@ -116,6 +119,7 @@ export class SettingsService {
   get(): Settings {
     return {
       defaultCwd: this.cfg.defaults.cwd,
+      newThreads: threadDefaults({ ...this.cfg.defaults, poolId: peekRunnerJson(this.cfg.home).defaults?.poolId ?? this.cfg.defaults.poolId }),
       idleMinutes: Math.round((this.cfg.idleMs / 60_000) * 100) / 100,
       maxLiveCLIs: this.cfg.maxLive,
       // What the next start will do, which is what the switch means.
@@ -146,6 +150,8 @@ export class SettingsService {
 
   // Checks everything before saving anything, so a bad field changes nothing.
   update(u: SettingsUpdate): Settings {
+    const newThreads = u.newThreads === undefined ? undefined : parseThreadDefaults(u.newThreads);
+    if (newThreads?.pool && this.poolIds && !this.poolIds().includes(newThreads.pool)) throw bad(`No pool called ${newThreads.pool}`);
     let cwd: string | undefined;
     if (u.defaultCwd !== undefined) {
       cwd = u.defaultCwd.trim();
@@ -237,7 +243,15 @@ export class SettingsService {
     }
     // Read at each use (experimentOn), so this takes effect at once.
     if (u.experiments && Object.keys(u.experiments).length) json.experiments = { ...json.experiments, ...u.experiments };
-    writeRunnerJson(this.cfg.home, json);
+    if (newThreads) {
+      const next = patchedThreadDefaults({ ...this.cfg.defaults, poolId: json.defaults?.poolId ?? this.cfg.defaults.poolId }, newThreads);
+      const saved = patchedThreadDefaults({ ...this.cfg.defaults, ...json.defaults }, newThreads);
+      json.defaults = { ...json.defaults, ...saved };
+      if (!saved.poolId) delete json.defaults.poolId;
+      if (!saved.model) delete json.defaults.model;
+      writeRunnerJson(this.cfg.home, json);
+      this.cfg.defaults = next;
+    } else writeRunnerJson(this.cfg.home, json);
     return this.changed();
   }
 
@@ -253,6 +267,7 @@ export function settingsMethods(s: SettingsService): Record<string, (p: Record<s
     'settings.get': () => ({ settings: s.get() }),
     'settings.update': (p) => {
       const u: SettingsUpdate = {};
+      if (p.newThreads !== undefined) u.newThreads = parseThreadDefaults(p.newThreads);
       if (p.defaultCwd !== undefined) u.defaultCwd = str(p.defaultCwd, 'defaultCwd');
       if (p.idleMinutes !== undefined) u.idleMinutes = num(p.idleMinutes, 'idleMinutes');
       if (p.maxLiveCLIs !== undefined) u.maxLiveCLIs = num(p.maxLiveCLIs, 'maxLiveCLIs');

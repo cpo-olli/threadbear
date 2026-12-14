@@ -218,6 +218,7 @@ export type RunnerDefaults = {
   // The pool a new thread with nothing named starts on (folder-blind: the
   // app applies a pool's folders itself).
   poolId?: string;
+  useSaved?: boolean;
   model?: string;
   models?: Partial<Record<Provider, string>>;
   efforts?: Partial<Record<Provider, EffortLevel>>;

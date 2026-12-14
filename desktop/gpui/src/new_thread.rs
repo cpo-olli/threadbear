@@ -170,14 +170,8 @@ impl Threadbear {
                 account_id: d.account_id(),
                 provider: provider.clone(),
                 pool_id: d.pool_id(),
-                model: self
-                    .new_thread
-                    .prefs
-                    .remembered
-                    .last_models
-                    .get(&provider)
-                    .cloned(),
-                effort: self.new_thread.prefs.remembered.effort_for(&provider),
+                model: d.model_for(&provider),
+                effort: d.effort_for(&provider),
                 permission_mode: d.permission(),
                 cwd: d.cwd(),
                 ..Default::default()
@@ -370,8 +364,8 @@ impl Threadbear {
             self.new_thread.save();
         }
         // The folder and a picked login or pool were for this thread; the
-        // next one starts from the defaults again. The model, effort and mode
-        // stick (Remembered), but not Persistent mode, which was for this one.
+        // next one starts from the defaults again. Model and effort stick only
+        // until defaults have been saved in Settings; Persistent mode never does.
         self.new_thread.prefs.remembered.persistent_for = None;
         let picks = &mut self.new_thread.picks;
         *picks = NewThreadPicks {
@@ -438,23 +432,41 @@ impl Threadbear {
             self.new_thread.picks.pool = Some(pool.to_owned());
             self.new_thread.picks.provider = provider.clone();
             let folder_kept = logins.pool(pool).is_some_and(|p| !p.folders.is_empty());
-            self.new_thread
-                .prefs
-                .remembered
-                .used_pool(pool, folder_kept, provider.as_deref());
+            if !logins.defaults.use_saved {
+                self.new_thread
+                    .prefs
+                    .remembered
+                    .used_pool(pool, folder_kept, provider.as_deref());
+            }
         }
         let provider = self.with_draft(&logins, |d| d.provider());
-        if let Some(model) = params.get("model") {
-            self.new_thread
-                .prefs
-                .remembered
-                .set_model(&provider, model.as_str());
-        }
-        if let Some(effort) = params.get("effort") {
-            self.new_thread
-                .prefs
-                .remembered
-                .set_effort(&provider, effort.as_str());
+        if logins.defaults.use_saved {
+            if let Some(model) = params.get("model") {
+                self.new_thread
+                    .picks
+                    .models
+                    .insert(provider.clone(), model.as_str().map(str::to_owned));
+                self.new_thread.picks.efforts.remove(&provider);
+            }
+            if let Some(effort) = params.get("effort") {
+                self.new_thread
+                    .picks
+                    .efforts
+                    .insert(provider.clone(), effort.as_str().map(str::to_owned));
+            }
+        } else {
+            if let Some(model) = params.get("model") {
+                self.new_thread
+                    .prefs
+                    .remembered
+                    .set_model(&provider, model.as_str());
+            }
+            if let Some(effort) = params.get("effort") {
+                self.new_thread
+                    .prefs
+                    .remembered
+                    .set_effort(&provider, effort.as_str());
+            }
         }
         self.new_thread.save();
         let after_picker =
@@ -505,6 +517,8 @@ impl Threadbear {
         picks.account = None;
         picks.pool = None;
         picks.provider = None;
+        picks.models.clear();
+        picks.efforts.clear();
         // Projects are this Mac's: another Mac's thread starts outside one.
         if runner.is_some() {
             picks.project = None;
@@ -1421,17 +1435,32 @@ pub(crate) fn automation(
                 }
                 let logins = t.draft_logins();
                 let provider = t.with_draft(&logins, |d| d.provider());
-                if let Some(model) = cmd.get("model") {
-                    t.new_thread
-                        .prefs
-                        .remembered
-                        .set_model(&provider, model.as_str());
-                }
-                if let Some(effort) = cmd.get("effort") {
-                    t.new_thread
-                        .prefs
-                        .remembered
-                        .set_effort(&provider, effort.as_str());
+                if logins.defaults.use_saved {
+                    if let Some(model) = cmd.get("model") {
+                        t.new_thread
+                            .picks
+                            .models
+                            .insert(provider.clone(), model.as_str().map(str::to_owned));
+                    }
+                    if let Some(effort) = cmd.get("effort") {
+                        t.new_thread
+                            .picks
+                            .efforts
+                            .insert(provider.clone(), effort.as_str().map(str::to_owned));
+                    }
+                } else {
+                    if let Some(model) = cmd.get("model") {
+                        t.new_thread
+                            .prefs
+                            .remembered
+                            .set_model(&provider, model.as_str());
+                    }
+                    if let Some(effort) = cmd.get("effort") {
+                        t.new_thread
+                            .prefs
+                            .remembered
+                            .set_effort(&provider, effort.as_str());
+                    }
                 }
                 cx.notify();
             });
@@ -1448,18 +1477,10 @@ fn new_thread_dump_line(app: &Entity<Threadbear>, cx: &App) -> String {
     let logins = t.draft_logins();
     t.with_draft(&logins, |d| {
         let provider = d.provider();
-        let model = t
-            .new_thread
-            .prefs
-            .remembered
-            .last_models
-            .get(&provider)
-            .cloned()
+        let model = d
+            .model_for(&provider)
             .unwrap_or_else(|| "default".to_owned());
-        let effort = t
-            .new_thread
-            .prefs
-            .remembered
+        let effort = d
             .effort_for(&provider)
             .unwrap_or_else(|| "default".to_owned());
         let ask = d.permission() == "ask";

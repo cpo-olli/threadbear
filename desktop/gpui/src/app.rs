@@ -1156,7 +1156,7 @@ impl Threadbear {
                         .runner_settings_state
                         .on_disconnected("The runner disconnected before your change was saved.")
                 {
-                    self.sync_default_folder(cx);
+                    self.sync_thread_defaults(cx);
                     self.load_coordinators(cx);
                 }
                 if !connected {
@@ -1373,7 +1373,7 @@ impl Threadbear {
                 "settings.updated" => {
                     self.runner_settings_state
                         .on_updated(params["settings"].clone());
-                    self.sync_default_folder(cx);
+                    self.sync_thread_defaults(cx);
                     self.load_coordinators(cx);
                     self.load_memory_vault(cx);
                     self.load_project_tasks(cx);
@@ -1755,7 +1755,7 @@ impl Threadbear {
                     Err(_) => false,
                 };
                 if applied {
-                    this.sync_default_folder(cx);
+                    this.sync_thread_defaults(cx);
                     this.load_coordinators(cx);
                     this.load_project_tasks(cx);
                     cx.notify();
@@ -2007,20 +2007,16 @@ impl Threadbear {
         .detach();
     }
 
-    /// Keeps `self.logins.defaults.cwd` aligned with `runner_settings_state` so
-    /// changing the default folder (from Settings or `tb rpc settings.update`)
-    /// takes effect for new threads right away without restarting the app (#78).
-    fn sync_default_folder(&mut self, cx: &mut Context<Self>) {
+    /// Keeps new-thread defaults aligned with optimistic settings and their
+    /// rollback. A warmed draft must be recreated when its defaults change.
+    fn sync_thread_defaults(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = self.runner_settings_state.displayed() else {
             return;
         };
         if !self.logins.apply_settings(settings) {
             return;
         }
-        if self.new_thread.picks.cwd.is_none()
-            && self.new_thread.picks.runner.is_none()
-            && self.new_thread.picks.service.is_none()
-        {
+        if self.new_thread.picks.runner.is_none() && self.new_thread.picks.service.is_none() {
             let had_warm = self.new_thread.warm_asked.take().is_some();
             self.new_thread.warm = None;
             if had_warm {
@@ -2032,9 +2028,12 @@ impl Threadbear {
     /// `updateSettings`: shown at once; queued behind any in-flight update so
     /// the runner applies edits in order and an earlier reply cannot overwrite
     /// a newer local change. `change` is what `settings.update` takes.
-    pub(crate) fn update_runner_settings(&mut self, change: Value, cx: &mut Context<Self>) {
+    pub(crate) fn update_runner_settings(&mut self, mut change: Value, cx: &mut Context<Self>) {
+        if let Some(defaults) = change.get_mut("newThreads").and_then(Value::as_object_mut) {
+            defaults.insert("useSaved".into(), Value::Bool(true));
+        }
         let next = self.runner_settings_state.queue_update(change);
-        self.sync_default_folder(cx);
+        self.sync_thread_defaults(cx);
         if !self.coordinators_on() {
             self.load_coordinators(cx);
         }
@@ -2083,7 +2082,7 @@ impl Threadbear {
                     if should_reload {
                         this.load_runner_settings(cx);
                     }
-                    this.sync_default_folder(cx);
+                    this.sync_thread_defaults(cx);
                     this.load_coordinators(cx);
                     cx.notify();
                 }

@@ -1122,6 +1122,7 @@ export const poolsPart = {
   // the model isn't a choice, so it isn't kept. Nor is one kept for
   // certain folders: naming it is for that thread only.
   rememberPool(this: Runner, poolId: string): void {
+    if (this.cfg.defaults.useSaved) return;
     if (this.poolById(poolId)?.folders?.length) return;
     try {
       const json = readRunnerJson(this.cfg.home);
@@ -1134,6 +1135,7 @@ export const poolsPart = {
   },
 
   rememberAccount(this: Runner, accountId: string): void {
+    if (this.cfg.defaults.useSaved) return;
     // A login only folder-kept pools hold is for those folders' work.
     const holding = this.pools().filter((p) => p.accountIds.includes(accountId));
     if (holding.length && holding.every((p) => p.folders?.length)) return;

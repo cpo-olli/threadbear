@@ -3,7 +3,7 @@ import { Then, When } from '@cucumber/cucumber';
 import type { ThreadbearWorld } from '../support/world.ts';
 
 /** The Settings window while it's open, from either app's dump. */
-type SettingsInfo = { tab: string; search?: string; searchResults?: string[]; accent?: string; accentCustom?: string | null; accentWarning?: boolean; backgroundDark?: string | null; backgroundLight?: string | null; backgroundWarning?: boolean; windowBackground?: string; compact?: boolean; keepAwake?: boolean | null; fullSync?: boolean | null; spareWeek?: boolean | null; quietInbox?: boolean | null; prAutoFix?: boolean | null; prAutoFixAlso?: string[] | null; prAutoFixNever?: string[] | null; outsideHold?: boolean | null; modelWeeks?: { switch: string; on: boolean } | null; privateFolders?: string[] | null; labReviewers?: string[] | null; labPanel?: string[] | null };
+type SettingsInfo = { newThreadDefaults?: string[]; tab: string; search?: string; searchResults?: string[]; accent?: string; accentCustom?: string | null; accentWarning?: boolean; backgroundDark?: string | null; backgroundLight?: string | null; backgroundWarning?: boolean; windowBackground?: string; compact?: boolean; keepAwake?: boolean | null; fullSync?: boolean | null; spareWeek?: boolean | null; quietInbox?: boolean | null; prAutoFix?: boolean | null; prAutoFixAlso?: string[] | null; prAutoFixNever?: string[] | null; outsideHold?: boolean | null; modelWeeks?: { switch: string; on: boolean } | null; privateFolders?: string[] | null; labReviewers?: string[] | null; labPanel?: string[] | null };
 const shown = (d: unknown) => (d as { settingsWindow?: SettingsInfo | null }).settingsWindow;
 
 When('I open Settings', async function (this: ThreadbearWorld) {
@@ -173,4 +173,37 @@ Then('Settings says spare week nudges are {word}', async function (this: Threadb
 
 Then("Settings' {string} switch is {word}", async function (this: ThreadbearWorld, words: string, state: string) {
   await this.until(`"${words}" ${state}`, (d) => shown(d)?.modelWeeks?.switch === words && shown(d)?.modelWeeks?.on === (state === 'on'));
+});
+
+
+Then('Settings displays the new thread defaults', async function (this: ThreadbearWorld) {
+  await this.until('new-thread default controls drawn', (d) => {
+    const words = shown(d)?.newThreadDefaults ?? [];
+    return words.includes('Where new threads start unless the folder has its own pool')
+      && words.includes('Choose the default reasoning for new threads on this provider')
+      && words.some((s) => s.startsWith('Show ') && s.endsWith(' defaults'));
+  });
+});
+
+When('I choose {string} as the default reasoning in Settings', async function (this: ThreadbearWorld, title: string) {
+  await this.app.do({ cmd: 'click', tipPrefix: 'Choose the default reasoning for new threads on this provider', settings: true });
+  await this.app.do({ cmd: 'click', title, settings: true });
+});
+
+When('I change the default model from {string} to {string} in Settings', async function (this: ThreadbearWorld, from: string, title: string) {
+  await this.app.do({ cmd: 'click', title: from, settings: true });
+  await this.app.do({ cmd: 'click', title, settings: true });
+});
+
+Then('Settings displays {string} as the default model', async function (this: ThreadbearWorld, model: string) {
+  await this.until(`default model ${model} drawn`, (d) => shown(d)?.newThreadDefaults?.includes(model));
+});
+
+Then('Settings displays {string} as the default reasoning', async function (this: ThreadbearWorld, effort: string) {
+  await this.until(`default reasoning ${effort} drawn`, (d) => shown(d)?.newThreadDefaults?.includes(effort));
+});
+
+
+When('I close Settings', async function (this: ThreadbearWorld) {
+  await this.app.do({ cmd: 'settings', close: true });
 });

@@ -2154,6 +2154,19 @@ limit (see Usage below). None of these have a sandbox or
 going back to an earlier message yet, and Threadbear only updates
 their CLIs when you press Update in the Updates panel.
 
+**Settings > Models > New threads** sets the default pool, model and reasoning
+for new threads. Pick a provider's tab (Codex, Claude or another login), then
+choose its model with the usual model picker and its reasoning level. Levels
+follow the selected model; a provider without reasoning controls says so.
+Use provider defaults clears that provider's model and reasoning choices.
+Changes save automatically and take effect for new threads straight away.
+
+Once you save here, a model, reasoning level or pool you pick in a new thread's
+message box is for that thread only. The next thread goes back to these saved
+defaults. A folder with its own pool still starts there, and existing threads
+keep their settings. Before you save here, Threadbear keeps its previous
+last-used behavior. Background jobs have their own settings below.
+
 Titles, the librarian and Wake when… run on any small-job provider in the
 pool you pick in Settings > Models (Claude, Codex, Grok or OpenCode); with
 none picked or no supported login in the pool, threads keep the first line

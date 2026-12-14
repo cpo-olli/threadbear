@@ -150,6 +150,8 @@ pub struct Pool {
 #[serde(rename_all = "camelCase", default)]
 pub struct RunnerDefaults {
     #[serde(default, deserialize_with = "crate::wire::field")]
+    pub use_saved: bool,
+    #[serde(default, deserialize_with = "crate::wire::field")]
     pub cwd: String,
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub account_id: String,
@@ -372,22 +374,46 @@ impl RunnerLogins {
     }
 
     /// `settings.get` / `settings.update` / `settings.updated`: keeps
-    /// `defaults.cwd` current when the default folder changes (including from
-    /// `tb rpc settings.update`) without restarting the app (#78). Returns true
-    /// when `defaults.cwd` changed.
+    /// New-thread defaults stay current, including optimistic edits and their
+    /// rollback, without restarting the app. Returns true when defaults changed.
     pub fn apply_settings(&mut self, settings: &Value) -> bool {
-        let Some(cwd) = settings["defaultCwd"]
+        let before = self.defaults.clone();
+        if let Some(cwd) = settings["defaultCwd"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        else {
-            return false;
-        };
-        if self.defaults.cwd == cwd {
-            return false;
+        {
+            self.defaults.cwd = cwd.to_owned();
         }
-        self.defaults.cwd = cwd.to_owned();
-        true
+        if let Some(defaults) = settings.get("newThreads").filter(|v| v.is_object()) {
+            self.defaults.use_saved = defaults["useSaved"].as_bool().unwrap_or(false);
+            self.defaults.pool_id = defaults["pool"].as_str().map(str::to_owned).or_else(|| {
+                let open = self
+                    .pools
+                    .iter()
+                    .filter(|p| p.folders.is_empty())
+                    .collect::<Vec<_>>();
+                open.iter()
+                    .find(|p| p.account_ids.contains(&self.defaults.account_id))
+                    .or_else(|| open.first())
+                    .map(|p| p.id.clone())
+            });
+            self.defaults.models = defaults["models"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(p, v)| v.as_str().map(|v| (p.clone(), v.to_owned())))
+                .collect();
+            self.defaults.efforts = defaults["efforts"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(p, v)| v.as_str().map(|v| (p.clone(), v.to_owned())))
+                .collect();
+            // models includes the legacy Claude default in settings replies.
+            self.defaults.model = None;
+        }
+        self.defaults != before
     }
 
     pub fn account(&self, id: &str) -> Option<&Account> {
@@ -2359,6 +2385,43 @@ mod tests {
             s.resolve_picker_provider_with_starred("claude", missing.as_deref(), &starred)
                 .as_deref(),
             Some("claude")
+        );
+    }
+
+    #[test]
+    fn saved_settings_apply_immediately_and_null_resets_keep_other_providers() {
+        let mut l = RunnerLogins::from_hello(&json!({
+            "accounts": [],
+            "defaults": { "accountId": "codex-main", "model": "old-claude" },
+            "pools": [
+                { "id": "claude", "title": "Claude", "accountIds": ["claude-main"] },
+                { "id": "codex", "title": "Codex", "accountIds": ["codex-main"] }
+            ]
+        }));
+        let saved = json!({ "newThreads": { "pool": "claude", "useSaved": true,
+            "models": { "claude": "opus", "codex": "gpt-saved" }, "efforts": { "codex": "high" } } });
+        assert!(l.apply_settings(&saved));
+        assert!(l.defaults.use_saved);
+        assert_eq!(l.defaults.model_for("claude"), Some("opus"));
+        let reset = json!({ "newThreads": { "pool": null, "useSaved": true,
+            "models": { "claude": null, "codex": "gpt-saved" }, "efforts": { "codex": null } } });
+        assert!(l.apply_settings(&reset));
+        assert_eq!(l.defaults.pool_id.as_deref(), Some("codex"));
+        assert_eq!(l.defaults.model_for("claude"), None);
+        assert_eq!(l.defaults.model_for("codex"), Some("gpt-saved"));
+        assert!(l.defaults.efforts.is_empty());
+        assert!(
+            l.apply_settings(&saved),
+            "a refused optimistic edit restores the confirmed snapshot"
+        );
+        assert_eq!(l.defaults.pool_id.as_deref(), Some("claude"));
+        assert_eq!(
+            l.defaults.efforts.get("codex").map(String::as_str),
+            Some("high")
+        );
+        assert!(
+            !l.apply_settings(&json!({})),
+            "an older runner's missing fields are harmless"
         );
     }
 

@@ -1671,3 +1671,11 @@ archive it hasn't read (a copy just installed) is read whole there. No local key
 so nothing a same-user process can read lets it approve altered bytes. Verified
 archive bytes go to tar through stdin from runner-owned memory,
 so a pathname replacement cannot swap an archive after verification.
+
+
+Settings > Models > New threads saves to the existing `runner.json` defaults:
+`poolId`, provider-keyed `models` and `efforts`, and `useSaved: true`. The last
+field tells the desktop to use saved defaults instead of remembered picker
+choices and stops the runner remembering one-off pool/login choices. This
+setting introduces no new files, timers or network calls. Clearing a provider's
+defaults leaves `useSaved` on, so it uses that provider's own defaults.

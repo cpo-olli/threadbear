@@ -967,3 +967,33 @@ thread to another login when the one it's on runs out of room.
   never moves. Threads from before pools stay pinned. A pool's logins
   include noted ones only when it lists them, so a "Convex work only"
   login only runs threads in a pool that names it.
+
+
+### New-thread defaults in Settings
+
+`Settings.newThreads` is `{ pool: string | null, models: { [provider]: string },
+efforts: { [provider]: EffortLevel }, useSaved: boolean }`. An older runner omits
+it and the desktop hides these controls. Settings > Models > New threads shows
+a default pool and tabs for the providers with logins, each with Default model
+and Default reasoning. Model selection uses the shared model picker. Only the
+selected model's supported effort levels appear; Persistent mode remains a
+one-thread choice. Background jobs keep their separate settings.
+
+`settings.update.newThreads` patches pool, models and efforts independently.
+A null provider entry clears that default; omitted providers stay unchanged.
+Pool must exist or be null, providers must be known, model strings nonblank,
+and efforts known and not persistent. Validation precedes any write. Values
+live in runner.json's existing `defaults.poolId`, `defaults.models` and
+`defaults.efforts`. Clearing Claude's model also clears legacy `defaults.model`.
+Any nonempty patch sets `defaults.useSaved: true`: the desktop stops using its
+remembered last model, effort and pool as defaults. Hello's `defaults.useSaved`
+and `settings.updated` carry that choice. An untouched installation keeps its
+previous last-used behavior. This is a preference migration, not an experiment.
+
+On the desktop, explicit draft choices win, then saved defaults (or the
+provider's own when cleared); folder pools still win over the default pool.
+Draft choices are cleared after creation and do not change saved defaults.
+Changes appear optimistically and roll back on an error using the settings
+queue. New threads with no explicit model or effort, including requests from
+the phone, website or another runner, use the receiving runner's defaults.
+Existing threads and explicit choices sent by older clients are unchanged.

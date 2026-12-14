@@ -141,6 +141,11 @@ impl SettingsWindow {
             {
                 titles.push(SettingsSection::PullRequests.title().to_owned());
             }
+            if s.new_threads.is_some()
+                && rules::matches_section(SettingsSection::ThreadDefaults, query, &[])
+            {
+                titles.push(SettingsSection::ThreadDefaults.title().to_owned());
+            }
             if s.pool_supported && rules::matches_section(SettingsSection::SmallJobs, query, &[]) {
                 titles.push(SettingsSection::SmallJobs.title().to_owned());
             }
@@ -324,6 +329,15 @@ impl SettingsWindow {
                     self.pull_requests_section(s, Some(self.crumb(Tab::CodeReview, cx)), cx)
                 {
                     out.push(sec);
+                }
+            }
+            if s.new_threads.is_some()
+                && rules::matches_section(SettingsSection::ThreadDefaults, query, &[])
+            {
+                if let Some(section) =
+                    self.thread_defaults_section(s, Some(self.crumb(Tab::Models, cx)), cx)
+                {
+                    out.push(section);
                 }
             }
             if s.pool_supported && rules::matches_section(SettingsSection::SmallJobs, query, &[]) {

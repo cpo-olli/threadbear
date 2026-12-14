@@ -17,6 +17,7 @@ import { MODEL_LIST_TIMEOUT_MS } from '../../src/adapters/types.ts';
 import { CallerGate } from '../../src/rpc-gate.ts';
 import { UsageStore, type UsageReading } from '../../src/usage.ts';
 import { Scheduler } from '../../src/schedules.ts';
+import { SettingsService } from '../../src/settings.ts';
 import { nullLogger } from '../../src/log.ts';
 import { discoverAccounts } from '../../src/accounts.ts';
 import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_SIGNED_OUT, type SignInSink, type UsageSink } from '../../src/runner.ts';
@@ -3374,4 +3375,36 @@ test('a text-only Fable limit naming an absolute reset time uses that reset inst
   );
   await tick();
   assert.equal(h.runner.get(thread.id).waitingForRoom?.until, '2026-10-29T16:01:00.000Z');
+});
+
+
+test('saved defaults survive a one-off pool and model choice and leave existing threads alone', () => {
+  const h = poolHarness();
+  const existing = h.runner.create({ text: 'before', accountId: 'claude-main', model: 'sonnet' }).thread;
+  const svc = new SettingsService({ config: h.cfg, publish: () => {}, poolIds: () => h.runner.hello().pools.map((p) => p.id) });
+  svc.update({ newThreads: { pool: 'codex', models: { codex: 'gpt-6-luna' }, efforts: { codex: 'high' } } });
+  h.runner.create({ text: 'one-off', poolId: 'claude', model: 'opus' });
+  h.runner.create({ text: 'pinned one-off', accountId: 'claude-main', model: 'sonnet' });
+  assert.equal(readRunnerJson(h.home).defaults?.poolId, 'codex');
+  const next = h.runner.create({ text: 'after' }).thread;
+  assert.equal(next.poolId, 'codex');
+  assert.equal(next.model, 'gpt-6-luna');
+  assert.equal(next.effort, 'high');
+  assert.equal(h.codex.last.opts.model, 'gpt-6-luna');
+  assert.equal(h.codex.last.opts.effort, 'high');
+  assert.equal(h.runner.hello().defaults.useSaved, true);
+  assert.equal(existing.model, 'sonnet');
+});
+
+
+test('saving reasoning keeps the pool last remembered on disk since runner startup', () => {
+  const h = poolHarness();
+  h.runner.create({ text: 'last pool', poolId: 'codex' });
+  assert.equal(h.cfg.defaults.poolId, undefined);
+  const svc = new SettingsService({ config: h.cfg, publish: () => {} });
+  assert.equal(svc.get().newThreads.pool, 'codex');
+  svc.update({ newThreads: { efforts: { codex: 'high' } } });
+  assert.equal(svc.get().newThreads.pool, 'codex');
+  assert.equal(h.cfg.defaults.poolId, 'codex');
+  assert.equal(h.runner.create({ text: 'saved pool' }).thread.poolId, 'codex');
 });

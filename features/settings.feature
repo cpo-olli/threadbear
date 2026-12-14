@@ -168,3 +168,36 @@ Feature: Settings
     And Settings says the window background is "#faf6ee"
     When I press "Always dark, whatever the system is set to" in Settings
     Then Settings says the window background is "#120c18"
+
+
+  @settings.general
+  Scenario: New thread defaults can be changed one provider at a time
+    When I open Settings on "models"
+    Then Settings displays the new thread defaults
+    When I press "Show Codex defaults" in Settings
+    And I change the default model from "GPT-6-Luna" to "GPT-6.3-Astra" in Settings
+    And I choose "High" as the default reasoning in Settings
+    Then Settings displays "GPT-6.3-Astra" as the default model
+    Then Settings displays "High" as the default reasoning
+    When I press "Show Claude defaults" in Settings
+    Then Settings displays the new thread defaults
+    When I press "Show Codex defaults" in Settings
+    Then Settings displays "GPT-6.3-Astra" as the default model
+    Then Settings displays "High" as the default reasoning
+    When I press "Reset this provider's model and reasoning to its own defaults" in Settings
+    Then Settings displays "Provider default" as the default model
+    And Settings displays "Model default" as the default reasoning
+
+
+  @settings.general
+  Scenario: A one-off model choice leaves saved new-thread defaults alone
+    When I open Settings on "models"
+    And I press "Show Claude defaults" in Settings
+    And I choose "High" as the default reasoning in Settings
+    And I close Settings
+    And I start a new thread
+    And I pick "Opus 5.5" from the "model" menu
+    And I send "Try a one-off model"
+    Then a thread called "Try a one-off model" opens
+    When I start a new thread
+    Then the model chip says "Claude · Fable 5.1 · High"

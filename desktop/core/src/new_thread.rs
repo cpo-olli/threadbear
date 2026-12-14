@@ -860,6 +860,8 @@ pub fn by_provider(accounts: &[Account]) -> Vec<&Account> {
 /// each is cleared when it's sent, except what `Remembered` keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewThreadPicks {
+    pub models: HashMap<String, Option<String>>,
+    pub efforts: HashMap<String, Option<String>>,
     pub cwd: Option<String>,
     pub account: Option<String>,
     pub pool: Option<String>,
@@ -1036,6 +1038,9 @@ impl Draft<'_> {
 
     /// `AppModel.lastPoolId`.
     fn last_pool(&self) -> Option<&str> {
+        if self.logins.defaults.use_saved {
+            return self.logins.defaults.pool_id.as_deref();
+        }
         self.mem
             .last_pool
             .as_deref()
@@ -1336,6 +1341,29 @@ impl Draft<'_> {
         groups
     }
 
+    /// Saved settings beat remembered choices; explicit picks last for this draft.
+    pub fn model_for(&self, provider: &str) -> Option<String> {
+        if let Some(model) = self.picks.models.get(provider) {
+            return model.clone();
+        }
+        if self.logins.defaults.use_saved {
+            self.logins.defaults.model_for(provider).map(str::to_owned)
+        } else {
+            self.mem.last_models.get(provider).cloned()
+        }
+    }
+
+    pub fn effort_for(&self, provider: &str) -> Option<String> {
+        if let Some(effort) = self.picks.efforts.get(provider) {
+            return effort.clone();
+        }
+        if self.logins.defaults.use_saved {
+            self.logins.defaults.efforts.get(provider).cloned()
+        } else {
+            self.mem.effort_for(provider)
+        }
+    }
+
     /// `threads.create`'s params for this draft (AppModel.newThreadRequest):
     /// the text, its pictures' JSON, and the folder, pool or login, model,
     /// effort and mode. `away` is a runner that hasn't said its logins yet.
@@ -1359,7 +1387,7 @@ impl Draft<'_> {
             if pool_providers(pool, &self.logins.accounts).len() > 1 {
                 out["provider"] = serde_json::json!(provider);
             }
-            let mut model = self.mem.last_models.get(&provider).cloned();
+            let mut model = self.model_for(&provider);
             if model.is_none() && pool_providers(pool, &self.logins.accounts).len() > 1 {
                 model = self
                     .logins
@@ -1375,7 +1403,7 @@ impl Draft<'_> {
             if let Some(model) = model {
                 out["model"] = serde_json::json!(model);
             }
-            if let Some(effort) = self.mem.effort_for(&provider) {
+            if let Some(effort) = self.effort_for(&provider) {
                 out["effort"] = serde_json::json!(effort);
             }
             return out;
@@ -1387,10 +1415,10 @@ impl Draft<'_> {
             .account(&account)
             .map_or("claude", Account::provider_id)
             .to_owned();
-        if let Some(model) = self.mem.last_models.get(&provider) {
+        if let Some(model) = self.model_for(&provider) {
             out["model"] = serde_json::json!(model);
         }
-        if let Some(effort) = self.mem.effort_for(&provider) {
+        if let Some(effort) = self.effort_for(&provider) {
             out["effort"] = serde_json::json!(effort);
         }
         out
@@ -1447,6 +1475,48 @@ mod tests {
     use super::*;
     use chrono::{FixedOffset, TimeZone};
     use serde_json::json;
+
+    #[test]
+    fn saved_defaults_ignore_last_used_but_allow_one_draft_override() {
+        let mut l = with_pools();
+        l.pools.push(crate::logins::Pool {
+            id: "codex".into(),
+            title: "Codex".into(),
+            account_ids: vec!["codex-main".into()],
+            ..Default::default()
+        });
+        l.defaults.use_saved = true;
+        l.defaults.pool_id = Some("codex".into());
+        l.defaults
+            .models
+            .insert("codex".into(), "saved-model".into());
+        l.defaults.efforts.insert("codex".into(), "high".into());
+        let mut mem = Remembered::default();
+        mem.last_pool = Some("claude".into());
+        mem.set_model("codex", Some("old-model"));
+        mem.set_effort("codex", Some("low"));
+        let mut picks = NewThreadPicks::default();
+        let d = draft(&l, &picks, &mem);
+        assert_eq!(d.pool_id().as_deref(), Some("codex"));
+        assert_eq!(d.model_for("codex").as_deref(), Some("saved-model"));
+        assert_eq!(d.effort_for("codex").as_deref(), Some("high"));
+        picks.models.insert("codex".into(), Some("one-off".into()));
+        picks.efforts.insert("codex".into(), Some("medium".into()));
+        let d = draft(&l, &picks, &mem);
+        let request = d.create_params("hello", Vec::new(), false);
+        assert_eq!(request["model"], "one-off");
+        assert_eq!(request["effort"], "medium");
+        picks = NewThreadPicks::default();
+        assert_eq!(
+            draft(&l, &picks, &mem).create_params("next", Vec::new(), false)["model"],
+            "saved-model"
+        );
+        l.defaults.models.clear();
+        l.defaults.efforts.clear();
+        let request = draft(&l, &picks, &mem).create_params("provider default", Vec::new(), false);
+        assert!(request.get("model").is_none());
+        assert!(request.get("effort").is_none());
+    }
 
     fn usage(five: f64, week: f64) -> Value {
         json!({ "blocked": false, "windows": [

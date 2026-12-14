@@ -220,3 +220,12 @@ runner, app and phone; it's usually better to hide its entry point.
 | Folder browser in the side pane | `desktop/gpui/src/folders.rs`, `desktop/core/src/folders.rs`; `files.list` in `runner/src/files.ts` |
 | Setup cards on first launch | `desktop/core/src/hello.rs` (cards, words), `desktop/gpui/src/hello.rs` (drawing, sign-in, pairing), `desktop/gpui/icons/bear/`, `desktop/scripts/hello-e2e.mjs`. Take them out by having `tour_start_if_new` in `desktop/gpui/src/tour.rs` start the tour again. The App Store link (`APP_STORE`) is Mike's iPhone app. |
 | First-run tour and sample threads | `desktop/core/src/tour.rs`, `desktop/gpui/src/{tour,setup_panel}.rs`; `runner/src/samples.ts`, `desktop/scripts/tour-e2e.mjs`. Since the setup cards it only runs from Help > Take the Tour. |
+
+
+New-thread model and reasoning controls live in
+`desktop/gpui/src/settings_window/thread_defaults.rs`, using the shared model
+picker. `runner/src/thread-defaults.ts` validates and patches the existing
+runner defaults through `settings.update.newThreads`. Saving opts that runner
+into explicit defaults (`defaults.useSaved`); untouched installs keep their
+last-used behavior. The controls are available to every fork with no account
+names or model ids hard-coded.

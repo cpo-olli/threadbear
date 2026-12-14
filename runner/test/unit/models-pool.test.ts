@@ -11,7 +11,7 @@ import path from 'node:path';
 import { tmpDir } from '../helpers/tmp.ts';
 import { testConfig } from '../helpers/test-config.ts';
 import { FakeClock } from '../../src/clock.ts';
-import { ensureHome, readRunnerJson } from '../../src/config.ts';
+import { ensureHome, readRunnerJson, loadConfig } from '../../src/config.ts';
 import { nullLogger } from '../../src/log.ts';
 import { Models, WARM_IDLE_MS } from '../../src/models/index.ts';
 import type { ModelSettings } from '../../src/models/index.ts';
@@ -815,4 +815,44 @@ test('warm: a waiting call does not queue behind two background calls', async ()
   assert.deepEqual((await Promise.all([...background, queued])).map((x) => x.ok && x.value), ['slow', 'slow', 'slow']);
   // And the waiting call took no slot it then gave back: two at once still.
   assert.equal(s.cli.length, 4);
+});
+
+
+test('settings: new-thread defaults patch providers, persist, reset and reject atomically', () => {
+  const home = tmpDir();
+  ensureHome(home);
+  const cfg = testConfig(home);
+  const svc = new SettingsService({ config: cfg, publish: () => {}, poolIds: () => ['claude', 'codex'] });
+  const update = settingsMethods(svc)['settings.update'];
+  update({ newThreads: { pool: 'codex', models: { codex: 'gpt-test', claude: 'sonnet' }, efforts: { codex: 'high' } } });
+  assert.equal(cfg.defaults.poolId, 'codex');
+  assert.equal(cfg.defaults.useSaved, true);
+  assert.equal(cfg.defaults.models?.codex, 'gpt-test');
+  assert.equal(readRunnerJson(home).defaults?.efforts?.codex, 'high');
+  assert.equal(svc.get().newThreads.models.claude, 'sonnet');
+  const reloaded = loadConfig({ THREADBEAR_HOME: home, HOME: home, PATH: '' });
+  assert.equal(reloaded.defaults.useSaved, true);
+  assert.equal(reloaded.defaults.models?.codex, 'gpt-test');
+  assert.equal(reloaded.defaults.efforts?.codex, 'high');
+  const before = readRunnerJson(home);
+  for (const bad of [
+    { pool: 'missing' }, { models: { unknown: 'x' } }, { models: { codex: '  ' } },
+    { efforts: { codex: 'persistent' } }, { efforts: { codex: 'wrong' } }, { models: [] },
+  ]) {
+    assert.throws(() => update({ newThreads: bad, quietInbox: true }));
+    assert.deepEqual(readRunnerJson(home), before);
+    assert.equal(cfg.defaults.models?.codex, 'gpt-test');
+  }
+  update({ newThreads: { models: { codex: null }, efforts: { codex: null } } });
+  assert.equal(cfg.defaults.models?.codex, undefined);
+  assert.equal(cfg.defaults.efforts?.codex, undefined);
+  assert.equal(cfg.defaults.models?.claude, 'sonnet');
+  assert.equal(cfg.defaults.poolId, 'codex');
+  assert.equal(cfg.defaults.useSaved, true);
+  assert.equal(svc.get().newThreads.models.codex, undefined);
+  cfg.defaults.model = 'legacy-claude';
+  update({ newThreads: { models: { claude: null } } });
+  assert.equal(cfg.defaults.model, undefined);
+  assert.equal(readRunnerJson(home).defaults?.model, undefined);
+  assert.equal(svc.get().newThreads.models.claude, undefined);
 });

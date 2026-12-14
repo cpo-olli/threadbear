@@ -2395,6 +2395,7 @@ export class Runner {
     const defaults: RunnerDefaults = { cwd: this.cfg.defaults.cwd, accountId: this.defaultAccountId(accounts) };
     const poolId = this.defaultPoolId(pools, this.usable(accounts), defaults.accountId);
     if (poolId) defaults.poolId = poolId;
+    if (this.cfg.defaults.useSaved) defaults.useSaved = true;
     // `model` is Claude's, for apps that predate `models`.
     const claudeModel = this.defaultModelFor('claude');
     if (claudeModel) defaults.model = claudeModel;

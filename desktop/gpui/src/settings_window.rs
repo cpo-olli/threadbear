@@ -51,6 +51,7 @@ mod reviewers;
 mod runners;
 mod search;
 mod small_jobs;
+mod thread_defaults;
 
 use search::SearchCrumb;
 
@@ -301,6 +302,9 @@ pub(crate) struct SettingsWindow {
     client: std::sync::Arc<threadbear_client::runner::Client>,
     pub(crate) tab: Tab,
     hovered: Option<Tab>,
+    defaults_provider: Option<String>,
+    #[cfg(feature = "automation")]
+    defaults_drawn: Vec<String>,
     /// Code review's model pickers, by row, made as each first opens.
     reviewer_pickers: std::rc::Rc<
         std::cell::RefCell<
@@ -688,6 +692,9 @@ impl SettingsWindow {
             client,
             tab,
             hovered: None,
+            defaults_provider: None,
+            #[cfg(feature = "automation")]
+            defaults_drawn: Vec::new(),
             reviewer_pickers: std::rc::Rc::default(),
             instructions,
             instructions_base: None,
@@ -2534,6 +2541,9 @@ impl SettingsWindow {
             return vec![plain_note(&waiting_text(&self.app, cx), cx)];
         };
         let mut sections = Vec::new();
+        if let Some(defaults) = self.thread_defaults_section(settings, None, cx) {
+            sections.push(defaults);
+        }
         if let Some(small_jobs) = self.small_jobs_section(settings, None, cx) {
             sections.push(small_jobs);
         }
@@ -2621,7 +2631,7 @@ impl SettingsWindow {
             "settings-small-jobs-section",
             "Small jobs",
             "Titles and the librarian run on one of this pool's logins, trying providers in order (Claude uses Haiku, then Codex and other small-job providers when out of room), and count towards its usage. When every login is out of room they wait. None turns them off.",
-            "change this, its provider order, or which model and effort new threads start on. Your agent edits them in runner.json.",
+            "change this pool or its provider order.",
             crumb,
             vec![row("Run on", menu, cx)],
             cx,
@@ -3590,6 +3600,7 @@ impl SettingsWindow {
             "windowBackground": threadbear_core::accent::format_hex(style::rgba_u32(gpui_kit::Rgba::from(cx.theme().background))),
             "compact": style::compact(),
             "font": style::font_choice().name(),
+            "newThreadDefaults": self.defaults_drawn,
             "defaultFolder": settings.as_ref().map(|s| s.default_cwd.clone()),
             "keepAwake": settings.as_ref().and_then(|s| s.keep_awake),
             "fullSync": settings.as_ref().and_then(|s| s.full_sync),
@@ -3744,6 +3755,18 @@ pub(crate) use keyboard::automation as keyboard_automation;
 /// (pools_automation.rs). The automation's `dump` calls it after drawing.
 #[cfg(feature = "automation")]
 pub(crate) fn note_drawn(view: &Entity<SettingsWindow>, window: &mut Window, cx: &mut App) {
+    use gpui_kit::test::TestQueryExt as _;
+    let drawn = window
+        .elements()
+        .into_iter()
+        .filter(|t| {
+            t.visible()
+                && t.path()
+                    .contains(&ElementId::from("settings-thread-defaults"))
+        })
+        .filter_map(|t| t.label().map(str::to_owned))
+        .collect();
+    view.update(cx, |this, _| this.defaults_drawn = drawn);
     devices::note_drawn(view, window, cx);
     pools_automation::note_drawn(view, window, cx);
 }

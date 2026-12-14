@@ -405,6 +405,7 @@ const devicesRefusal = () => {
 
 let mockInstructions = { text: '' };
 const settings = {
+  newThreads: { pool: defaults.poolId ?? null, models: { ...defaults.models }, efforts: { ...defaults.efforts }, useSaved: false },
   defaultCwd: defaults.cwd, idleMinutes: 30, maxLiveCLIs: 6, followMain: true, bulletReplies: true, oneReply: true, labReview: true, labReviewers: [{ provider: 'codex', model: 'gpt-6.1-sol' }, { provider: 'claude', effort: 'xhigh' }], labPanel: [], labPanelLines: 150, keepAwake: true, fullSync: false, spareWeek: true, quietInbox: false, prAutoFix: true, prAutoFixAlso: [], prAutoFixNever: [], outsideHold: true,
   models: {
     pool: 'claude',
@@ -2624,6 +2625,16 @@ async function dispatch(client, method, p) {
     case 'settings.get':
       return { settings };
     case 'settings.update': {
+      if (p.newThreads) {
+        settings.newThreads.useSaved = defaults.useSaved = true;
+        if (p.newThreads.pool !== undefined) settings.newThreads.pool = defaults.poolId = p.newThreads.pool;
+        for (const key of ['models', 'efforts']) {
+          for (const [provider, value] of Object.entries(p.newThreads[key] ?? {})) {
+            if (value === null) { delete settings.newThreads[key][provider]; delete defaults[key][provider]; }
+            else { settings.newThreads[key][provider] = value; defaults[key][provider] = value; }
+          }
+        }
+      }
       for (const [id, on] of Object.entries(p.experiments ?? {})) {
         const experiment = settings.experiments?.find((e) => e.id === id);
         if (!experiment || typeof on !== 'boolean') throw rpcError(-32602, 'Choose an existing experiment and an on or off value.');

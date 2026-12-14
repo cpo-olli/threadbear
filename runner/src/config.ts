@@ -78,6 +78,8 @@ export type Config = {
     cwd: string;
     accountId?: string;
     poolId?: string;
+    // Explicit defaults from Settings take precedence over remembered picker choices.
+    useSaved?: boolean;
     model?: string;
     models?: Partial<Record<Provider, string>>;
     efforts?: Partial<Record<Provider, EffortLevel>>;
@@ -204,6 +206,8 @@ export type RunnerJson = {
     // The pool a new thread with nothing named starts on: the last one
     // named in threads.create (Runner.rememberPool).
     poolId?: string;
+    // Explicit defaults from Settings take precedence over remembered picker choices.
+    useSaved?: boolean;
     model?: string;
     models?: Partial<Record<Provider, string>>;
     efforts?: Partial<Record<Provider, EffortLevel>>;
@@ -545,6 +549,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { readOnl
     defaults: {
       cwd: expand(json.defaults?.cwd || DEFAULT_CWD),
       accountId: json.defaults?.accountId,
+      ...(json.defaults?.useSaved === true ? { useSaved: true } : {}),
       ...(nonEmpty(json.defaults?.poolId) ? { poolId: nonEmpty(json.defaults?.poolId) } : {}),
       model: nonEmpty(json.defaults?.model),
       ...(models ? { models } : {}),

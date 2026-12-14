@@ -768,6 +768,12 @@ type RunnerScreen = {
 // The runner's settings, as the Settings window shows them. Everything here
 // is kept in runner.json except the key, which only the runner ever reads.
 type Settings = {
+  newThreads?: {        // absent on an older runner; Settings > Models
+    pool: string | null
+    models: { [provider]: string }
+    efforts: { [provider]: EffortLevel }
+    useSaved: boolean   // saved defaults beat the desktop's last-used picks
+  }
   defaultCwd: string    // where a new thread starts when it names no folder
   idleMinutes: number   // a CLI with no turn for this long is released
   maxLiveCLIs: number   // most CLIs kept live at once

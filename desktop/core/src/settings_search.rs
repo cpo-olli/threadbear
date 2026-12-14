@@ -23,6 +23,7 @@ pub enum SettingsSection {
     Instructions,
     CodeReview,
     PullRequests,
+    ThreadDefaults,
     SmallJobs,
     PrivateFolders,
     Pools,
@@ -40,7 +41,7 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::NewThreads,
         Self::Usage,
         Self::Sleep,
@@ -56,6 +57,7 @@ impl SettingsSection {
         Self::Instructions,
         Self::CodeReview,
         Self::PullRequests,
+        Self::ThreadDefaults,
         Self::SmallJobs,
         Self::PrivateFolders,
         Self::Pools,
@@ -86,7 +88,7 @@ impl SettingsSection {
             Self::Keyboard => "keyboard",
             Self::Instructions => "instructions",
             Self::CodeReview | Self::PullRequests => "code-review",
-            Self::SmallJobs | Self::PrivateFolders => "models",
+            Self::ThreadDefaults | Self::SmallJobs | Self::PrivateFolders => "models",
             Self::Pools => "pools",
             Self::Plugins => "plugins",
             Self::Connectors => "connectors",
@@ -113,6 +115,7 @@ impl SettingsSection {
             Self::Instructions => "Instructions",
             Self::CodeReview => "Code review",
             Self::PullRequests => "Pull requests",
+            Self::ThreadDefaults => "New thread defaults",
             Self::SmallJobs => "Small jobs",
             Self::PrivateFolders => "Private folders",
             Self::Pools => "Pools",
@@ -169,6 +172,7 @@ impl SettingsSection {
             Self::PullRequests => {
                 "code review pull requests pr github auto-fix wand watch comments failing checks ci merge conflict repos repositories owner organisation organization also never allow exclude"
             }
+            Self::ThreadDefaults => "models default model reasoning effort new threads provider pool codex claude",
             Self::SmallJobs => {
                 "models small jobs run on titles librarian haiku pool provider order"
             }

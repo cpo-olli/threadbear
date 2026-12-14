@@ -208,6 +208,7 @@ pub fn default_small_job_providers(pool_providers: &[String]) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunnerSettings {
     pub default_cwd: String,
+    pub new_threads: Option<crate::logins::RunnerDefaults>,
     /// Review by another lab: on unless turned off.
     pub lab_review: bool,
     /// Whether the runner sends `labReview` at all; an older one doesn't, and
@@ -308,6 +309,11 @@ impl RunnerSettings {
         let models = &v["models"];
         RunnerSettings {
             default_cwd: v["defaultCwd"].as_str().unwrap_or("").to_owned(),
+            new_threads: v.get("newThreads").filter(|v| v.is_object()).map(|_| {
+                let mut logins = crate::logins::RunnerLogins::default();
+                logins.apply_settings(v);
+                logins.defaults
+            }),
             lab_review: v["labReview"].as_bool().unwrap_or(true),
             lab_review_supported: v.get("labReview").is_some_and(Value::is_boolean),
             lab_reviewers: v["labReviewers"]
