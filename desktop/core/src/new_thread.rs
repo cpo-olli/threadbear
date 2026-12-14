@@ -1491,8 +1491,10 @@ mod tests {
             .models
             .insert("codex".into(), "saved-model".into());
         l.defaults.efforts.insert("codex".into(), "high".into());
-        let mut mem = Remembered::default();
-        mem.last_pool = Some("claude".into());
+        let mut mem = Remembered {
+            last_pool: Some("claude".into()),
+            ..Default::default()
+        };
         mem.set_model("codex", Some("old-model"));
         mem.set_effort("codex", Some("low"));
         let mut picks = NewThreadPicks::default();
