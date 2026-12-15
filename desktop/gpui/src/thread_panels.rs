@@ -724,6 +724,12 @@ impl Threadbear {
         layout: &DockLayout,
         cx: &mut Context<Self>,
     ) {
+        // on_change is deferred. When several tabs come back together, an
+        // earlier snapshot lacks the later tabs and would mark them as moved
+        // out of their home group. Only reconcile against the current layout.
+        if layout != self.dock.read(cx).layout() {
+            return;
+        }
         let switching = self.thread_panels.switching_context;
         let closed_files: Vec<String> = if switching {
             vec![]
