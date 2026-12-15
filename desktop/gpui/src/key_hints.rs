@@ -181,9 +181,11 @@ impl Threadbear {
         // Header navigation buttons.
         add(&mut out, "Back", C::Back);
         add(&mut out, "Forward", C::Forward);
-        // Right rail Highlights toggle while a thread is open.
-        if self.pane_thread().is_some() && self.projects.open.is_none() {
-            add(&mut out, "Highlights", C::TogglePanels);
+        // The right rail's toggle carries the same shortcut as the View menu.
+        if self.pane_thread().is_some()
+            && (self.projects.open.is_none() || self.has_docked_panes(cx))
+        {
+            add(&mut out, self.panels_action(cx).0, C::TogglePanels);
         }
         // Floating Archived Undo toast (⌘Z archive undo is macOS-only).
         if self.archived_note.is_some() && cfg!(target_os = "macos") {

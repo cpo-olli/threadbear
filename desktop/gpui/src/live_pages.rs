@@ -139,7 +139,7 @@ pub(crate) fn check(path: &str) -> Result<(String, String), String> {
 
 fn is_open_in_pane(path: &str, cx: &App) -> bool {
     let panel = threadbear_core::highlights::file_panel(path);
-    crate::terminal::app(cx).is_some_and(|app| app.read(cx).dock.read(cx).is_showing(&panel))
+    crate::terminal::app(cx).is_some_and(|app| app.read(cx).is_panel_showing(&panel, cx))
 }
 
 fn open_in_pane(page: &LivePage, window: &mut Window, cx: &mut App) {

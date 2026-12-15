@@ -632,7 +632,7 @@ impl ThreadPane {
 fn show_pane(app: &Entity<crate::app::Threadbear>, section: &str, cx: &mut App) {
     let section = section.to_owned();
     app.update(cx, |t, cx| {
-        if !t.dock.read(cx).is_showing(&section) {
+        if !t.is_panel_showing(&section, cx) {
             t.show_pane(&section, cx);
         }
     });

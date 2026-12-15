@@ -64,7 +64,7 @@ pub(crate) fn explain(
     });
     // Over the section it's in, opening that if it's closed.
     app.update(cx, |t, cx| {
-        if !t.dock.read(cx).is_showing(&section) {
+        if !t.is_panel_showing(&section, cx) {
             t.show_pane(&section, cx);
         }
     });

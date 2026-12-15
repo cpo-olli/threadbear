@@ -240,13 +240,10 @@ impl SidePane {
 
     /// A pinned copy of the thread's panel is showing (pinned_panels.rs).
     fn pin_showing(&self, thread_id: &str, panel_id: &str, cx: &App) -> bool {
-        let Some(app) = self.app.upgrade() else {
-            return false;
-        };
-        app.read(cx)
-            .dock
-            .read(cx)
-            .is_showing(&threadbear_core::pinned_panels::panel(thread_id, panel_id))
+        self.dock_showing(
+            &threadbear_core::pinned_panels::panel(thread_id, panel_id),
+            cx,
+        )
     }
 
     fn fetch_panel(

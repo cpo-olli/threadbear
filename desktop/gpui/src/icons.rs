@@ -229,6 +229,8 @@ pub fn try_symbol(name: &str) -> Option<Icon> {
         "text.alignleft" => IconName::TextAlignStart,
         "sidebar.left" => IconName::PanelLeft,
         "sidebar.right" => IconName::PanelRight,
+        "sidebar.right.close" => IconName::PanelRightClose,
+        "sidebar.right.open" => IconName::PanelRightOpen,
         "chevron.left" => IconName::ChevronLeft,
         "square.and.arrow.up" => IconName::Share,
         "doc.plaintext" => IconName::FileText,

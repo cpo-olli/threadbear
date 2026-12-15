@@ -871,7 +871,7 @@ impl Threadbear {
     /// front: one file is drawn in one place at a time (web_panels.rs,
     /// `earlier_preview`), so the main panel says where it is instead.
     fn live_page_open_elsewhere(&self, path: &str, cx: &App) -> bool {
-        self.dock.read(cx).is_showing(&core::file_panel(path))
+        self.is_panel_showing(&core::file_panel(path), cx)
     }
 
     /// The viewer's file, kept in step with the page picked: set once this
@@ -1349,7 +1349,7 @@ impl Threadbear {
             "picked": picked,
             "panel": {
                 "available": !panel_pages.is_empty(),
-                "showing": self.dock.read(cx).is_showing(crate::shell::LIVE_PAGES),
+                "showing": self.is_panel_showing(crate::shell::LIVE_PAGES, cx),
                 "rows": panel_pages.iter().map(|p| row(p, p.status_line())).collect::<Vec<_>>(),
             },
             "busy": self.live_pages.busy.iter().collect::<Vec<_>>(),

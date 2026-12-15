@@ -3198,7 +3198,7 @@ impl SidePane {
     pub(crate) fn dock_showing(&self, panel: &str, cx: &App) -> bool {
         self.app
             .upgrade()
-            .is_some_and(|app| app.read(cx).dock.read(cx).is_showing(panel))
+            .is_some_and(|app| app.read(cx).is_panel_showing(panel, cx))
     }
 
     /// The section that draws what's over the whole pane (a menu, the ⓘ
@@ -3402,7 +3402,7 @@ impl SidePane {
         dock.layout()
             .panels()
             .into_iter()
-            .find(|p| core::is_preview_panel(p) && dock.is_showing(p))
+            .find(|p| core::is_preview_panel(p) && app.read(cx).is_panel_showing(p, cx))
     }
 
     /// The `panels` part of the dump, in AppDump's shape.

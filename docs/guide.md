@@ -1284,8 +1284,14 @@ line between two panels to resize them, and click × on a tab to close it.
 Right-click a title for Hide Title, which leaves the panel without a bar
 while it's on its own; a thin strip along its top still lets you drag it.
 
-The icons down the right edge of the window open and close the thread's
-own panels: Highlights at the top, one for each panel its patches add,
+Click **Hide Panels** at the top of the right edge (⌥⌘P) to give the
+conversation more room. The icons stay put. Click **Show Panels** in
+the same spot to bring back your tabs at the same width, with the same
+one selected. Clicking another icon opens that panel straight away.
+Panels in separate windows stay open.
+
+The icons below it open and close the thread's own panels. There's a pin
+for Highlights, one icon for each panel its patches add,
 the Browser while it has pages for the thread, Files, and Patches at the
 foot when the thread has any. To open a thread in a panel of its own, beside
 the one you're reading, right-click it in the list and pick Open in New
@@ -1388,7 +1394,7 @@ only once you've said yes.
 Highlights is the panel beside the thread that collects what the thread
 has made and shared, so you can find it without scrolling back through
 the conversation. It fills in by itself as the agent works. Its icon is
-the pin at the top of the right-hand edge, which gets a dot while the
+the pin below the panel toggle on the right. It gets a dot while the
 last reply has things for you to do.
 
 From the top, and only when there's something to show:

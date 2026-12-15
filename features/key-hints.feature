@@ -15,10 +15,10 @@ Feature: The keys, shown while ⌘ is held
     Then no keys show beside the buttons
 
   @nav.hints
-  Scenario: Holding ⌘ on a finished thread shows Archive, Find, Copy and Highlights too
+  Scenario: Holding ⌘ on a finished thread shows Archive, Find, Copy and Hide Panels too
     When I open the thread "Tidy the imports in the uploader"
     And I hold ⌘
-    Then the keys show beside the buttons: "Archive ⌘E | Highlights ⌥⌘P | Find ⌘F | Copy ⇧⌘C"
+    Then the keys show beside the buttons: "Archive ⌘E | Hide Panels ⌥⌘P | Find ⌘F | Copy ⇧⌘C"
     When I let go of ⌘
     Then no keys show beside the buttons
 

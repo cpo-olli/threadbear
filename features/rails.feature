@@ -98,6 +98,40 @@ Feature: The rails down the window's edges
     When I click "Highlights" in the right rail
     Then the "Highlights" button in the right rail is lit
 
+  @rail.right
+  Scenario: Hiding the side pane keeps the rail and restores the selected tab
+    When I open the thread "Rebuild the three landing pages"
+    And I click the highlight "copy-review.md"
+    And I open "src/hero.ts" in the thread's folder in the pane
+    And I open "docs/copy-review.md" in the thread's folder in the pane
+    Then the pane shows a "markdown" page with the words "Copy review: home, pricing, docs"
+    When I click "Hide Panels" in the right rail
+    Then the file tabs are still open but out of sight
+    And the right rail has a "Files" button
+    When I open the thread "Morning brief"
+    Then the right rail has a "Show Panels" button
+    When I open the thread "Rebuild the three landing pages"
+    Then the file tabs are still open but out of sight
+    When I click "Show Panels" in the right rail
+    Then the file "docs/copy-review.md" is open as a normal panel beside Highlights
+    And both "docs/copy-review.md" and "src/hero.ts" are open as normal panels
+
+  @rail.right
+  Scenario: Picking a rail button reopens the pane even for the tab just hidden
+    When I open the thread "Morning brief"
+    And I click "Hide Panels" in the right rail
+    And I click "Highlights" in the right rail
+    Then the "Highlights" button in the right rail is lit
+    And the panels are laid out as "row[threads (no title) 29% | thread 47% | highlights 24%]"
+    When I click "Hide Panels" in the right rail
+    And I click "Files" in the right rail
+    Then the "Files" button in the right rail is lit
+    And the right rail has a "Hide Panels" button
+    When I choose "Hide Panels" from the menu bar
+    Then the right rail has a "Show Panels" button
+    When I click "Show Panels" in the right rail
+    Then the "Files" button in the right rail is lit
+
   @rail.dots
   Scenario: Highlights carries a dot while the agent's asks are open
     When I open the thread "Ship the beta to TestFlight"

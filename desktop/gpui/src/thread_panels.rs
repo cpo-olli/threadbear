@@ -37,8 +37,6 @@ pub(crate) struct ThreadPanels {
     /// they opened into: panel id -> home group id. Dragging one out drops it
     /// here so it stays open across threads.
     pub(crate) thread_tabs: HashMap<String, String>,
-    /// Per-thread dynamic panels hidden by View > Hide Panels on the current thread.
-    pub(crate) hidden_thread_tabs: HashSet<String>,
     /// Per-thread dynamic panels closed when switching away, restored on return.
     pub(crate) saved_thread_tabs: HashMap<MainContext, SavedThreadTabs>,
     /// True while `main_context_maybe_changed` is closing tabs for a thread
@@ -634,6 +632,7 @@ impl Threadbear {
         preferred_section: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        self.unfold_panels(cx);
         if self.dock.read(cx).layout().contains(panel) {
             self.dock.update(cx, |m, cx| {
                 m.show(panel, &[], DockDrop::window(DockEdge::Right), cx)
@@ -788,6 +787,13 @@ impl Threadbear {
     /// on first visit after launch). Run whenever the app changes, as that's
     /// every way the main panel can move on.
     pub(crate) fn main_context_maybe_changed(&mut self, cx: &mut Context<Self>) {
+        // Restoring tabs on a thread switch isn't a request to show the pane.
+        let collapsed = self.panels_collapsed;
+        self.sync_context_tabs(cx);
+        self.panels_collapsed = collapsed;
+    }
+
+    fn sync_context_tabs(&mut self, cx: &mut Context<Self>) {
         // The Live pages page's viewer lets go of its file once the main
         // panel shows something else (live_pages_list.rs).
         self.live_pages_page_left(cx);
@@ -847,9 +853,6 @@ impl Threadbear {
             });
         }
         self.thread_panels.thread_tabs.clear();
-        let hidden_tabs = std::mem::take(&mut self.thread_panels.hidden_thread_tabs);
-        self.hidden_panes
-            .retain(|p| !closing_tabs.contains(p) && !hidden_tabs.contains(p));
         let restore = self.thread_panels.saved_thread_tabs.remove(&now);
 
         let needs_main_select = main.as_ref().is_some_and(|g| g.selected != MAIN);

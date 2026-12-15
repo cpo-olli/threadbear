@@ -689,6 +689,7 @@ impl Threadbear {
                 self.open(thread, window, cx);
             }
         }
+        self.unfold_panels(cx);
         let shown = self.dock.read(cx).layout().contains(id);
         if beside && !shown {
             // Next to the main panel, as a thread's own panel goes.

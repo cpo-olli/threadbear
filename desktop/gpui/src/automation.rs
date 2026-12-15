@@ -1856,7 +1856,7 @@ fn shell_step(
                     }
                     t.show_pane(id, cx);
                 } else if let Some(show) = cmd["show"].as_bool() {
-                    let shown = t.dock.read(cx).is_showing(shell::HIGHLIGHTS);
+                    let shown = t.is_panel_showing(shell::HIGHLIGHTS, cx);
                     if show != shown {
                         t.click_rail(shell::HIGHLIGHTS, cx);
                     }
@@ -1875,9 +1875,7 @@ fn shell_step(
             }
             let showing = app
                 .read(cx)
-                .dock
-                .read(cx)
-                .is_showing(cmd["id"].as_str().unwrap_or(shell::HIGHLIGHTS));
+                .is_panel_showing(cmd["id"].as_str().unwrap_or(shell::HIGHLIGHTS), cx);
             Ok(json!(if showing { "ok showing" } else { "ok hidden" }))
         }
         "float" => {

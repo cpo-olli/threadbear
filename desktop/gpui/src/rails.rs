@@ -965,7 +965,7 @@ impl Threadbear {
             )
     }
 
-    /// The column down the right (`PanelRail`): Highlights at the top, a
+    /// The column down the right (`PanelRail`): the pane toggle, Highlights, a
     /// button per panel, Files, and Patches at the foot. Only while a thread
     /// is open.
     pub(crate) fn render_right_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -976,8 +976,7 @@ impl Threadbear {
         let Some(thread) = thread else {
             return div().into_any_element();
         };
-        let dock = self.dock.read(cx);
-        let showing = |panel: &str| dock.is_showing(panel);
+        let showing = |panel: &str| self.is_panel_showing(panel, cx);
         let highlights_shown = showing(shell::HIGHLIGHTS);
         let files_shown = showing(shell::FILES);
         let patches_shown = showing(shell::PATCHES);
@@ -995,18 +994,30 @@ impl Threadbear {
             .into_iter()
             .map(|p| {
                 // Or the thread's pinned copy of it (pinned_panels.rs).
-                let shown = dock.is_showing(&p.id)
-                    || dock.is_showing(&crate::pinned_panels::pinned_panel(&thread.id, &p.id));
+                let shown = showing(&p.id)
+                    || showing(&crate::pinned_panels::pinned_panel(&thread.id, &p.id));
                 (p, shown)
             })
             .collect();
-        let _ = dock;
         let mut column = vec![];
+        if !project_page || self.has_docked_panes(cx) {
+            let (title, icon) = self.panels_action(cx);
+            let mut toggle = RailButton::new(
+                "rail-toggle-panels",
+                icon,
+                self.shortcut_tip(title, ShortcutCommand::TogglePanels),
+                false,
+            );
+            toggle.hint = self.shortcut_display(ShortcutCommand::TogglePanels);
+            toggle.hint_placement = crate::key_hints::Placement::Before;
+            column.push(rail_button(
+                toggle,
+                |this, _, cx| this.toggle_panels(cx),
+                cx,
+            ));
+        }
         let mut highlights =
             RailButton::new("rail-highlights", "pin", "Highlights", highlights_shown);
-        highlights.tip = self.shortcut_tip("Highlights", ShortcutCommand::TogglePanels);
-        highlights.hint = self.shortcut_display(ShortcutCommand::TogglePanels);
-        highlights.hint_placement = crate::key_hints::Placement::Before;
         highlights.dot = open_ask;
         if !project_page {
             let button = rail_button(
@@ -1164,8 +1175,11 @@ impl Threadbear {
         let mut right = vec![];
         if let Some(thread) = self.pane_thread() {
             let project_page = self.projects.open.is_some();
-            let dock = self.dock.read(cx);
-            let showing = |p: &str| dock.is_showing(p);
+            let showing = |p: &str| self.is_panel_showing(p, cx);
+            if !project_page || self.has_docked_panes(cx) {
+                let (title, _) = self.panels_action(cx);
+                right.push(json!({ "title": title, "tip": self.shortcut_tip(title, ShortcutCommand::TogglePanels), "active": false }));
+            }
             let open_ask = thread
                 .asks
                 .iter()
@@ -1173,7 +1187,7 @@ impl Threadbear {
                 .any(|a| !a.ticked.unwrap_or(false))
                 && thread.asks_seq.is_some();
             if !project_page {
-                right.push(json!({ "title": "Highlights", "tip": self.shortcut_tip("Highlights", ShortcutCommand::TogglePanels), "dot": open_ask, "active": showing(shell::HIGHLIGHTS) }));
+                right.push(json!({ "title": "Highlights", "dot": open_ask, "active": showing(shell::HIGHLIGHTS) }));
             }
             for p in thread.panels.iter().flatten() {
                 if let (Some(id), Some(title)) = (p["id"].as_str(), p["title"].as_str()) {

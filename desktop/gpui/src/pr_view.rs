@@ -2078,7 +2078,7 @@ impl Threadbear {
                     "url": url,
                     "title": self.pr_panel_title(id),
                     "tip": self.pr_panel_tip(id, cx),
-                    "showing": dock.is_showing(id),
+                    "showing": self.is_panel_showing(id, cx),
                     "floating": dock.layout().is_floating(id),
                     "perThread": self.thread_panels.thread_tabs.contains_key(id),
                     "pr": side.prs.describe(url),

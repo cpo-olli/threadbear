@@ -84,8 +84,8 @@ pub struct Threadbear {
     /// View > Show Frame Rate's readout, while it's showing.
     #[cfg(feature = "frame-stats")]
     pub(crate) frame_rate: Option<Entity<crate::frame_stats::FrameRate>>,
-    /// The pane sections Hide Panels closed, for Show Panels (`hiddenPanes`).
-    pub(crate) hidden_panes: Vec<String>,
+    /// Hide Panels leaves the dock and its tab selections intact.
+    pub(crate) panels_collapsed: bool,
     /// The activity bar's panels Hide Sidebar Panels closed, for bringing back.
     pub(crate) hidden_sidebar_panels: Vec<String>,
     pub(crate) mode: SidebarMode,
@@ -458,7 +458,7 @@ impl Threadbear {
                 let app = watched.upgrade()?;
                 let app = app.read(cx);
                 (app.projects.open.is_none()
-                    && app.dock.read(cx).is_showing(crate::agent_browser::BROWSER))
+                    && app.is_panel_showing(crate::agent_browser::BROWSER, cx))
                 .then(|| app.pane_thread().map(|t| t.id))?
             })
         });
@@ -672,7 +672,7 @@ impl Threadbear {
             dock_view,
             #[cfg(feature = "frame-stats")]
             frame_rate: None,
-            hidden_panes: Vec::new(),
+            panels_collapsed: false,
             hidden_sidebar_panels: Vec::new(),
             mode: SidebarMode::Inbox,
             view_switched: None,
@@ -1058,6 +1058,7 @@ impl Threadbear {
         use threadbear_dock::{DockDrop, DockEdge};
         let id = match panel {
             RequestedPanel::Section(section) => {
+                self.unfold_panels(cx);
                 let (thread_id, section) = (thread.id.clone(), section.clone());
                 self.side
                     .update(cx, |side, cx| side.choose_section(&thread_id, &section, cx));

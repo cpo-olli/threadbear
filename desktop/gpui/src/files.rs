@@ -3880,7 +3880,7 @@ impl Threadbear {
                     "kind": kind,
                     "path": path,
                     "title": self.panel_title(id, cx),
-                    "showing": dock.is_showing(id),
+                    "showing": dock.layout().is_floating(id) || self.dock_view.read(cx).shows(id, cx),
                     "floating": dock.layout().is_floating(id),
                     "perThread": self.thread_panels.thread_tabs.contains_key(id),
                     "pane": Value::Object(details),

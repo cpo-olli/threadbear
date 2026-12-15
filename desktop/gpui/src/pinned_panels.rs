@@ -150,7 +150,7 @@ impl Threadbear {
                     "title": self.pinned_title(id),
                     "tip": self.pinned_tip(id),
                     "available": self.panel_available(id, cx),
-                    "showing": dock.is_showing(id),
+                    "showing": self.is_panel_showing(id, cx),
                     "rows": rows,
                 }))
             })

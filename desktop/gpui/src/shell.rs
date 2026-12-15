@@ -801,6 +801,16 @@ impl Threadbear {
     /// `available` in `RootView.content`: Highlights, Files and a thread's own
     /// panels for a thread that has them; the rest always.
     pub(crate) fn panel_available(&self, panel: &str, cx: &App) -> bool {
+        !self.pane_hidden(panel, cx) && self.panel_has_content(panel, cx)
+    }
+
+    fn pane_hidden(&self, panel: &str, cx: &App) -> bool {
+        self.panels_collapsed
+            && self.is_pane(panel)
+            && !self.dock.read(cx).layout().is_floating(panel)
+    }
+
+    fn panel_has_content(&self, panel: &str, cx: &App) -> bool {
         // Folded away with ⌘/: the main panel takes its room, and it comes
         // back at the same width (thread_panels.rs).
         if panel == THREADS {
@@ -858,8 +868,14 @@ impl Threadbear {
         }
     }
 
-    fn is_panel_showing(&self, panel: &str, cx: &App) -> bool {
-        self.dock.read(cx).is_showing(panel)
+    pub(crate) fn is_panel_showing(&self, panel: &str, cx: &App) -> bool {
+        !self.pane_hidden(panel, cx) && self.dock.read(cx).is_showing(panel)
+    }
+
+    fn is_pane(&self, panel: &str) -> bool {
+        Self::is_pane_section(panel)
+            || crate::pinned_panels::pinned(panel).is_some()
+            || self.thread_panels.thread_tabs.contains_key(panel)
     }
 
     /// The pane sections open in the dock, in layout order (`openPanes`),
@@ -871,17 +887,14 @@ impl Threadbear {
             .layout()
             .panels()
             .into_iter()
-            .filter(|p| {
-                Self::is_pane_section(p)
-                    || crate::pinned_panels::pinned(p).is_some()
-                    || self.thread_panels.thread_tabs.contains_key(p)
-            })
+            .filter(|p| self.is_pane(p))
             .collect()
     }
 
     /// Shows a section's panel, beside another pane section if one's open,
     /// else down the right of the window (`showPane`).
     pub(crate) fn show_pane(&mut self, panel: &str, cx: &mut Context<Self>) {
+        self.unfold_panels(cx);
         let near = self.open_panes(cx);
         let near_refs: Vec<&str> = near.iter().map(String::as_str).collect();
         self.dock.update(cx, |m, cx| {
@@ -898,6 +911,7 @@ impl Threadbear {
             .own_pin(panel, cx)
             .filter(|_| !self.is_panel_showing(panel, cx))
         {
+            self.unfold_panels(cx);
             self.dock.update(cx, |m, cx| m.select(&pin, cx));
             return;
         }
@@ -956,8 +970,8 @@ impl Threadbear {
     }
 
     /// ⇧⌘B (Wayne, 22 Nov): closes the activity bar's panels that are open,
-    /// remembered, and brings the same ones back under the threads list, as
-    /// Hide Panels does for the ones beside the thread. The list stays.
+    /// remembered, and brings the same ones back under the threads list.
+    /// The list stays.
     fn toggle_sidebar_panels(&mut self, cx: &mut Context<Self>) {
         let open = self.open_sidebar_panels(cx);
         if open.is_empty() {
@@ -996,56 +1010,46 @@ impl Threadbear {
         }
     }
 
-    /// `panelsShown.toggle()`: the pane sections go away, remembered, and
-    /// come back as they were (Highlights if none were open).
-    fn toggle_panels(&mut self, cx: &mut Context<Self>) {
-        let open = self.open_panes(cx);
-        if open.is_empty() {
-            let panes = if self.hidden_panes.is_empty() {
-                vec![HIGHLIGHTS.to_string()]
-            } else {
-                std::mem::take(&mut self.hidden_panes)
-            };
-            let hidden_tabs = std::mem::take(&mut self.thread_panels.hidden_thread_tabs);
-            for panel in &panes {
-                if hidden_tabs.contains(panel) {
-                    if let Some(url) = threadbear_core::pull_requests::panel_url(panel) {
-                        self.open_pr_panel(url, None, cx);
-                        continue;
-                    }
-                    if threadbear_core::highlights::file_panel_path(panel).is_some() {
-                        self.reopen_file_panel(panel, cx);
-                        continue;
-                    }
-                    if threadbear_core::highlights::folder_panel_path(panel).is_some() {
-                        self.reopen_folder_panel(panel, cx);
-                        continue;
-                    }
-                    if crate::review_window::review_panel_thread(panel).is_some() {
-                        self.reopen_review_panel(panel, cx);
-                        continue;
-                    }
-                }
-                self.show_pane(panel, cx);
-            }
+    /// Like Collapse Threads, keep the layout, widths and live tabs in place.
+    /// A panel in its own window stays there.
+    pub(crate) fn has_docked_panes(&self, cx: &App) -> bool {
+        let layout = self.dock.read(cx).layout();
+        DockLayout::panels_in(&layout.root)
+            .iter()
+            .any(|p| self.is_pane(p) && self.panel_has_content(p, cx))
+    }
+
+    /// The title and icon always describe what the next click will do.
+    pub(crate) fn panels_action(&self, cx: &App) -> (&'static str, &'static str) {
+        if !self.panels_collapsed && self.has_docked_panes(cx) {
+            ("Hide Panels", "sidebar.right.close")
         } else {
-            self.thread_panels.hidden_thread_tabs = open
-                .iter()
-                .filter(|p| self.thread_panels.thread_tabs.contains_key(*p))
-                .cloned()
-                .collect();
-            self.thread_panels.switching_context = true;
-            self.dock.update(cx, |m, cx| {
-                for panel in &open {
-                    m.close(panel, cx);
-                }
-            });
-            self.thread_panels.switching_context = false;
-            self.hidden_panes = open;
+            ("Show Panels", "sidebar.right.open")
+        }
+    }
+
+    pub(crate) fn unfold_panels(&mut self, cx: &mut Context<Self>) {
+        if self.panels_collapsed {
+            self.panels_collapsed = false;
+            self.dock.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_panels(&mut self, cx: &mut Context<Self>) {
+        if !self.has_docked_panes(cx) {
+            self.show_pane(HIGHLIGHTS, cx);
+        } else if self.panels_collapsed {
+            self.unfold_panels(cx);
+        } else {
+            self.panels_collapsed = true;
+            self.dock.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
     }
 
     pub(crate) fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
+        self.unfold_panels(cx);
         self.dock
             .update(cx, |m, cx| m.set_layout(default_layout(), cx));
     }
@@ -2133,7 +2137,6 @@ impl Threadbear {
         let t = self.open_thread();
         let has_thread = t.is_some();
         let zoom_now = style::zoom_percent();
-        let panels_shown = !self.open_panes(cx).is_empty();
         let threads_showing = self.threads_showing(cx);
         let terminal_shown = self.is_panel_showing(TERMINAL, cx);
         let archived = t.is_some_and(|t| t.is_archived());
@@ -2227,14 +2230,7 @@ impl Threadbear {
                         },
                         Command::CollapseThreads,
                     ),
-                    item(
-                        if panels_shown {
-                            "Hide Panels"
-                        } else {
-                            "Show Panels"
-                        },
-                        Command::TogglePanels,
-                    ),
+                    item(self.panels_action(cx).0, Command::TogglePanels),
                     self.sidebar_panels_item(cx),
                     item(
                         if terminal_shown {

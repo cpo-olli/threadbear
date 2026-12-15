@@ -14,7 +14,7 @@ When('I click {string} in the activity bar', async function (this: ThreadbearWor
 });
 
 When('I click {string} in the right rail', async function (this: ThreadbearWorld, title: string) {
-  // A button with a key (Highlights) names it in its tooltip, as the dump says.
+  // A button with a key names it in its tooltip, as the dump says.
   const button = await this.until(`a ${title} button in the right rail`, (d) => d.rails?.right.find((b) => b.title === title));
   await this.app.do({ cmd: 'click', tip: button.tip ?? title });
 });

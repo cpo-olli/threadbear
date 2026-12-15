@@ -159,6 +159,13 @@ Then('the folder {string} is open as a normal panel beside Highlights', async fu
   });
 });
 
+Then('the file tabs are still open but out of sight', async function (this: ThreadbearWorld) {
+  await this.until('two hidden file tabs', (d) => {
+    const tabs = filePanels(d).filter((p) => p.kind === 'file');
+    return tabs.length === 2 && tabs.every((p) => !p.showing);
+  });
+});
+
 Then('no file or folder panel is open', async function (this: ThreadbearWorld) {
   await this.until('no file or folder panels in the dock', (d) => filePanels(d).length === 0);
 });
