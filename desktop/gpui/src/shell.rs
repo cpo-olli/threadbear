@@ -24,6 +24,7 @@ use threadbear_dock::{
 // (WindowDock, PaneSection, BuiltinPanels, AgentBrowser.panelId).
 pub(crate) const THREADS: &str = "threadbear.threads";
 pub(crate) const MAIN: &str = "threadbear.thread";
+const SIDE_GROUP: &str = "pane";
 pub(crate) const HIGHLIGHTS: &str = "threadbear.highlights";
 pub(crate) const FILES: &str = "threadbear.files";
 pub(crate) const PATCHES: &str = "threadbear.patches";
@@ -141,7 +142,7 @@ pub(crate) fn default_layout() -> DockLayout {
         vec![
             group("sidebar", THREADS),
             group("main", MAIN),
-            group("pane", HIGHLIGHTS),
+            group(SIDE_GROUP, HIGHLIGHTS),
         ],
         Some(vec![0.29, 0.47, 0.24]),
     ));
@@ -805,9 +806,11 @@ impl Threadbear {
     }
 
     fn pane_hidden(&self, panel: &str, cx: &App) -> bool {
-        self.panels_collapsed
-            && self.is_pane(panel)
-            && !self.dock.read(cx).layout().is_floating(panel)
+        if !self.panels_collapsed {
+            return false;
+        }
+        let layout = self.dock.read(cx).layout();
+        !layout.is_floating(panel) && self.is_pane(panel, layout)
     }
 
     fn panel_has_content(&self, panel: &str, cx: &App) -> bool {
@@ -872,22 +875,44 @@ impl Threadbear {
         !self.pane_hidden(panel, cx) && self.dock.read(cx).is_showing(panel)
     }
 
-    fn is_pane(&self, panel: &str) -> bool {
+    fn is_pane_section_or_thread_tab(&self, panel: &str) -> bool {
         Self::is_pane_section(panel)
             || crate::pinned_panels::pinned(panel).is_some()
             || self.thread_panels.thread_tabs.contains_key(panel)
+    }
+
+    fn is_pane(&self, panel: &str, layout: &DockLayout) -> bool {
+        if self.is_pane_section_or_thread_tab(panel) {
+            return true;
+        }
+        // A preview saved with the window has no entry in thread_tabs. It
+        // still occupies the side pane when its siblings disappear. Include
+        // it there, but leave a preview dragged to its own split alone.
+        if !threadbear_core::highlights::is_preview_panel(panel)
+            && threadbear_core::pull_requests::panel_url(panel).is_none()
+            && crate::review_window::review_panel_thread(panel).is_none()
+            && panel != TASK_DETAIL
+        {
+            return false;
+        }
+        layout.group_containing(panel).is_some_and(|group| {
+            group.id == SIDE_GROUP
+                || group
+                    .panels
+                    .iter()
+                    .any(|p| self.is_pane_section_or_thread_tab(p))
+        })
     }
 
     /// The pane sections open in the dock, in layout order (`openPanes`),
     /// along with pinned panels and per-thread PR/file/folder panels that sit
     /// among them.
     pub(crate) fn open_panes(&self, cx: &App) -> Vec<String> {
-        self.dock
-            .read(cx)
-            .layout()
+        let layout = self.dock.read(cx).layout();
+        layout
             .panels()
             .into_iter()
-            .filter(|p| self.is_pane(p))
+            .filter(|p| self.is_pane(p, layout))
             .collect()
     }
 
@@ -1016,7 +1041,7 @@ impl Threadbear {
         let layout = self.dock.read(cx).layout();
         DockLayout::panels_in(&layout.root)
             .iter()
-            .any(|p| self.is_pane(p) && self.panel_has_content(p, cx))
+            .any(|p| self.is_pane(p, layout) && self.panel_has_content(p, cx))
     }
 
     /// The title and icon always describe what the next click will do.

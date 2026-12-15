@@ -1285,10 +1285,11 @@ Right-click a title for Hide Title, which leaves the panel without a bar
 while it's on its own; a thin strip along its top still lets you drag it.
 
 Click **Hide Panels** at the top of the right edge (⌥⌘P) to give the
-conversation more room. The icons stay put. Click **Show Panels** in
-the same spot to bring back your tabs at the same width, with the same
-one selected. Clicking another icon opens that panel straight away.
-Panels in separate windows stay open.
+conversation more room. All the tabs in the side pane disappear together,
+including files saved with the window. The icons stay put.
+Click **Show Panels** in the same spot to bring back your tabs at the same width,
+with the same one selected. Clicking another icon opens that panel
+straight away. Files you dragged into their own split or window stay visible.
 
 The icons below it open and close the thread's own panels. There's a pin
 for Highlights, one icon for each panel its patches add,

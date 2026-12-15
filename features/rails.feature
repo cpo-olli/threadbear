@@ -117,6 +117,23 @@ Feature: The rails down the window's edges
     And both "docs/copy-review.md" and "src/hero.ts" are open as normal panels
 
   @rail.right
+  Scenario: Hiding the side pane also hides file tabs saved with the window
+    When I open the thread "Rebuild the three landing pages"
+    And I reopen the app with "src/hero.ts" and "docs/copy-review.md" saved beside Highlights
+    And I open the thread "Rebuild the three landing pages"
+    Then the file panel "docs/copy-review.md" stays open across threads
+    When I click "Hide Panels" in the right rail
+    Then the file tabs are still open but out of sight
+    When I open the thread "Morning brief"
+    Then the file tabs are still open but out of sight
+    When I click "Show Panels" in the right rail
+    Then the file panel "docs/copy-review.md" stays open across threads
+    When I click "Hide Panels" in the right rail
+    And I click "Files" in the right rail
+    Then the "Files" button in the right rail is lit
+    And both "src/hero.ts" and "docs/copy-review.md" are open as normal panels
+
+  @rail.right
   Scenario: Picking a rail button reopens the pane even for the tab just hidden
     When I open the thread "Morning brief"
     And I click "Hide Panels" in the right rail

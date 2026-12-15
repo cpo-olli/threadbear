@@ -159,6 +159,30 @@ Then('the folder {string} is open as a normal panel beside Highlights', async fu
   });
 });
 
+// Older layouts can contain files saved in the window itself, separate
+// from the previews restored for the selected thread.
+When('I reopen the app with {string} and {string} saved beside Highlights', async function (this: ThreadbearWorld, first: string, selected: string) {
+  const home = (await this.app.do({ cmd: 'data-dir' })).replace(/^.*?ok /, '').trim();
+  const cwd = await this.until('the demo folder', (d) => (d.composer as { cwd?: string }).cwd);
+  const file = (name: string) => 'threadbear.file:' + path.join(cwd, name);
+  const group = (id: string, panels: string[]) => ({ group: { _0: { id, panels, selected: panels.at(-1) } } });
+  const children = [
+    group('sidebar', ['threadbear.threads']),
+    group('main', ['threadbear.thread']),
+    group('pane', ['threadbear.highlights', file(first), file(selected)]),
+  ];
+  await this.app.relaunch(() => {
+    const settings = path.join(home, 'desktop-settings.json');
+    const saved = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, 'utf8')) : {};
+    saved.dockLayout = {
+      root: { split: { _0: { id: 'window', axis: 'horizontal', children, fractions: [0.23, 0.42, 0.35] } } },
+      floating: [], hiddenTitles: ['threadbear.threads'],
+    };
+    fs.writeFileSync(settings, JSON.stringify(saved));
+  });
+  await this.until('connected after relaunch', (d) => d.connection === 'connected' && d.sidebar.sections.some((s) => s.threads.length > 0), 30_000);
+});
+
 Then('the file tabs are still open but out of sight', async function (this: ThreadbearWorld) {
   await this.until('two hidden file tabs', (d) => {
     const tabs = filePanels(d).filter((p) => p.kind === 'file');

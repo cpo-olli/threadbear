@@ -147,6 +147,9 @@ Feature: Files opened in the side pane
     When I move the file panel "src/hero.ts" to the bottom of the window
     And I open the thread "Draft the release notes for 0.4"
     Then the file panel "src/hero.ts" stays open across threads
+    When I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    And the file panel "src/hero.ts" stays open across threads
 
   @file.video @windows-pending @linux-pending
   Scenario: A video stops when its pane goes into a window of its own

@@ -1003,7 +1003,8 @@ impl Threadbear {
         if !project_page || self.has_docked_panes(cx) {
             let (title, icon) = self.panels_action(cx);
             let mut toggle = RailButton::new(
-                "rail-toggle-panels",
+                // Retire the old hover tip when the action reverses under the pointer.
+                SharedString::from(format!("rail-toggle-panels-{icon}")),
                 icon,
                 self.shortcut_tip(title, ShortcutCommand::TogglePanels),
                 false,
