@@ -21,3 +21,17 @@ Feature: Panels glide open and closed
     When I press ⌘J
     Then the panels glide, with "thread" bigger than it was
     And "terminal" glides out
+
+  @dock.motion
+  Scenario: The side pane slides away and back while its buttons stay put
+    When I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    And the side pane glides shut
+    When I click "Show Panels" in the right rail
+    Then the right rail has a "Hide Panels" button
+    And the side pane glides open
+    When I click "Hide Panels" in the right rail
+    Then the side pane glides shut
+    When I click "Files" in the right rail
+    Then the "Files" button in the right rail is lit
+    And the side pane glides open

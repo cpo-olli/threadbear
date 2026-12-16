@@ -353,6 +353,12 @@ impl DockContent for Panels {
         app.read(cx).panel_available(panel, cx)
     }
 
+    fn side_collapsed(&self, cx: &App) -> bool {
+        self.app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).panels_collapsed)
+    }
+
     /// Pin on a thread's patch panel, Unpin on a pinned one (pinned_panels.rs).
     fn menu_items(&self, panel: &str, cx: &App) -> Vec<threadbear_dock::DockMenuItem> {
         let Some(app) = self.app.upgrade() else {

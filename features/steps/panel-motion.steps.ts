@@ -104,3 +104,18 @@ Then('{string} glides out', async function (this: ThreadbearWorld, panel: string
   assert.ok(m.from[panel], `${panel} wasn't there: ${JSON.stringify(m.from)}`);
   assert.equal(m.to[panel], undefined, `${panel} is still there: ${JSON.stringify(m.to)}`);
 });
+
+// Hide Panels keeps the dock layout intact. Its summary can't tell us whether
+// the pane is visible, so check the rail above and the actual frames here.
+Then('the side pane glides {word}', async function (this: ThreadbearWorld, way: string) {
+  const d = await this.app.dump();
+  if (d.reduceMotion) return noGlide(d);
+  const opening = way === 'open';
+  await this.until(`the side pane gliding ${way}`, (d) => {
+    const m = d.panelMotion;
+    if (!m?.from.thread || !m.to.thread || !settled(d)) return false;
+    const [shown, hidden] = opening ? [m.to, m.from] : [m.from, m.to];
+    return shown.thread.width < hidden.thread.width &&
+      !!(shown.highlights || shown.files) && !hidden.highlights && !hidden.files;
+  });
+});

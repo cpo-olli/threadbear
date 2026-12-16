@@ -127,7 +127,7 @@ pub struct DockView {
     pub(crate) last_preview: Option<dl::Rect>,
     pub(crate) windows: FloatingWindows,
     /// The layout as last drawn, to see when it changes.
-    last_layout: Option<DockLayout>,
+    last_layout: Option<DrawnLayout>,
     /// The groups gliding to their places after the layout changed (a panel
     /// opened or closed, moved or dropped).
     motion: Option<LayoutMotion>,
@@ -135,6 +135,12 @@ pub struct DockView {
     /// for scripts (`last_motion`).
     last_motion: Option<(HashMap<PanelId, dl::Rect>, HashMap<PanelId, dl::Rect>)>,
     _subscriptions: Vec<Subscription>,
+}
+
+struct DrawnLayout {
+    layout: DockLayout,
+    available: Rc<HashSet<PanelId>>,
+    side_collapsed: bool,
 }
 
 /// BearDock's `withAnimation(Self.settle)` around a layout change, with
@@ -147,9 +153,30 @@ pub struct DockView {
 struct LayoutMotion {
     /// Where each group that was drawn was, in the dock.
     from: HashMap<String, dl::Rect>,
-    /// The groups that went, where they were.
-    leaving: Vec<dl::Rect>,
-    spring: SpringRun,
+    /// Groups leaving the screen, still present in `from`.
+    leaving: Vec<String>,
+    glide: Glide,
+}
+
+enum Glide {
+    Layout(SpringRun),
+    // Hide Panels keeps the tabs alive, so draw their content as it slides out.
+    Side {
+        started: Instant,
+        previous: Rc<HashSet<PanelId>>,
+    },
+}
+
+impl Glide {
+    fn sample(&self, now: Instant) -> (f64, bool) {
+        match self {
+            Self::Layout(spring) => (spring.value(now) as f64, spring.settled(now)),
+            Self::Side { started, .. } => {
+                let t = (now.saturating_duration_since(*started).as_secs_f64() / 0.16).min(1.);
+                (1. - (1. - t).powi(3), t >= 1.)
+            }
+        }
+    }
 }
 
 impl DockView {
@@ -723,10 +750,18 @@ impl DockView {
     /// Reduce Motion. One already running starts again from where its groups
     /// are drawn now, as SwiftUI's does.
     fn start_motion(&mut self, layout: &DockLayout, available: &Rc<HashSet<PanelId>>, cx: &App) {
-        let before = self.last_layout.replace(layout.clone());
-        let Some(before) = before.filter(|b| b.root != layout.root) else {
+        let side_collapsed = self.content.side_collapsed(cx);
+        let Some(before) = self.last_layout.replace(DrawnLayout {
+            layout: layout.clone(),
+            available: available.clone(),
+            side_collapsed,
+        }) else {
             return;
         };
+        let slide = before.side_collapsed != side_collapsed;
+        if !slide && before.layout.root == layout.root {
+            return;
+        }
         let controller = &self.model.read(cx).controller;
         if self.divider.is_some()
             || controller.drag.is_some()
@@ -734,24 +769,22 @@ impl DockView {
             || controller.bounds.width <= 0.
             || controller.bounds.height <= 0.
         {
+            self.motion = None;
             return;
         }
-        let avail = available.clone();
-        let is_available = move |p: &str| avail.contains(p);
-        // Only groups drawn last frame: the frames keep ones long gone. A
-        // panel that's just been closed isn't in the available set any more
-        // (it's made from the new layout), but it was showing.
-        let now_in = layout.clone();
-        let was_available = |p: &str| is_available(p) || !now_in.contains(p);
-        let was: Vec<String> =
-            dl::group_frames(&before.root, controller.bounds, &was_available, GAP as f64)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-        let from: HashMap<String, dl::Rect> = was
-            .iter()
-            .filter_map(|id| controller.frames.get(id).map(|r| (id.clone(), *r)))
-            .collect();
+        let is_available = |p: &str| available.contains(p);
+        let was_available = |p: &str| before.available.contains(p);
+        // The saved layout still contains hidden tabs. Use the previous
+        // frame's availability, including on a restore straight into Files.
+        let mut from: HashMap<String, dl::Rect> = dl::group_frames(
+            &before.layout.root,
+            controller.bounds,
+            &was_available,
+            GAP as f64,
+        )
+        .into_iter()
+        .filter_map(|(id, _)| controller.frames.get(&id).map(|r| (id, *r)))
+        .collect();
         let to: HashMap<String, dl::Rect> =
             dl::group_frames(&layout.root, controller.bounds, &is_available, GAP as f64)
                 .into_iter()
@@ -759,39 +792,68 @@ impl DockView {
         let leaving = from
             .iter()
             .filter(|(id, _)| !to.contains_key(*id))
-            .map(|(_, r)| *r)
+            .map(|(id, _)| id.clone())
             .collect();
         let by_panel = |frames: &HashMap<String, dl::Rect>,
-                        layout: &DockLayout|
+                        layout: &DockLayout,
+                        visible: &dyn Fn(&str) -> bool|
          -> HashMap<PanelId, dl::Rect> {
             frames
                 .iter()
                 .filter_map(|(id, r)| {
                     layout
                         .group(id)
-                        .map(|g| (dl::visible_group(&g, &was_available).selected, *r))
+                        .map(|g| (dl::visible_group(&g, visible).selected, *r))
                 })
                 .collect()
         };
-        self.last_motion = Some((by_panel(&from, &before), by_panel(&to, layout)));
+        self.last_motion = Some((
+            by_panel(&from, &before.layout, &was_available),
+            by_panel(&to, layout, &is_available),
+        ));
+        let glide = if slide {
+            // A second click can reverse a slide before the pane is gone.
+            // Resume from the measured position, not the far edge.
+            if let Some(old) = self
+                .motion
+                .as_ref()
+                .filter(|m| matches!(m.glide, Glide::Side { .. }))
+            {
+                for id in old.leaving.iter().filter(|id| to.contains_key(*id)) {
+                    if let Some(r) = controller.frames.get(id) {
+                        from.insert(id.clone(), *r);
+                    }
+                }
+            }
+            Glide::Side {
+                started: Instant::now(),
+                previous: before.available,
+            }
+        } else {
+            Glide::Layout(SpringRun::new(dl::SETTLE, 0., 1.))
+        };
         self.motion = Some(LayoutMotion {
             from,
             leaving,
-            spring: SpringRun::new(dl::SETTLE, 0., 1.),
+            glide,
         });
     }
 
     /// The groups mid-glide, each placed by hand (`LayoutMotion`).
     fn moving(
         &mut self,
-        motion: &LayoutMotion,
+        motion: LayoutMotion,
         layout: &DockLayout,
         theme: &DockTheme,
         available: &Rc<HashSet<PanelId>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = motion.spring.value(Instant::now()) as f64;
+        let (p, settled) = motion.glide.sample(Instant::now());
+        if settled || cx.reduce_motion() {
+            return self.node(&layout.root, layout, theme, available, window, cx);
+        }
+        window.request_animation_frame();
         let fade = p.clamp(0., 1.) as f32;
         let avail = available.clone();
         let is_available = move |p: &str| avail.contains(p);
@@ -805,9 +867,21 @@ impl DockView {
                 .h(px(r.height as f32))
         };
         let mut layer = div().absolute().top_0().left_0().size_full();
+        let offscreen = |r: dl::Rect| dl::Rect {
+            x: bounds.max_x(),
+            ..r
+        };
         // Under the rest, which take its room as it goes.
-        for r in &motion.leaving {
-            layer = layer.child(place(*r).bg(theme.panel).opacity(1. - fade));
+        for id in &motion.leaving {
+            let r = motion.from[id];
+            if let Glide::Side { previous, .. } = &motion.glide {
+                if let Some(group) = layout.group(id) {
+                    let element = self.group(&group, layout, theme, previous, window, cx);
+                    layer = layer.child(place(lerp_rect(r, offscreen(r), p)).child(element));
+                    continue;
+                }
+            }
+            layer = layer.child(place(r).bg(theme.panel).opacity(1. - fade));
         }
         for (id, to) in dl::group_frames(&layout.root, bounds, &is_available, GAP as f64) {
             let Some(group) = layout.group(&id) else {
@@ -816,9 +890,13 @@ impl DockView {
             let element = self.group(&group, layout, theme, available, window, cx);
             layer = layer.child(match motion.from.get(&id) {
                 Some(from) => place(lerp_rect(*from, to, p)).child(element),
+                None if matches!(motion.glide, Glide::Side { .. }) => {
+                    place(lerp_rect(offscreen(to), to, p)).child(element)
+                }
                 None => place(to).opacity(fade).child(element),
             });
         }
+        self.motion = Some(motion);
         layer.into_any_element()
     }
 
@@ -1699,14 +1777,7 @@ impl Render for DockView {
 
         self.start_motion(&layout, &available, cx);
         let tree = match self.motion.take() {
-            Some(motion) => {
-                let tree = self.moving(&motion, &layout, &theme, &available, window, cx);
-                if !motion.spring.settled(Instant::now()) {
-                    self.motion = Some(motion);
-                    window.request_animation_frame();
-                }
-                tree
-            }
+            Some(motion) => self.moving(motion, &layout, &theme, &available, window, cx),
             None => self.node(&layout.root, &layout, &theme, &available, window, cx),
         };
         let divider_axis = self.divider.as_ref().map(|d| d.axis);

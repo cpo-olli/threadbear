@@ -1285,8 +1285,9 @@ Right-click a title for Hide Title, which leaves the panel without a bar
 while it's on its own; a thin strip along its top still lets you drag it.
 
 Click **Hide Panels** at the top of the right edge (⌥⌘P) to give the
-conversation more room. All the tabs in the side pane disappear together,
-including files saved with the window. The icons stay put.
+conversation more room. The side pane slides out with all its tabs,
+including files saved with the window. The icons stay put. With Reduce
+Motion on, the pane opens and closes instantly.
 Click **Show Panels** in the same spot to bring back your tabs at the same width,
 with the same one selected. Clicking another icon opens that panel
 straight away. Files you dragged into their own split or window stay visible.

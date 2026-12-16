@@ -66,6 +66,12 @@ pub trait DockContent: 'static {
         true
     }
 
+    /// The side pane was explicitly folded away. Unlike tabs becoming
+    /// unavailable on a thread switch, this change should animate.
+    fn side_collapsed(&self, _cx: &App) -> bool {
+        false
+    }
+
     /// A line about the panel for its tab's tip, before how to move it
     /// (whose a pinned panel is, say). Nil: only the move tip.
     fn tip(&self, panel: &str, cx: &App) -> Option<SharedString> {
