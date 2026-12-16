@@ -1596,8 +1596,8 @@ use another, name it for the project in runner.json in the data folder:
 ```
 
 The project's id is in `read_project`'s answer (ask a thread). Then for
-threads in that project, following workflow runs (Highlights' Runs and
-`waitForRuns`), the done card's look for a pushed branch's PR, and PR auto-fix
+threads in that project, following workflow runs (Highlights' Runs,
+`waitForRuns` and Event watches), the done card's look for a pushed branch's PR, and PR auto-fix
 run as that login. So does `gh` in the thread's own shell, from its next
 start: the thread is told the login's name, and the `gh` Threadbear puts first
 on its `PATH` reads that login's token from `gh` for each call, so the token

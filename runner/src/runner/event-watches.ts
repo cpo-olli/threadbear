@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { LEAST } from '../access.ts';
 import { watchRequest, editWatchSources, type EventWatch, type WatchSource } from '../event-watch.ts';
 import { experimentOn } from '../experiments.ts';
+import { gh, type Gh } from '../land-gate.ts';
 import { mailWatchStatus, type Email } from '../mail-watch.ts';
 import type { Runner, ThreadState } from '../runner.ts';
 import type { ThreadRecord } from '../store.ts';
@@ -167,13 +168,15 @@ export const eventWatchesPart = {
     }, delayMs);
   },
 
-  readWatchSource(this: Runner, source: WatchSource, since: string) {
-    return checkWatchSource(source, since, this.cfg.home);
+  readWatchSource(this: Runner, rec: ThreadRecord, source: WatchSource, since: string, runGh: Gh = gh) {
+    return checkWatchSource(source, since, this.cfg.home, {
+      runGh: async (args, cwd) => runGh(args, cwd, await this.ghEnvForThread(rec)),
+    });
   },
 
   async checkEventSource(this: Runner, st: ThreadState, watch: EventWatch, source: WatchSource): Promise<void> {
     if (source.kind !== 'slack' && source.kind !== 'github') return;
-    const result = await this.readWatchSource(source, watch.since).catch(() => ({ matched: false, status: 'Check failed. Retrying.', photo: undefined }));
+    const result = await this.readWatchSource(st.rec, source, watch.since).catch(() => ({ matched: false, status: 'Check failed. Retrying.', photo: undefined }));
     if (!isCurrent(this, st, watch)) return;
     source.status = result.status;
     if (result.status === 'Slack reader busy' || result.status === 'GitHub busy') this.scheduleWatchCheck(st, watch);

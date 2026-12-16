@@ -648,6 +648,23 @@ test('event watches: at most two simultaneous Slack lookups across threads', asy
   assert.equal((await look()).matched, true);
 });
 
+test('event watches: GitHub checks use the thread’s project login only while assigned', async () => {
+  const { h, id } = setup();
+  withLogins(h, { projects: { p_work: 'work-login' } });
+  const rec = h.runner.threads.get(id)!.rec;
+  const source = { kind: 'github' as const, label: 'CI', url: 'https://github.com/o/r/actions/runs/42' };
+  const calls: (Record<string, string> | undefined)[] = [];
+  const look = () => h.runner.readWatchSource(rec, source, since, async (_args, _cwd, env) => {
+    calls.push(env);
+    return { ok: true, stdout: JSON.stringify(ghRun(42, 'CI', 'completed', 'success')), stderr: '' };
+  });
+  rec.projects = [{ id: 'p_work', by: 'mike', at: since }];
+  assert.equal((await look()).matched, true);
+  rec.projects = [];
+  assert.equal((await look()).matched, true);
+  assert.deepEqual(calls, [{ GH_TOKEN: 'tok-work' }, {}]);
+});
+
 test('event watches: GitHub completion matches the named run and a failed lookup never finishes it', async () => {
   const source = { kind: 'github', url: 'https://github.com/o/r/actions/runs/42' };
   const home = tmpDir();
