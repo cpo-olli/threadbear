@@ -1048,7 +1048,7 @@ impl Threadbear {
     }
 
     /// Like Collapse Threads, keep the layout, widths and live tabs in place.
-    /// A panel in its own window stays there.
+    /// Floating panels don't count towards the main window's visibility.
     pub(crate) fn has_docked_panes(&self, cx: &App) -> bool {
         let layout = self.dock.read(cx).layout();
         DockLayout::panels_in(&layout.root)
@@ -1075,7 +1075,19 @@ impl Threadbear {
 
     pub(crate) fn toggle_panels(&mut self, cx: &mut Context<Self>) {
         if !self.has_docked_panes(cx) {
-            self.show_pane(HIGHLIGHTS, cx);
+            // Showing a floating panel only focuses its window. Leave Highlights
+            // there and use Files to give the main window a side pane again.
+            let layout = self.dock.read(cx).layout();
+            if !layout.is_floating(HIGHLIGHTS) {
+                self.show_pane(HIGHLIGHTS, cx);
+            } else if !layout.is_floating(FILES) {
+                self.show_pane(FILES, cx);
+            } else {
+                self.unfold_panels(cx);
+                self.dock.update(cx, |m, cx| {
+                    m.open(FILES, DockDrop::window(DockEdge::Right), cx)
+                });
+            }
         } else if self.panels_collapsed {
             self.unfold_panels(cx);
         } else {

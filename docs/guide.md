@@ -1320,8 +1320,11 @@ conversation more room. The side pane slides out with all its tabs,
 including files saved with the window. The icons stay put. With Reduce
 Motion on, the pane opens and closes instantly.
 Click **Show Panels** in the same spot to bring back your tabs at the same width,
-with the same one selected. Clicking another icon opens that panel
-straight away. Files you dragged into their own split or window stay visible.
+with the same one selected. If there are no tabs to restore and Highlights
+is in a separate window, **Show Panels** opens Files on the right. If Files
+also has its own window, it moves back into the main window. Highlights
+stays separate. Clicking another icon opens that panel straight away.
+Files you dragged into their own split or window stay visible.
 
 The icons below it open and close the thread's own panels. There's a pin
 for Highlights, one icon for each panel its patches add,

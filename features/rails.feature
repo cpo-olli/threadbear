@@ -99,6 +99,43 @@ Feature: The rails down the window's edges
     Then the "Highlights" button in the right rail is lit
 
   @rail.right
+  Scenario: Show Panels opens Files when Highlights has its own window
+    When I open the thread "Rebuild the three landing pages"
+    And I put Highlights in a window of its own
+    Then the right rail has a "Show Panels" button
+    When I click "Show Panels" in the right rail
+    Then the right rail has a "Hide Panels" button
+    And the "Files" button in the right rail is lit
+    And the panels are laid out as "row[threads (no title) 29% | thread 46% | files 25%] + window[highlights]"
+    When I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    When I choose "Show Panels" from the menu bar
+    Then the "Files" button in the right rail is lit
+    And the panels are laid out as "row[threads (no title) 29% | thread 46% | files 25%] + window[highlights]"
+
+  @rail.right
+  Scenario: Show Panels brings Files back when both panels have their own windows
+    When I open the thread "Rebuild the three landing pages"
+    And I click "Files" in the right rail
+    And I put Highlights in a window of its own
+    And I put the "files" panel in a window of its own
+    Then the right rail has a "Show Panels" button
+    When I choose "Show Panels" from the menu bar
+    Then the right rail has a "Hide Panels" button
+    And the panels are laid out as "row[threads (no title) 29% | thread 47% | files 24%] + window[highlights]"
+
+  @rail.right
+  Scenario: Show Panels restores a hidden file first when Highlights has its own window
+    When I open the thread "Rebuild the three landing pages"
+    And I click the highlight "copy-review.md"
+    And I put Highlights in a window of its own
+    And I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    When I click "Show Panels" in the right rail
+    Then the pane shows a "markdown" page with the words "Copy review: home, pricing, docs"
+    And the right rail has a "Hide Panels" button
+
+  @rail.right
   Scenario: Hiding the side pane keeps the rail and restores the selected tab
     When I open the thread "Rebuild the three landing pages"
     And I click the highlight "copy-review.md"
