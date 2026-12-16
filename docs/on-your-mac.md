@@ -1414,6 +1414,12 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   to your main Mac, which saves them under `memory-offers/` in its data folder.
   It keeps the main Mac's copy in `memory-cache/` and what it last synced in `memory-sync.json` there
   (`runner/src/memory-sync.ts`).
+- Local-only Memory Vault pauses both directions of memory file sync,
+  including offers and Shared memory. A request already sent can finish.
+  It keeps local imports and project mirrors, scopes learning to a single
+  project and omits learned global and repo notes from new vault briefs.
+  Model requests and ordinary thread and project sync still run.
+
 - With the Memory vault experiment on (`memoryVault`, off unless you turn it
   on): keeps one git-backed Markdown memory store in `memory-vault/` in the
   data folder (`global/`, `projects/<id>/` and `repos/<folder>/`), authenticated

@@ -51,7 +51,7 @@ import { AgentArchive, ARCHIVE_EXPERIMENT, ARCHIVE_MCP_NAME, archiveMcpServer, a
 import { askMethods, ThreadAsk } from './thread-ask.ts';
 import { AgentPluginsStore, agentPluginMethods, wrapStdioWithCwd, type RunnerMcpServer } from './agent-plugins.ts';
 import { MemorySync } from './memory-sync.ts';
-import { MemoryVault, memoryToolControl, memoryVaultMethods, runnerVaultHooks, VAULT_EXPERIMENT } from './memory-vault.ts';
+import { learningProject, MemoryVault, memoryToolControl, memoryVaultMethods, runnerVaultHooks, VAULT_EXPERIMENT } from './memory-vault.ts';
 import { RULES_PATH, rulesForThread, VaultRules, writesGlobalRules } from './vault-rules.ts';
 import { ruleProposalHost } from './rule-cards.ts';
 import { Reinstaller } from './reinstall.ts';
@@ -685,7 +685,10 @@ async function main(): Promise<void> {
   // folders into the vault, and a follower's thread can't write live memory.
   let vaultFollower: (() => boolean) | undefined;
   memoryVault.mainRunner = () => vaultFollower !== undefined && !vaultFollower() && !draining;
+  const localVault = () => experimentOn(cfg.home, 'memoryVaultLocal');
   const memoryTools = memoryToolControl({
+    currentProject: (id) => learningProject(runner.threads.get(id)?.rec),
+    projectOnly: localVault,
     vault: memoryVault,
     on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
     home: os.homedir(),
@@ -723,6 +726,7 @@ async function main(): Promise<void> {
     // are for every thread, and a change to either is news the same way.
     standingInstructions: () => [instructions.given().trim(), recipesHabits?.() ?? ''].filter(Boolean).join('\n\n'),
     ...runnerVaultHooks(memoryVault, {
+      projectOnly: localVault,
       on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
       home: os.homedir(),
       prepare: () =>
@@ -973,6 +977,7 @@ async function main(): Promise<void> {
     home: cfg.home,
     crossThread: { on: () => !box },
     vault: {
+      projectOnly: localVault,
       on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
       read: (rel) => memoryVault.read(rel),
       listTopicFiles: (scope) => memoryVault.listTopicFiles(scope),
@@ -1205,6 +1210,7 @@ async function main(): Promise<void> {
   // Shared memory (memory-sync.ts, the sharedMemory & memoryVault experiments):
   // the main Mac's global CLAUDE.md, memory folders and Memory Vault, on every runner.
   const memorySync = new MemorySync({
+    localOnly: localVault,
     home: os.homedir(),
     dataDir: cfg.home,
     on: () => experimentOn(cfg.home, 'sharedMemory'),

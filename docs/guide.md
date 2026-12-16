@@ -2953,6 +2953,14 @@ there too:
 Once an experiment has proved itself it becomes a standard part of
 Threadbear, and its switch goes.
 
+For local memory files, turn on **Local-only Memory Vault** first, then
+**Memory vault**. This pauses Shared memory too. Start a fresh thread in
+one project to learn from that project. Global and folder memory indexes
+are omitted. Approved rules still apply. Old conversations keep their
+context. Models still see the messages and relevant notes, and normal
+thread and project syncing continues. Existing cloud copies stay in place.
+Turn off both Memory vault and Shared memory before switching local-only off.
+
 <!-- experiments:start -->
 The ones there are now, and what each does, are in
 [docs/experiments.md](experiments.md), which is made from the experiments

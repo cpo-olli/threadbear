@@ -72,6 +72,8 @@ type MemoryVaultSync = {
 };
 
 export type MemorySyncDeps = {
+  // Both namespaces share a backend feed. Pause the whole transport, including offers.
+  localOnly?: () => boolean;
   home: string;
   // The runner's data dir: memory-sync.json and memory-cache/, and
   // memory-offers/ on the main Mac.
@@ -416,11 +418,12 @@ export class MemorySync {
   // Between awaits: a runner told to stop (a handover) writes nothing more,
   // so a pass still waiting on the backend can't undo the new runner's work.
   private live(): void {
-    if (this.stopped) throw new Error('memory sync stopped');
+    if (this.stopped || this.deps.localOnly?.()) throw new Error('memory sync stopped');
   }
 
   // One pass. Exposed for tests.
   async tick(): Promise<void> {
+    if (this.deps.localOnly?.()) return;
     const active = this.deps.on() || Boolean(this.deps.vault?.on() && this.backend?.vaultSync);
     if (this.running || this.stopped || !this.backend || !active) return;
     this.running = true;
@@ -527,6 +530,7 @@ export class MemorySync {
       return;
     }
     this.fullSaid = false;
+    this.live();
     const offers = await this.backend!.offers();
     this.live();
     if (!offers.length) return;
@@ -538,6 +542,7 @@ export class MemorySync {
       }
       taken.push({ id: o.id, hash: o.hash });
     }
+    this.live();
     await this.backend!.take(taken);
     this.deps.log.info('memory offers saved', { files: taken.length });
   }
@@ -552,6 +557,7 @@ export class MemorySync {
   // touched here; reconcile() does that.
   private async pullDown(): Promise<void> {
     for (let pages = 0; pages < 500; pages++) {
+      this.live();
       const page = await this.backend!.since(this.manifest.after);
       this.live();
       for (const row of page.rows) {
@@ -590,7 +596,7 @@ export class MemorySync {
    * briefs carry for a CLI that doesn't load the file itself.
    */
   syncedGlobal(): string | undefined {
-    if (!this.deps.on() || this.backend?.owner) return undefined;
+    if (this.deps.localOnly?.() || !this.deps.on() || this.backend?.owner) return undefined;
     return this.cached(GLOBAL_PATH);
   }
 
@@ -774,6 +780,7 @@ export class MemorySync {
     let sentCount = 0;
     try {
       for (const batch of batches(sendable)) {
+        this.live();
         await this.backend!.offer(batch.map(({ path: p, hash, text }) => ({ path: p, hash, text })));
         this.live();
         for (const o of batch) sent.add(`${o.path}\n${o.hash}`);

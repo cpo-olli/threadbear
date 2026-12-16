@@ -358,6 +358,14 @@ when either changes (projects.md, "Habits").
 
 ## Shared memory
 
+When `experiments.memoryVaultLocal` is on, this runner pauses the entire
+memory transport, including Shared memory, in both directions. A request
+already sent can finish. No deletion or backfill is requested by this switch.
+With Memory vault on, learned content is scoped to a single project.
+The Dreamer skips ambiguous project membership, batches one project at a time
+and limits updates, proposals and pruning to it. Approved rules still apply.
+Normal thread and project sync and model requests continue.
+
 `runner/src/memory-sync.ts`, `convex/memorySync.ts` (API 84). The
 `sharedMemory` experiment, on each runner that takes part. What Claude Code
 loads before the first message (the global `CLAUDE.md`, and the project's

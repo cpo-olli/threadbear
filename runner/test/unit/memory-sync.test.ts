@@ -623,3 +623,31 @@ test("a heartbeat during a pass doesn't start a second chain of passes", async (
   assert.equal(timers.length, 2, 'one next pass, not two');
   sync.stop();
 });
+
+test('local vault pauses both memory transports, including a switch between upload batches', async () => {
+  const m = mac('local');
+  let local = true;
+  let calls = 0;
+  const backend = new FakeBackend();
+  const owner = backend.as(true, 'owner');
+  const sync = new MemorySync({
+    home: m.home, dataDir: m.data, on: () => true, localOnly: () => local,
+    claudeDirs: () => m.claude, codexDirs: () => [], scrub: (s) => s, log: quiet, setTimer: () => ({}),
+    vault: {
+      on: () => true, dir: m.data, apply: () => false,
+      scan: () => new Map(Array.from({ length: 75 }, (_, i) => [`vault/global/topics/t${i}.md`, 'test'] as const)),
+    },
+  });
+  write(path.join(m.claude[0]!, 'CLAUDE.md'), 'private');
+  sync.attach({ ...owner, vaultSync: true, put: async (batch) => { calls++; local = true; return owner.put(batch); },
+    offers: async () => { calls++; return []; } });
+  await sync.tick();
+  assert.equal(calls, 0);
+  local = false;
+  await sync.tick();
+  assert.equal(calls, 1);
+  assert.ok(backend.files.size > 0 && backend.files.size < 75);
+  sync.attach({ ...backend.as(false, 'other'), vaultSync: true, since: async () => { calls++; return { rows: [], more: false, seq: 0 }; } });
+  await sync.tick();
+  assert.equal(calls, 1);
+});

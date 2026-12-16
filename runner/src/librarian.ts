@@ -30,7 +30,7 @@ import { SYMBOLS, fileHash, findIcons, storeIcon, storedIconOk } from './project
 import { userLine } from './user-name.ts';
 import { DREAM_INDEX_SHOWN, DREAM_SYSTEM, dreamPrompt } from './dream-prompt.ts';
 import { trimEndOf, trimStartOf } from './linear-text.ts';
-import { instructionLikeMemory, isTier1VaultPath, isTier2TopicPath, isTier2VaultPath, mergeIndexLines, normalizeVaultPath, threadTaint, withDreamerSource, type VaultDreamerStatus } from './memory-vault.ts';
+import { learningProject, instructionLikeMemory, isTier1VaultPath, isTier2TopicPath, isTier2VaultPath, mergeIndexLines, normalizeVaultPath, threadTaint, withDreamerSource, type VaultDreamerStatus } from './memory-vault.ts';
 import { listMemberships } from './task-activity.ts';
 import { TASK_READY_SYSTEM, getTaskSnapshot, mentionsCondition } from './task-ready.ts';
 import { TASK_TEXT_MAX } from './project-task-limits.ts';
@@ -71,6 +71,7 @@ import {
 } from './cross-thread.ts';
 
 export type LibrarianVault = {
+  projectOnly?(): boolean;
   on(): boolean;
   read(rel: string): string | undefined;
   listTopicFiles(scopePrefix: string): string[];
@@ -2359,13 +2360,14 @@ export class Librarian {
   // ------------------------------------------------------- memory dreamer
 
   dreamStatus(): VaultDreamerStatus {
+    const isolated = this.vault?.projectOnly?.();
     const now = this.clock.now();
     const since = now - DREAM_DAYS * 86_400_000;
     const seen = this.dream.seen ?? {};
     const pendingThreads = this.vault?.on()
       ? this.host
           .threadRecords()
-          .filter((t) => t.lastSeq >= 2 && t.lastSeq > (seen[t.id] ?? 0) && Date.parse(t.lastActivityAt) >= since && !this.models?.isPrivateFolder?.(t.cwd))
+          .filter((t) => t.lastSeq >= 2 && t.lastSeq > (seen[t.id] ?? 0) && Date.parse(t.lastActivityAt) >= since && !this.models?.isPrivateFolder?.(t.cwd) && (!isolated || learningProject(t)))
           .length
       : 0;
     return {
@@ -2401,6 +2403,7 @@ export class Librarian {
       const since = now - DREAM_DAYS * 86_400_000;
       const records = this.host.threadRecords();
       const byId = new Map(records.map((t) => [t.id, t]));
+      const isolated = Boolean(vault.projectOnly?.());
       const candidates = records
         .filter((t) => t.lastSeq >= 2 && t.lastSeq > ((this.dream.seen ?? {})[t.id] ?? 0) && Date.parse(t.lastActivityAt) >= since && !this.models?.isPrivateFolder?.(t.cwd))
         .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
@@ -2408,12 +2411,18 @@ export class Librarian {
       // from a thread that was (threadTaint), never becomes live memory:
       // the Dreamer passes it by, marked seen, as remember would only offer
       // what it saves.
+      let project: string | undefined;
       const due: ThreadRecord[] = [];
       const passed: ThreadRecord[] = [];
       for (const t of candidates) {
         if (due.length >= DREAM_BATCH) break;
-        if (await threadTaint(t.startedBy, (id) => byId.get(id), t)) passed.push(t);
-        else due.push(t);
+        const id = isolated ? learningProject(t) : undefined;
+        if (isolated && (!id || (project && project !== id))) continue;
+        if (await threadTaint(t.startedBy, (key) => byId.get(key), t)) passed.push(t);
+        else {
+          project = id;
+          due.push(t);
+        }
       }
       if (this.stopped) return;
       if (passed.length) {
@@ -2433,18 +2442,30 @@ export class Librarian {
         return;
       }
 
+      const stillEligible = () => {
+        if (!vault.on() || isolated !== Boolean(vault.projectOnly?.())) return false;
+        if (!isolated) return true;
+        const current = new Map(this.host.threadRecords().map((t) => [t.id, t]));
+        return due.every(({ id }) => {
+          const t = current.get(id);
+          return t && learningProject(t) === project && !this.models?.isPrivateFolder?.(t.cwd);
+        });
+      };
+      if (!stillEligible()) return;
       const { prompt, threadsOf } = dreamPrompt(
         vault,
         due.map((t) => ({
           id: t.id,
           title: t.title,
-          repoFolder: vault.repoFolder(t.cwd, this.home),
-          projectIds: (t.projects ?? []).map((p) => p.id),
+          repoFolder: isolated ? undefined : vault.repoFolder(t.cwd, this.home),
+          projectIds: project ? [project] : (t.projects ?? []).map((p) => p.id),
           gist: this.host.threadGist(t.id, { recent: 6, chars: 600 }),
         })),
+        isolated,
       );
-      const res = await this.models.generate({ feature: 'projects', cwd: due[0].cwd, system: DREAM_SYSTEM, prompt, maxTokens: 3000 });
-      if (this.stopped) return;
+      const system = isolated ? DREAM_SYSTEM + '\nFor this pass use only the named project. Never read or update global or repository memory.' : DREAM_SYSTEM;
+      const res = await this.models.generate({ feature: 'projects', cwd: due[0].cwd, system, prompt, maxTokens: 3000 });
+      if (this.stopped || !stillEligible()) return;
       if (!res.ok) {
         if (!WAIT_FOR.includes(res.reason) || opts?.force) {
           this.dream.lastError = res.reason;
@@ -2462,7 +2483,7 @@ export class Librarian {
       // projects) and global: one thread can't have the Dreamer write into a
       // repo or project it has nothing to do with.
       const scopeOf = (rel: string) => (rel.startsWith('global/') ? 'global' : rel.split('/').slice(0, 2).join('/'));
-      const swept = (rel: string) => scopeOf(rel) === 'global' || threadsOf.has(scopeOf(rel));
+      const swept = (rel: string) => isolated ? scopeOf(rel) === `projects/${project}` : scopeOf(rel) === 'global' || threadsOf.has(scopeOf(rel));
       const tier2Writes: Record<string, string> = {};
       let writeCount = 0;
       if (parsed?.writes && typeof parsed.writes === 'object' && !Array.isArray(parsed.writes)) {

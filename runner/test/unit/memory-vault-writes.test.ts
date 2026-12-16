@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { z } from 'zod';
-import { instructionLikeMemory, MemoryVault, memoryToolControl, memoryVaultMethods, newInstructionLike, repoFolderForCwd, threadTaint, topicSlug, vaultAliasFolders, withDreamerSource, type MemoryToolControl } from '../../src/memory-vault.ts';
+import { runnerVaultHooks, instructionLikeMemory, MemoryVault, memoryToolControl, memoryVaultMethods, newInstructionLike, repoFolderForCwd, threadTaint, topicSlug, vaultAliasFolders, withDreamerSource, type MemoryToolControl } from '../../src/memory-vault.ts';
 import { homeSlug, MAX_MEMORY_FILE } from '../../src/memory-sync.ts';
 import { buildThreadbearTools, type ThreadControl } from '../../src/threadbear-mcp.ts';
 import { coordinatorTool } from '../../src/coordinator-policy.ts';
@@ -552,7 +552,7 @@ test('a thread started from one started from outside, or at another runner\'s re
 });
 
 // A Librarian with a stub model over `threads`, for the Dreamer's tests.
-function dreamRig(threadsIn: (home: string) => { id: string; cwd: string; startedBy?: unknown }[], answer: unknown, mainRunner?: () => boolean) {
+function dreamRig(threadsIn: (home: string) => { id: string; cwd: string; startedBy?: unknown }[], answer: unknown, mainRunner?: () => boolean, projectOnly = false) {
   const root = tmp();
   const home = path.join(root, 'home');
   const threads = threadsIn(home);
@@ -592,10 +592,11 @@ function dreamRig(threadsIn: (home: string) => { id: string; cwd: string; starte
       proposeRule: (rel, content, opts) => vault.write(rel, content, opts),
       pruneTopic: (rel, author) => vault.pruneTopic(rel, author),
       repoFolder: (cwd, h) => vault.repoFolderFor(cwd, h),
+      projectOnly: () => projectOnly,
       ...(mainRunner ? { mainRunner } : {}),
     },
   });
-  return { home, dataDir, vault, librarian, prompts };
+  return { home, dataDir, vault, librarian, prompts, records };
 }
 
 test("the Dreamer passes by outside-started threads and their children, writes only in the swept threads' scopes, and never dreams on a follower", async () => {
@@ -1357,4 +1358,67 @@ test("rule cards: a crew rule's card names its project's folder when another liv
   t.answer(mine, 'Add');
   assert.equal(r.vault.read(`projects/${a.id}/CREW.md`), '- Write the changelog.\n');
   assert.equal(r.vault.read(`projects/${b.id}/CREW.md`), undefined);
+});
+
+test('local vault learns one project at a time, without shared folders or global promotion', async () => {
+  const d = dreamRig((home) => ([
+    ['first', ['p_work']], ['second', ['p_home']], ['both', ['p_work', 'p_home']], ['neither', []],
+  ] as const).map(([id, ids]) => ({ id, cwd: path.join(home, 'shared'), projects: ids.map((id) => ({ id })) })), {
+    writes: { 'projects/p_work/topics/new.md': 'Fact', 'projects/p_home/topics/wrong.md': 'Leak', 'global/topics/new.md': 'Leak', 'repos/~-shared/topics/new.md': 'Leak' },
+    proposals: { 'global/RULES.md': 'Leak' }, prune: ['global/topics/old.md', 'projects/p_home/topics/old.md'],
+  }, undefined, true);
+  for (const scope of ['global', 'repos/~-shared', 'projects/p_home']) d.vault.write(scope + '/MEMORY.md', 'OTHER INDEX');
+  d.vault.write('global/topics/old.md', 'Keep');
+  d.vault.write('projects/p_home/topics/old.md', 'Keep');
+  assert.equal(d.librarian.dreamStatus().pendingThreads, 2);
+  await d.librarian.dreamSweep({ force: true });
+  assert.match(d.prompts[0]!, /GIST-OF-first/);
+  assert.doesNotMatch(d.prompts[0]!, /GIST-OF-(second|both|neither)|OTHER INDEX/);
+  assert.ok(d.vault.read('projects/p_work/topics/new.md'));
+  assert.equal(d.vault.read('global/topics/new.md'), undefined);
+  assert.equal(d.vault.read('repos/~-shared/topics/new.md'), undefined);
+  assert.equal(d.vault.read('projects/p_home/topics/wrong.md'), undefined);
+  assert.ok(d.vault.read('global/topics/old.md'));
+  assert.ok(d.vault.read('projects/p_home/topics/old.md'));
+  assert.equal(d.vault.listProposals().length, 0);
+  await d.librarian.dreamSweep({ force: true });
+  assert.match(d.prompts[1]!, /GIST-OF-second/);
+  assert.doesNotMatch(d.prompts[1]!, /GIST-OF-(first|both|neither)/);
+  assert.equal(d.librarian.dreamStatus().pendingThreads, 0);
+});
+
+test('local vault uses only the single project for recall and explicit learning', () => {
+  const home = tmp();
+  const vault = new MemoryVault({ dataDir: tmp(), token: 'tok', git: false });
+  const local = { vault, home, on: () => true, projectOnly: () => true };
+  const t = { cwd: path.join(home, 'shared'), id: 't_local', projects: [{ id: 'p_home', title: 'Home' }] };
+  const control = memoryToolControl(local);
+  const note = { type: 'fact' as const, topic: 'fact', hook: 'Only home', text: 'Home fact' };
+  for (const scope of ['global', 'repo'] as const) assert.throws(() => control.remember(t, { ...note, scope }), /project/);
+  control.remember(t, { ...note, scope: 'project' });
+  vault.write('global/MEMORY.md', 'Shared text');
+  vault.write('repos/~-shared/MEMORY.md', 'Work text');
+  const moved = memoryToolControl({ ...local, currentProject: () => 'p_work' });
+  assert.throws(() => moved.remember(t, { ...note, scope: 'project' }), /project/);
+  const brief = runnerVaultHooks(vault, local).memoryBrief(t, { projectIds: ['p_home'] });
+  assert.match(brief?.text ?? '', /Only home/);
+  assert.doesNotMatch(brief!.text!, /Shared text|Work text/);
+  assert.equal(runnerVaultHooks(vault, local).memoryBrief(t, { projectIds: ['p_home', 'p_work'] })?.text, undefined);
+  assert.equal(runnerVaultHooks(vault, local).memoryBrief({ ...t, vaultTold: ['p_work'] }, { projectIds: ['p_home'], projectsOnly: true })?.text, undefined);
+  assert.throws(() => control.proposeRule(t, { scope: 'global', rule: 'Rule' }), /project/);
+  vault.write('global/RULES.md', 'Approved policy');
+  assert.ok(vault.approveProposal(vault.listProposals()[0]!.id).ok);
+  assert.match(runnerVaultHooks(vault, local).memoryBrief(t, { projectIds: [] })?.text ?? '', /Approved policy/);
+});
+
+test('local vault drops a pending Dreamer response when membership changes', async () => {
+  const d = dreamRig((cwd) => [{ id: 'moved', cwd, projects: [{ id: 'p_work' }] }], {
+    writes: { 'projects/p_work/topics/bad.md': 'Stale model reply' },
+  }, undefined, true);
+  const running = d.librarian.dreamSweep({ force: true });
+  for (let i = 0; i < 20 && !d.prompts.length; i++) await Promise.resolve();
+  assert.equal(d.prompts.length, 1);
+  d.records[0]!.projects = [];
+  await running;
+  assert.equal(d.vault.read('projects/p_work/topics/bad.md'), undefined);
 });

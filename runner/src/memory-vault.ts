@@ -149,6 +149,8 @@ export type VaultBriefOpts = {
   // it gets, as a coordinator can be in other projects too (Neon, 1 Dec).
   coordinates?: string;
   memoryMode?: VaultMemoryMode;
+  // Exclude learned global and repo notes while retaining approved rules.
+  projectLearningOnly?: boolean;
   // Only these projects' memory, for a session already given the rest when it
   // started (a project it joined since, Runner.projectNews): no global rules
   // or memory and no repo memory.
@@ -1266,11 +1268,11 @@ export class MemoryVault {
     const projectsOnly = opts.projectsOnly === true;
     const uniqueProjects = [...new Set(opts.projectIds)].filter((id) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id));
     if (projectsOnly && !uniqueProjects.length) return undefined;
-    const folder = mode === 'full' && !projectsOnly ? this.repoFolderFor(opts.cwd, opts.home) : undefined;
+    const folder = mode === 'full' && !projectsOnly && !opts.projectLearningOnly ? this.repoFolderFor(opts.cwd, opts.home) : undefined;
     // Verify and heal every file in the active scopes (never following symlinked
     // directories) and capture all HMAC-verified files for this session's
     // immutable read-only view so concurrent disk edits cannot poison Read calls.
-    const verifiedFiles = this.healAndCollectScopes(uniqueProjects, folder, mode, role === 'coordinator' ? opts.coordinates : undefined, projectsOnly);
+    const verifiedFiles = this.healAndCollectScopes(uniqueProjects, folder, mode, role === 'coordinator' ? opts.coordinates : undefined, projectsOnly, opts.projectLearningOnly);
 
     // `readable`: the session has a snapshot, so a cut index can say where the rest is.
     const build = (readable: boolean): string[] => {
@@ -1529,7 +1531,7 @@ export class MemoryVault {
   // Verifies and heals every file on disk under the active brief's scopes
   // without ever traversing symlinked parent directories, returning the map of
   // verified file contents to materialize into this session's immutable view.
-  private healAndCollectScopes(projectIds: string[], repoFolder: string | undefined, mode: VaultMemoryMode, coordinates: string | undefined, projectsOnly = false): Map<string, string> {
+  private healAndCollectScopes(projectIds: string[], repoFolder: string | undefined, mode: VaultMemoryMode, coordinates: string | undefined, projectsOnly = false, projectLearningOnly = false): Map<string, string> {
     const rels = new Set<string>(projectsOnly ? [] : ['global/RULES.md']);
     const addTopics = (dirRel: string) => {
       const safeAbs = this.ensureRealVaultDir(dirRel);
@@ -1547,7 +1549,7 @@ export class MemoryVault {
       }
     };
     if (!projectsOnly) addTopics('global/rules');
-    if (mode === 'full' && !projectsOnly) {
+    if (mode === 'full' && !projectsOnly && !projectLearningOnly) {
       rels.add('global/MEMORY.md');
       addTopics('global/topics');
     }
@@ -2689,7 +2691,19 @@ export function ruleTopicBlocks(topics: { title: string; body: string }[] | unde
 }
 
 // What runnerVaultHooks reads of a thread's record.
-export type VaultThread = { cwd: string; provider?: string; accountId?: string };
+// Ambiguous or previously moved threads can carry another project's context.
+// Used both at sweep time and immediately before an agent writes.
+export function learningProject(t?: {
+  projects?: { id: string }[]; projectsLeft?: string[]; vaultTold?: string[]; projectsTold?: string[];
+}): string | undefined {
+  if (!t || t.projects?.length !== 1 || t.projectsLeft?.length) return undefined;
+  const id = t.projects[0]!.id;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) return undefined;
+  if (t.vaultTold?.some((other) => other !== id) || t.projectsTold?.some((other) => other !== id)) return undefined;
+  return id;
+}
+
+export type VaultThread = { vaultTold?: string[]; projectsLeft?: string[]; projectsTold?: string[]; cwd: string; provider?: string; accountId?: string };
 
 /**
  * The Runner's vault hooks (RunnerDeps.memoryBrief and memoryViewInUse) as
@@ -2702,6 +2716,7 @@ export function runnerVaultHooks(
   opts: {
     on: () => boolean;
     home: string;
+    projectOnly?: () => boolean;
     prepare?: () => void;
     // How this thread gets the global rules (vault-rules.ts): left out when
     // its CLI loads them itself, the last approved when the vault's can't be
@@ -2717,6 +2732,15 @@ export function runnerVaultHooks(
     memoryBrief: (rec, req) => {
       if (!opts.on()) return undefined;
       opts.prepare?.();
+      // No shared folder or global memory, even in the snapshot. A later
+      // project join cannot add a second project's notes to this session.
+      if (opts.projectOnly?.()) {
+        const ids = new Set([...(rec.vaultTold ?? []), ...(rec.projectsTold ?? []), ...req.projectIds]);
+        return vault.sessionBrief({
+          ...req, ...opts.rules?.(rec), projectLearningOnly: true,
+          projectIds: ids.size === 1 && !rec.projectsLeft?.length ? req.projectIds : [], cwd: rec.cwd, home: opts.home,
+        }) ?? {};
+      }
       return vault.sessionBrief({ ...req, ...opts.rules?.(rec), cwd: rec.cwd, home: opts.home }) ?? {};
     },
     memoryViewInUse: (view) => vault.useView(view),
@@ -2914,6 +2938,8 @@ export function topicSlug(raw: string): string | undefined {
  * card first, as for any tool that changes something.
  */
 export function memoryToolControl(deps: {
+  currentProject?: (id: string) => string | undefined;
+  projectOnly?: () => boolean;
   vault: MemoryVault;
   on: () => boolean;
   home: string;
@@ -2929,6 +2955,13 @@ export function memoryToolControl(deps: {
   const { vault } = deps;
   const mustBeOn = () => {
     if (!deps.on()) throw new Error('The memory vault is off on this runner (the memoryVault experiment), so nothing was saved.');
+  };
+  const checkScope = (t: MemoryThread, scope: string) => {
+    if (!deps.projectOnly?.()) return;
+    const id = learningProject(t);
+    if (scope !== 'project' || !id || (deps.currentProject && deps.currentProject(t.id) !== id)) {
+      throw new Error('Local vault learning requires one unchanged project and scope project.');
+    }
   };
   // Why a write is kept from live memory before it's made, if it is.
   const kept = new WeakMap<VaultWriteOpts, string>();
@@ -2968,6 +3001,7 @@ export function memoryToolControl(deps: {
     on: deps.on,
     remember(t, a) {
       mustBeOn();
+      checkScope(t, a.scope);
       const text = a.text.replace(/\r\n/g, '\n').trim();
       if (!text) throw new Error('text is empty, so nothing was saved.');
       const slug = topicSlug(a.topic);
@@ -3011,6 +3045,7 @@ export function memoryToolControl(deps: {
     },
     proposeRule(t, a) {
       mustBeOn();
+      checkScope(t, a.scope);
       const rule = a.rule.trim();
       if (!rule) throw new Error('rule is empty, so nothing was proposed.');
       if (/[\r\n\u2028\u2029]/.test(rule)) throw new Error('rule must be one line, so nothing was proposed: propose each rule on its own.');

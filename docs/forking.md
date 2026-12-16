@@ -7,6 +7,10 @@ and points `upstream` at `mikecann/threadbear`. Read on if you want to
 publish your own build (your own App Store app, your own crash reports,
 your own releases for others) or take features out.
 
+For project-only learning on one runner, see the Local-only Memory Vault
+experiment in [Experiments](experiments.md). It uses project IDs on every
+fork, with no account names or organization paths built in.
+
 ## 1. What's Mike's, and where
 
 These only matter if you ship your own build to other people. Leave them

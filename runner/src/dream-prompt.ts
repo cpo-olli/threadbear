@@ -47,13 +47,13 @@ export type DreamVault = { read(rel: string): string | undefined; listTopicFiles
  * scope's memory came from, for the provenance every Dreamer-written topic
  * carries (withDreamerSource).
  */
-export function dreamPrompt(vault: DreamVault, threads: DreamThread[]): { prompt: string; threadsOf: Map<string, string[]> } {
-  const scopes = new Set<string>(['global']);
+export function dreamPrompt(vault: DreamVault, threads: DreamThread[], projectOnly = false): { prompt: string; threadsOf: Map<string, string[]> } {
+  const scopes = new Set<string>(projectOnly ? [] : ['global']);
   const threadsOf = new Map<string, string[]>();
   const from = (scope: string, id: string) => threadsOf.set(scope, [...(threadsOf.get(scope) ?? []), id]);
   const threadLines: string[] = [];
   for (const t of threads) {
-    const repoFolder = t.repoFolder;
+    const repoFolder = projectOnly ? undefined : t.repoFolder;
     if (repoFolder) {
       scopes.add(`repos/${repoFolder}`);
       from(`repos/${repoFolder}`, t.id);
