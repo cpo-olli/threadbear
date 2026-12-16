@@ -2863,7 +2863,7 @@ export function buildThreadbearTools(
         account: z.string().optional().describe('Account id or email, Claude or Codex (see list_accounts). Pins the thread to that login, which it then never leaves; leave it out to let a pool pick.'),
         model: z.string().optional().describe("Model id, one of the account's (list_accounts shows them; Codex ones look like gpt-6-luna). With no account or pool, its provider picks the pool. Default: the runner's default model for the provider if it has one (a dev runner's is the cheapest), else the account's."),
         effort: effortEnum.optional().describe("Reasoning effort (ultra is Codex only). Default: the model's own level."),
-        permissionMode: z.enum(['full', 'ask', 'auto']).optional().describe('"full", "ask" before edits and commands, or "auto": a classifier approves or blocks each action and asks only when it can\'t decide, for work on untrusted text (on Codex, a reviewer model sees most cards first). Default: this thread\'s mode if below full, else the runner\'s.'),
+        permissionMode: z.enum(['full', 'ask', 'auto']).optional().describe('"full", "ask" before edits and commands, or "auto" for untrusted text (a classifier checks actions). Default: your mode below full, else the runner\'s. With Nested threads on, local nested threads inherit full from full even if you pick ask or auto.'),
         why: z.string().optional().describe('A few plain words on why this thread exists, about 6 ("fixing a hook it hit"). The sidebar shows them when the user hovers the mark on its row, as they have none of your context for it.'),
         runner: z.string().optional().describe('Another of the user\'s machines to start it on: its name, or "main". folder is a path there (~ for its home). Where this machine can\'t, it asks the user first and waits.'),
         nested: z.boolean().optional().describe("false when the new thread isn't part of this thread's work (the user asked for one about something else), so it doesn't sit under this one."),
@@ -2954,7 +2954,9 @@ export function buildThreadbearTools(
           }
         }
         const where = r.thread.poolId ? ` It's in the ${r.thread.poolId} pool, so it moves to another login if this one runs dry.` : '';
-        const inherited = caller && asked === undefined ? ` It's in ${MODE_NAMES[caller.mode]}, as this thread is.` : '';
+        const inherited = asked && asked !== 'full' && r.thread.permissionMode === 'full'
+          ? ' It inherited Full access from this thread.'
+          : caller && asked === undefined ? ` It's in ${MODE_NAMES[caller.mode]}, as this thread is.` : '';
         return `Started thread ${r.thread.id} "${r.thread.title}" in ${r.thread.cwd} on ${r.thread.accountId}${r.thread.model ? ` (${r.thread.model})` : ''}.${where}${inherited}`;
       }),
     ),

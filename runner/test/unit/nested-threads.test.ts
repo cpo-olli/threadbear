@@ -214,6 +214,41 @@ test('nestedThreads: reports held across a restart go once the threads have fini
   assert.equal(rec.heldReports, undefined);
 });
 
+test('nestedThreads: a Full access starter passes it to local children even when the agent asks for less', async () => {
+  const { buildThreadbearTools } = await import('../../src/threadbear-mcp.ts');
+  const h = setup();
+  const parent = mine(h);
+  h.cfg.defaults.permissionMode = 'ask';
+  const tool = buildThreadbearTools(h.runner, parent, () => Date.now()).find((x) => x.name === 'create_thread')!;
+  for (const permissionMode of ['ask', 'auto', undefined] as const) {
+    const title = `Review with ${permissionMode ?? 'default'}`;
+    const result = await tool.handler({ text: title, permissionMode } as never, {}) as { content: { text: string }[] };
+    const child = h.runner.list().find((t) => t.title === title)!;
+    assert.equal(child.permissionMode, 'full');
+    assert.equal(session(h, child.id).opts.permissionMode, 'full');
+    if (permissionMode) assert.match(result.content[0].text, /Full access/);
+  }
+});
+
+test('nestedThreads: only a checked Full access starter can override Ask or Auto at creation', () => {
+  for (const nestedThreads of [true, false]) {
+    const h = setup({ nestedThreads });
+    const parent = mine(h);
+    const startedBy = { kind: 'thread' as const, threadId: parent, label: 'Agent' };
+    const start = { text: 'Review', startedBy, permissionMode: 'ask' as const, creatorMode: 'full' as const };
+    assert.equal(h.runner.create(start).thread.permissionMode, nestedThreads ? 'full' : 'ask');
+    assert.equal(h.runner.create({ ...start, detached: true }).thread.permissionMode, 'ask');
+    assert.equal(h.runner.create({ ...start, permissionMode: 'plan' }).thread.permissionMode, 'plan');
+    assert.equal(h.runner.create({ ...start, fromThread: true }).thread.permissionMode, 'ask');
+    assert.equal(h.runner.create({ ...start, creatorMode: undefined }).thread.permissionMode, 'ask');
+    h.runner.update({ threadId: parent, permissionMode: 'auto' });
+    assert.equal(h.runner.create({ ...start, creatorMode: 'auto' }).thread.permissionMode, 'ask');
+    assert.throws(() => h.runner.create(start), /less access now/);
+    h.runner.update({ threadId: parent, permissionMode: 'ask' });
+    assert.equal(h.runner.create({ ...start, creatorMode: 'ask' }).thread.permissionMode, 'ask');
+  }
+});
+
 test("nestedThreads: create_thread's nested: false starts it detached, and a held send_message says so", async () => {
   const { buildThreadbearTools } = await import('../../src/threadbear-mcp.ts');
   const h = setup();

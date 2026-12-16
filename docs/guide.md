@@ -788,6 +788,12 @@ failed update, start on it too, so on Ask before edits (or Auto on Codex,
 which asks before edits) they wait for you to allow what they need. Deleting
 a thread is one thing an agent always has to ask about, whatever the mode.
 
+With **Nested threads** on, a thread on Full access passes it to new
+threads it starts under itself on this Mac, even if its agent picks Ask
+or Auto. Plan first still waits for your approval. A thread started
+separately keeps its own settings. Moving a thread in or out of a group
+leaves its access alone.
+
 An agent in Ask before edits or Auto can't give itself more room, with its tools or with `tb`: `tb` in a thread signs in with that thread's own key and gets what the thread can do, and anything more is refused with a pointer to the tool that can ask you on a card. Switching
 any thread or schedule to more access, starting a thread with more access
 than its own (the threads it starts get its mode), messaging or moving a

@@ -766,6 +766,12 @@ sub-agents, with no "coordinator" mark (mockups in
   It reaches the runner as `threads.create`'s `detached: true`.
   `threads.update`'s `detached` changes it later: the sidebar's Move Out
   From Under and Put Back Under.
+- **Access at creation.** With Nested threads on, a local agent starting
+  a nested thread from Full access passes Full access to it, even when
+  the agent requests Ask or Auto or the runner defaults to one of them.
+  Use the checked creator mode, never the sidebar relationship alone.
+  Plan first, detached starts, other runners and restricted callers keep
+  their usual rules. Moving a thread in or out changes no permissions.
 - **Where the group sits.** In the sidebar the starter's row heads the
   group and its threads sit indented under it, never with rows of their own
   elsewhere. The group goes where its most urgent member would: Inbox if

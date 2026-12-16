@@ -9,6 +9,7 @@ import type { Account, EffortLevel, ImageRef, MessageOrigin, PermissionMode, Pro
 import { ErrorCode, LIMITS, PERSISTENT_EFFORT, RpcError } from '../protocol.ts';
 import type { ThreadRecord } from '../store.ts';
 import { expandHome, peekRunnerJson } from '../config.ts';
+import { experimentOn } from '../experiments.ts';
 import { isDirectory } from '../fsutil.ts';
 import { ceilingMode, higherMode, LOWERED_SINCE, raises } from '../access.ts';
 import { standInFor } from '../pools.ts';
@@ -100,6 +101,13 @@ export const newThreadsPart = {
     checkImages(params.images ?? []);
     checkVideos(params.videos ?? []);
     this.checkCreator(params.startedBy?.threadId, params.creatorMode);
+    // A nested agent works with its starter's Full access, even if the
+    // agent picked Ask or Auto. Only use the creator mode just checked
+    // above, never infer authority from a sidebar link.
+    if (params.creatorMode === 'full' && params.startedBy?.kind === 'thread' && params.startedBy.threadId
+      && !params.detached && !params.fromThread && params.permissionMode !== 'plan' && experimentOn(this.cfg.home, 'nestedThreads')) {
+      params = { ...params, permissionMode: 'full' };
+    }
     const projectIds = params.projectIds ?? [];
     if (projectIds.length) {
       const projects = this.projects;
