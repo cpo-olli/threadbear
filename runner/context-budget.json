@@ -1,13 +1,13 @@
 {
   "claude": {
     "instructions": 3895,
-    "tools": 42109,
-    "total": 46004
+    "tools": 42035,
+    "total": 45930
   },
   "codex": {
     "instructions": 2267,
-    "tools": 42214,
-    "total": 44481
+    "tools": 42140,
+    "total": 44407
   },
   "worktreeInstructions": 654,
   "perTool": {
@@ -31,7 +31,7 @@
     "read_thread": 520,
     "schedule_message": 3654,
     "send_message": 677,
-    "show_options": 3703,
+    "show_options": 3629,
     "show_panel": 1400,
     "unpin": 300,
     "update_project": 2813,
