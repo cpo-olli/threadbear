@@ -12,7 +12,7 @@ import { watchFields } from './event-watch.ts';
 import { z } from 'zod';
 import type { Runner } from './runner.ts';
 import { diffLines, splitLines } from './diff.ts';
-import type { Ask, Account, EffortLevel, ImageRef, PermissionMode, PersistedEvent, Project, Schedule, ThreadSummary } from './protocol.ts';
+import type { Ask, Account, EffortLevel, ImageRef, ModelChoice, PermissionMode, PersistedEvent, Project, Schedule, ThreadSummary } from './protocol.ts';
 import type { ToolApprovalAnswer } from './adapters/types.ts';
 import { cardInput, tooLongForCard } from './tools.ts';
 import { resetTime, usageLine } from './usage.ts';
@@ -2680,7 +2680,14 @@ export function buildThreadbearTools(
         const rows = h.accounts.map((a) => {
           const bits = [providerName(a.provider), a.note ?? '', signInWords(a, now(), resetTime), a.planEnded ? '' : usageLine(a.usage, now()), a.resetHint ? resetHintWords(a.resetHint, (iso) => resetTime(iso, now())) : '', a.id === h.defaults.accountId ? 'default for new threads' : ''].filter(Boolean);
           const head = `${a.id}  ${a.title}  [${bits.join('; ')}]`;
-          const models = a.models?.length ? `\n    models: ${a.models.map((m) => (m.model === a.defaultModel || m.id === a.defaultModel ? `${m.id} (default)` : m.id)).join(', ')}` : '';
+          // A name like `opus` says the model it runs today, so an agent
+          // asked for an explicit model doesn't take the newest one with a
+          // version in its name (claude-opus-5) for the newest there is.
+          const modelWords = (m: ModelChoice) => {
+            const notes = [m.model && m.model !== m.id ? m.model : '', m.model === a.defaultModel || m.id === a.defaultModel ? 'default' : ''].filter(Boolean);
+            return notes.length ? `${m.id} (${notes.join(', ')})` : m.id;
+          };
+          const models = a.models?.length ? `\n    models: ${a.models.map(modelWords).join(', ')}` : '';
           return head + models;
         });
         const pools = (h.pools ?? []).map((p) => {
