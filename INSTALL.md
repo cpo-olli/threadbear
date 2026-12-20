@@ -213,14 +213,26 @@ Threads on it are opened and steered from the Mac through Convex, so nothing con
    alone drawing SVGs; Codex's sandbox
    wants bubblewrap; lsof checks who's on the other end of a handover's
    socket, and minimal images leave it out; rsync is needed by the installation
-   checks). zsh isn't needed: patch
+   checks). On Arch and its relatives (Omarchy, tried on 4.6.1) that's
+   `sudo pacman -S --needed git base-devel imagemagick librsvg bubblewrap jq
+   lsof rsync npm`. Arch has no `/usr/bin/shasum`: Perl's is in
+   `/usr/bin/core_perl`, which only login shells have on PATH, and the
+   build scripts call `/usr/bin/shasum`, so link it once:
+   `sudo ln -sf /usr/bin/core_perl/shasum /usr/bin/shasum`. Without it 19
+   of the runner's tests fail and the install stops. zsh isn't needed: patch
    commands run in the account's own shell, else bash. Set the account's full name, which agents are told:
    `sudo chfn -f "Their Name" $USER`. And a git identity, as on any machine
    that commits: `git config --global user.name` and `user.email`.
-2. **Node 24 or newer**, from nvm (`nvm install 24`), your package manager or
-   nodejs.org. The scripts take the `node` on PATH, else nvm's newest, so an
-   ssh session without nvm on its PATH still finds it; `--node` on the install
-   script, or `THREADBEAR_NODE`, picks one yourself.
+2. **Node 24 or newer**, in a folder of its own: from nvm (`nvm install 24`),
+   mise (`mise use -g node@24`) or fnm. Not the distro's Node in `/usr/bin`:
+   the build scripts put Node's folder first on PATH, and with `/usr/bin`
+   there the system's tools hide the stand-ins the runner's tests put on
+   PATH, so a test fails and the install stops (seen with Arch's nodejs
+   26). The scripts take the `node` on PATH, else nvm's newest, so an
+   ssh session without nvm on its PATH still finds it. With mise or fnm,
+   pass the path to the install script with `--node` (step 7), for example
+   `--node ~/.local/share/mise/installs/node/24.24.0/bin/node`;
+   `THREADBEAR_NODE` does the same for the other scripts.
 3. **The CLIs, logged in on this server:** Claude Code with its native
    installer (`curl -fsSL https://claude.ai/install.sh | bash`, which puts
    it in `~/.local/bin/claude`, where the runner looks), then
@@ -232,7 +244,10 @@ Threads on it are opened and steered from the Mac through Convex, so nothing con
    the server's public SSH port in the cloud's firewall and use the tailnet
    name instead.
 5. **The code:** clone their fork to `~/dev/me/threadbear` (any folder
-   works) and, in `runner/`, `npm ci`.
+   works) and run `npm ci` twice: at the top of the checkout, then in
+   `runner/`. The runner's typecheck also compiles a few files in `convex/`
+   that use the top folder's packages, so with only `runner/` installed the
+   install's checks fail with TS2307.
 6. **Join their backend:** make `~/Library/Application Support/Threadbear`
    here (the folders keep their macOS names on Linux, so every path in these
    docs is the same). Write `runner.json` there: `port` 8797, `defaults` with
@@ -245,13 +260,42 @@ Threads on it are opened and steered from the Mac through Convex, so nothing con
    and the website can show it even when this server's off; a runner key's machine
    is never asked about it. Never copy the Mac's
    main key or deploy key.
-7. **Install:** `runner/scripts/install-runner.sh`. On Linux it writes a
+7. **Install:** `runner/scripts/install-runner.sh`, with `--node <path>` if
+   Node came from mise or fnm. On Linux it writes a
    systemd user service, `~/.config/systemd/user/com.mikerosoft.threadbear.runner.service`,
    in place of the LaunchAgent. Turn on lingering once, or it stops when
    nobody is logged in: `sudo loginctl enable-linger $USER`.
 8. **Updates:** the runner follows its checkout's `main` like the Mac's
-   does, so keep that checkout pulling theirs: a systemd user timer that runs
-   `git -C <checkout> pull --ff-only` every few minutes.
+   does, so keep that checkout pulling theirs with a systemd user timer.
+   Two files in `~/.config/systemd/user/` (`%h` is the home folder; change
+   the path if the checkout is elsewhere). `threadbear-pull.service`:
+
+   ```ini
+   [Unit]
+   Description=Pull the Threadbear checkout
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/git -C %h/dev/me/threadbear pull --ff-only --quiet
+   ```
+
+   and `threadbear-pull.timer`:
+
+   ```ini
+   [Unit]
+   Description=Pull the Threadbear checkout every 5 minutes
+
+   [Timer]
+   OnBootSec=2min
+   OnUnitActiveSec=5min
+
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   Then `systemctl --user daemon-reload && systemctl --user enable --now
+   threadbear-pull.timer`. Lingering from step 7 keeps it running with
+   nobody logged in.
 
 What's left out on Linux: everything that needs a Mac, such as the iOS
 simulator, Xcode, BrowserBear, ComputerCub and noticing dialogs on the screen.
