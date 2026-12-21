@@ -365,7 +365,8 @@ under "Coming back", as the thread comes back by itself when it runs.
 Once the check is back, a line under Done says where things stand. With
 nothing left it reads "Nothing left to follow up. You can archive this
 thread." and Archive is filled in. With something open it says how many
-things, and the button reads Archive anyway. Before the check is back, the
+things, and the button reads Archive anyway. With only a task of yours
+left to tick, it says so, as archiving leaves that task open. Before the check is back, the
 card shows Done with no line, so no line means it hasn't checked yet. The
 website shows the same line. The phone doesn't yet. It checks
 again when you open the thread, after an action like Land, and when a

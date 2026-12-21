@@ -913,7 +913,9 @@ The Mac app lists them under "Still open" (a `thread` one links
 `thread:<id>`); `scheduled` ones alone go under "Coming back". Since 27
 Nov the GPUI app tells `ends: []` from an absent field. With none open
 (scheduled ones aside) it puts "Nothing left to follow up. You can archive
-this thread." under Done and fills Archive in, open ones get a count, and
+this thread." under Done and fills Archive in, or "1 task is waiting for
+your tick. If you archive now, it stays open." while a Close row is
+unticked (docs/protocol/task-workspace.md). Open ones get a count, and
 no field leaves just Done (`archive_advice` in composer_card.rs). The
 website does the same (`web/src/archive-advice.ts`) and shows its done
 card for a clear check even with no follow-ups. The phone shows them the

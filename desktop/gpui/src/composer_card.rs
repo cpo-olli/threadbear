@@ -1330,8 +1330,14 @@ impl Composer {
         if hides_done_archive || is_archived || self.waiting_on_work(cx).is_some() {
             return None;
         }
+        let unticked = self
+            .task_close_rows(cx)
+            .iter()
+            .filter(|(_, _, _, on)| !on)
+            .count();
         Some(archive_advice(
             card.loose_ends.as_deref(),
+            unticked,
             !card.next.is_empty(),
         ))
     }
@@ -4028,8 +4034,11 @@ pub(crate) struct ArchiveAdvice {
     pub(crate) suggested: bool,
 }
 
+/// `unticked` is how many of the user's tasks an agent finished here still
+/// wait for their tick: archiving closes none of them.
 pub(crate) fn archive_advice(
     ends: Option<&[threadbear_core::reducer::LooseEnd]>,
+    unticked: usize,
     has_follow_ups: bool,
 ) -> ArchiveAdvice {
     let plain = ArchiveAdvice {
@@ -4053,6 +4062,19 @@ pub(crate) fn archive_advice(
             label: "Archive anyway",
             tip: "Archive this thread with something still open",
             suggested: false,
+        };
+    }
+    if unticked > 0 {
+        let note = if unticked == 1 {
+            "1 task is waiting for your tick. If you archive now, it stays open.".to_owned()
+        } else {
+            format!(
+                "{unticked} tasks are waiting for your tick. If you archive now, they stay open."
+            )
+        };
+        return ArchiveAdvice {
+            note: Some(note),
+            ..plain
         };
     }
     let first = if ends.is_empty() {
@@ -4080,14 +4102,14 @@ mod tests {
 
     #[test]
     fn a_clear_check_says_the_thread_can_be_archived() {
-        let advice = archive_advice(Some(&[]), false);
+        let advice = archive_advice(Some(&[]), 0, false);
         assert_eq!(
             advice.note.as_deref(),
             Some("Nothing left to follow up. You can archive this thread.")
         );
         assert_eq!((advice.label, advice.suggested), ("Archive", true));
         assert_eq!(
-            archive_advice(Some(&[]), true).note.as_deref(),
+            archive_advice(Some(&[]), 0, true).note.as_deref(),
             Some("Nothing left to follow up. You can archive, or carry on with an idea below.")
         );
     }
@@ -4095,7 +4117,7 @@ mod tests {
     #[test]
     fn a_booked_check_in_alone_still_leaves_it_safe_to_archive() {
         let ends = [LooseEnd::new("scheduled", "Review the week")];
-        let advice = archive_advice(Some(&ends), false);
+        let advice = archive_advice(Some(&ends), 0, false);
         assert!(advice.suggested);
         assert_eq!(
             advice.note.as_deref(),
@@ -4109,7 +4131,7 @@ mod tests {
             LooseEnd::new("unpushed", "2 commits on main aren't pushed"),
             LooseEnd::new("scheduled", "Review the week"),
         ];
-        let advice = archive_advice(Some(&one), false);
+        let advice = archive_advice(Some(&one), 0, false);
         assert_eq!(
             advice.note.as_deref(),
             Some("1 thing still open, so check it before you archive.")
@@ -4120,16 +4142,38 @@ mod tests {
             LooseEnd::new("running", "Still running: Land the fix on main."),
         ];
         assert_eq!(
-            archive_advice(Some(&two), true).note.as_deref(),
+            archive_advice(Some(&two), 0, true).note.as_deref(),
             Some("2 things still open, so check them before you archive.")
         );
     }
 
     #[test]
     fn with_no_check_it_stays_a_plain_done() {
-        let advice = archive_advice(None, true);
+        let advice = archive_advice(None, 0, true);
         assert_eq!(advice.note, None);
         assert_eq!((advice.label, advice.suggested), ("Archive", false));
+    }
+
+    #[test]
+    fn a_task_left_to_tick_is_not_nothing_left() {
+        let advice = archive_advice(Some(&[]), 1, true);
+        assert_eq!(
+            advice.note.as_deref(),
+            Some("1 task is waiting for your tick. If you archive now, it stays open.")
+        );
+        assert_eq!((advice.label, advice.suggested), ("Archive", false));
+        assert_eq!(
+            archive_advice(Some(&[]), 2, false).note.as_deref(),
+            Some("2 tasks are waiting for your tick. If you archive now, they stay open.")
+        );
+        // Something the runner found open still comes first.
+        let open = [LooseEnd::new("unpushed", "2 commits on main aren't pushed")];
+        let advice = archive_advice(Some(&open), 1, false);
+        assert_eq!(advice.label, "Archive anyway");
+        assert_eq!(
+            advice.note.as_deref(),
+            Some("1 thing still open, so check it before you archive.")
+        );
     }
 
     #[test]

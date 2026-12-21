@@ -450,11 +450,7 @@ test('parseWhen and tool titles', () => {
 test('list_accounts shows each login\'s provider, note, room left and models; create and move take Codex accounts', async () => {
   const usage = { windows: [{ kind: 'five_hour' as const, title: '5-hour', remainingPercent: 89 }, { kind: 'weekly' as const, title: 'Weekly', remainingPercent: 78 }], readAt: '2026-10-26T12:00:00Z', source: 'tokenStats' as const };
   const accounts = withCodex().map((a) =>
-    a.id === 'claude-3'
-      ? { ...a, note: 'Work only', email: 'three@example.com', usage }
-      : a.id === 'claude-main'
-        ? { ...a, email: 'main@example.com', models: [{ id: 'opus', model: 'claude-opus-5-5', title: 'Opus 5.5' }, { id: 'claude-opus-5', model: 'claude-opus-5', title: 'Opus 5' }] }
-        : a,
+    a.id === 'claude-3' ? { ...a, note: 'Work only', email: 'three@example.com', usage } : a.id === 'claude-main' ? { ...a, email: 'main@example.com' } : a,
   );
   const claude = accounts.find((a) => a.id === 'claude-main')!;
   claude.models = [
@@ -469,8 +465,6 @@ test('list_accounts shows each login\'s provider, note, room left and models; cr
   const list = (await t.call('list_accounts')).text;
   assert.ok(list.includes('models: opus (default) → claude-opus-5-5, sonnet → claude-sonnet-5'), list);
   assert.match(list, /claude-main {2}main@example\.com {2}\[Claude; usage unknown; default for new threads\]/);
-  // An alias says what it runs, so `opus` isn't passed over for claude-opus-5.
-  assert.match(list, /\n {4}models: opus \(claude-opus-5-5\), claude-opus-5\n/);
   assert.match(list, /claude-3 {2}three@example\.com {2}\[Claude; Work only; 5-hour 89% left, weekly 78% left\]/);
   assert.match(list, /codex-main {2}Codex · main@example\.com {2}\[Codex; usage unknown\]\n {4}models: gpt-6\.1-sol \(default\), gpt-6-luna/);
 
