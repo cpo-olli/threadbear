@@ -353,7 +353,7 @@ Feature: Tasks across projects
     Then the done card says "1 task is waiting for your tick. If you archive now, it stays open."
     When I press the control "The agent says this is finished. Tick to close the task now"
     Then the card offers the follow-up "[x] Close #5 Relay keys"
-    And the done card says "Nothing left to follow up. You can archive, or carry on with an idea below."
+    And the done card says "Nothing left to follow up. You can archive this thread."
     And the task "Relay keys" is done with 0 linked threads
     When I press the control "Closed. Untick to open it again"
     Then the card offers the follow-up "[ ] Close #5 Relay keys"
