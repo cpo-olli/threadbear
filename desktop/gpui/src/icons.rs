@@ -228,10 +228,6 @@ pub fn try_symbol(name: &str) -> Option<Icon> {
         "pin" => IconName::Pin,
         "square.dashed" => IconName::SquareDashed,
         "text.alignleft" => IconName::TextAlignStart,
-        "sidebar.left" => IconName::PanelLeft,
-        "sidebar.right" => IconName::PanelRight,
-        "sidebar.right.close" => IconName::PanelRightClose,
-        "sidebar.right.open" => IconName::PanelRightOpen,
         "chevron.left" => IconName::ChevronLeft,
         "square.and.arrow.up" => IconName::Share,
         "doc.plaintext" => IconName::FileText,
@@ -337,6 +333,19 @@ pub fn try_symbol(name: &str) -> Option<Icon> {
         "macwindow" => IconName::AppWindow,
         "line.3.horizontal.decrease" => IconName::ListFilter,
         "scope" => IconName::Target,
+        _ => return pane_symbol(name),
+    };
+    Some(Icon::new(lucide))
+}
+
+/// The side panes' symbols: their toggles, and the right pane's collapse and
+/// restore. Kept apart so `try_symbol` stays under clippy's line limit.
+fn pane_symbol(name: &str) -> Option<Icon> {
+    let lucide = match name {
+        "sidebar.left" => IconName::PanelLeft,
+        "sidebar.right" => IconName::PanelRight,
+        "sidebar.right.close" => IconName::PanelRightClose,
+        "sidebar.right.open" => IconName::PanelRightOpen,
         _ => return None,
     };
     Some(Icon::new(lucide))
