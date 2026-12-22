@@ -670,11 +670,13 @@ test('local vault pauses both memory transports, including a switch between uplo
   let calls = 0;
   const backend = new FakeBackend();
   const owner = backend.as(true, 'owner');
+  // A computer switched on to get memory, so the main Mac has a reason to put it up.
+  const other = backend.as(false, 'other');
   const sync = new MemorySync({
-    home: m.home, dataDir: m.data, on: () => true, localOnly: () => local,
+    home: m.home, dataDir: m.data, localOnly: () => local,
     claudeDirs: () => m.claude, codexDirs: () => [], scrub: (s) => s, log: quiet, setTimer: () => ({}),
     vault: {
-      on: () => true, dir: m.data, apply: () => false,
+      dir: m.data, apply: () => false,
       scan: () => new Map(Array.from({ length: 75 }, (_, i) => [`vault/global/topics/t${i}.md`, 'test'] as const)),
     },
   });
@@ -687,7 +689,7 @@ test('local vault pauses both memory transports, including a switch between uplo
   await sync.tick();
   assert.equal(calls, 1);
   assert.ok(backend.files.size > 0 && backend.files.size < 75);
-  sync.attach({ ...backend.as(false, 'other'), vaultSync: true, since: async () => { calls++; return { rows: [], more: false, seq: 0 }; } });
+  sync.attach({ ...other, vaultSync: true, since: async () => { calls++; return { rows: [], more: false, seq: 0 }; } });
   await sync.tick();
   assert.equal(calls, 1);
 });

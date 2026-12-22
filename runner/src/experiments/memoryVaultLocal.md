@@ -9,11 +9,11 @@ reminder: c2e92ed5
 
 ## What it does
 
-Turn this on before Memory vault. It pauses all memory file transfers on this runner, including Shared memory. Existing copies stay where they are. With Memory vault enabled, new learning and recall use a single project. Threads with no project or several projects skip learning. Approved rules still apply. Models still process context and ordinary thread and project sync continues. Turn Memory vault and Shared memory off before removing this protection.
+It pauses all memory file transfers on this runner, the main Mac's native memory files and the memory vault's alike, and Settings > Runners won't switch another computer on while it's on. Existing copies stay where they are. New learning and recall use a single project. Threads with no project or several projects skip learning. Approved rules still apply. Models still process context and ordinary thread and project sync continues. Switch every other computer's Get this Mac's memory off before removing this protection.
 
 ## Lives in
 
-The memory transport in memory-sync.ts, the session and tool hooks in memory-vault.ts, and the project filter in librarian.ts and dream-prompt.ts. Reviewed with Memory vault.
+The memory transport in memory-sync.ts, the session and tool hooks in memory-vault.ts, and the project filter in librarian.ts and dream-prompt.ts. The refusal to switch a runner on is in `runners.setMemoryAccess` in main.ts.
 
 ## Taking it out
 
