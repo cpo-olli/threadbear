@@ -74,7 +74,6 @@ import {
 
 export type LibrarianVault = {
   projectOnly?(): boolean;
-  on(): boolean;
   read(rel: string): string | undefined;
   listTopicFiles(scopePrefix: string): string[];
   // screen: what reads like an instruction to agents goes to memory-offers/ (memory-vault.ts).
@@ -217,7 +216,7 @@ const NOTES_LEAST = 1_000;
 // take about 48 calls on the small model, once.
 export const KEYWORD_SWEEP_MS = 2 * 60_000;
 export const KEYWORD_BATCH = 15;
-// Background Memory Vault Dreamer (memoryVault experiment): extracts durable
+// Background Memory Vault Dreamer (memory-vault.ts): extracts durable
 // lessons and prunes obsolete topics from recently active threads, one batch
 // every DREAM_SWEEP_MS, on the same small model and pool as Librarian looks.
 const DREAM_SWEEP_MS = 30 * 60_000;
@@ -2527,7 +2526,7 @@ export class Librarian {
     const now = this.clock.now();
     const since = now - DREAM_DAYS * 86_400_000;
     const seen = this.dream.seen ?? {};
-    const pendingThreads = this.vault?.on()
+    const pendingThreads = this.vault
       ? this.host
           .threadRecords()
           .filter((t) => t.lastSeq >= 2 && t.lastSeq > (seen[t.id] ?? 0) && Date.parse(t.lastActivityAt) >= since && !this.models?.isPrivateFolder?.(t.cwd) && (!isolated || learningProject(t)))
@@ -2591,7 +2590,7 @@ export class Librarian {
   }
 
   /**
-   * Background Dreamer pass (memoryVault experiment): reviews newly active
+   * Background Dreamer pass: reviews newly active
    * threads, extracts durable lessons into Tier-2 topic files via git worktree,
    * proposes any Tier-1 rule updates into `memory-vault-proposals/` for human
    * review, and prunes obsolete Tier-2 topic files.
@@ -2604,7 +2603,7 @@ export class Librarian {
       // model, and the other could fold or rewrite that meanwhile.
       await merging?.catch(() => {});
       const vault = this.vault;
-      if (this.stopped || !this.models || !vault?.on() || vault.mainRunner?.() === false) return;
+      if (this.stopped || !this.models || !vault || vault.mainRunner?.() === false) return;
       if (!opts?.force && (this.paused || this.current || this.off)) return;
       const now = this.clock.now();
       const since = now - DREAM_DAYS * 86_400_000;
@@ -2665,7 +2664,7 @@ export class Librarian {
       }
 
       const stillEligible = () => {
-        if (!vault.on() || vault.mainRunner?.() === false || isolated !== Boolean(vault.projectOnly?.())) return false;
+        if (vault.mainRunner?.() === false || isolated !== Boolean(vault.projectOnly?.())) return false;
         if (!isolated) return true;
         const latest = this.privacy(vault);
         if (!project || latest.privateScope(`projects/${project}`)) return false;
@@ -2694,6 +2693,7 @@ export class Librarian {
       );
       const system = isolated ? DREAM_SYSTEM + '\nFor this pass use only the named project. Never read or update global or repository memory.' : DREAM_SYSTEM;
       const res = await this.models.generate({ feature: 'projects', cwd: due[0].cwd, system, prompt: sent.prompt, maxTokens: 3000 });
+      // Stopped, no longer the runner that owns memory, or no longer eligible, while it answered.
       if (this.stopped || !stillEligible()) return;
       if (!res.ok) {
         if (!WAIT_FOR.includes(res.reason) || opts?.force) {
@@ -2788,7 +2788,7 @@ export class Librarian {
     this.mergeRun = (async () => {
       await dreaming?.catch(() => {});
       const vault = this.vault;
-      if (this.stopped || !this.models || !vault?.on() || vault.mainRunner?.() === false || !vault.listScopes) return;
+      if (this.stopped || !this.models || !vault || vault.mainRunner?.() === false || !vault.listScopes) return;
       if (!opts?.force && (this.paused || this.current || this.off)) return;
       const now = this.clock.now();
       const last = this.dream.merged ?? {};
@@ -2822,8 +2822,8 @@ export class Librarian {
         this.dream.merged = { ...this.dream.merged, [scope]: now };
         this.changed(false);
       };
-      // Switched off, or no longer the runner that owns memory, while a call was out.
-      const over = () => this.stopped || !vault.on() || vault.mainRunner?.() === false || isolated !== Boolean(vault.projectOnly?.()) || privateScope(scope);
+      // Stopped, no longer the runner that owns memory, or local-only switched or the scope made private, while a call was out.
+      const over = () => this.stopped || vault.mainRunner?.() === false || isolated !== Boolean(vault.projectOnly?.()) || privateScope(scope);
       const first = await this.models.generate({ feature: 'projects', cwd: this.home, system: MERGE_SYSTEM, prompt: mergePrompt(scope, entries), maxTokens: 2500 });
       if (over()) return;
       if (!first.ok) {
