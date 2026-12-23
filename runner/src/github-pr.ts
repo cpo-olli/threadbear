@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { gh as realGh, ghWithin, type Gh } from './land-gate.ts';
+import { gh as realGh, type Gh } from './land-gate.ts';
 import { extForMediaType, readImageInfo } from './media.ts';
 import { untrustedGitRunSync } from './safe-git.ts';
 import { parseHunks } from './adapters/codex/normalize.ts';
@@ -453,7 +453,7 @@ export async function prAct(ref: PrRef, a: PrAction, gh: Gh = realGh, inbox?: st
       if ((await readAttach(gh)) === false) throw new Error('Pictures need gh 2.99.0 or newer: run brew upgrade gh, then try again.');
       const staged = stagePictures(images, inbox);
       try {
-        const out = await run(gh === realGh ? ghWithin(UPLOAD_TIMEOUT_MS) : gh, [...args, ...staged.args]);
+        const out = await run(gh.within?.(UPLOAD_TIMEOUT_MS) ?? gh, [...args, ...staged.args]);
         if (!out.ok) throw new Error(failed(out.stderr));
       } finally {
         fs.rmSync(staged.dir, { recursive: true, force: true });

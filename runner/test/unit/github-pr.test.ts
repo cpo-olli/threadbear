@@ -421,6 +421,14 @@ test('prAct attaches only pictures from the inbox, under plain names, and clears
   assert.ok(!calls[1].some((a) => a.startsWith('--body')));
   assert.match(calls[1].at(-1) ?? '', /picture-1\.png#Picture 1$/);
   assert.ok(seen && !fs.existsSync(path.dirname(seen)), 'the copies are gone');
+  // An upload gets longer than gh's usual limit, still as the same login.
+  const limits: number[] = [];
+  const timed: Gh = Object.assign((async (args) => {
+    assert.equal(args[0], '--version', 'the upload goes through within()');
+    return gh(args, '');
+  }) as Gh, { within: (ms: number) => (limits.push(ms), gh) });
+  await prAct(ref, { action: 'comment', images: [inside] }, timed, inbox);
+  assert.deepEqual(limits, [180_000]);
   for (const bad of [outside, path.join(inbox, 'notes.png'), path.join(inbox, 'link.png'), path.join(inbox, '..', 'secret.png')])
     await assert.rejects(prAct(ref, { action: 'comment', body: 'x', images: [bad] }, gh, inbox), /not a picture/);
   await assert.rejects(prAct(ref, { action: 'comment', body: 'x', images: [inside] }, gh), /can't be sent from here/);

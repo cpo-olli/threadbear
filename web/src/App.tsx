@@ -658,7 +658,9 @@ function Dock({ token, thread: t, cardSeq, onArchive, archiving, linkTo, started
   const tick = (key: string, on: boolean, change: { taskClosing: { taskId: string; on: boolean } }) => void taskCmd.run(() => update({ token, threadId: t.threadId, change }), { key, on });
   // Whether it's safe to archive, said under Done as on the Mac (27 Nov): a
   // clear check now shows the card even with nothing else on it.
-  const advice = finished ? archiveAdvice(t.looseEnds, closes.filter((c) => !c.on).length, next.length > 0) : undefined;
+  // Not while it's asleep until a person writes (API 173's wakeWhen), as on
+  // the Mac: that isn't finished.
+  const advice = finished && !t.wakeWhen ? archiveAdvice(t.looseEnds, closes.filter((c) => !c.on).length, next.length > 0) : undefined;
   const rowsOf = (set: { seq?: number; set: Set<number> }) => (set.seq === cardSeq ? [...set.set].sort((a, b) => a - b).map((i) => next[i]).filter((x): x is string => !!x) : []);
   const follow = rowsOf(ticked);
   const explain = rowsOf(explained);
