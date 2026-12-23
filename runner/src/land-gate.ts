@@ -160,13 +160,17 @@ export type Gh = (args: string[], cwd: string, env?: Record<string, string>) => 
 const GH_TIMEOUT_MS = 20_000;
 
 // gh with `env` added to its environment: GH_TOKEN for a login other than
-// gh's active one (github-logins.ts).
-export const ghWith = (env: Record<string, string>): Gh => (args, cwd, more) =>
+// gh's active one (github-logins.ts). timeout: longer than usual for a call
+// that uploads.
+export const ghWith = (env: Record<string, string>, timeout = GH_TIMEOUT_MS): Gh => (args, cwd, more) =>
   new Promise((resolve) => {
-    execFile('gh', args, { cwd, timeout: GH_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', ...env, ...more } }, (err, stdout, stderr) => {
+    execFile('gh', args, { cwd, timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', ...env, ...more } }, (err, stdout, stderr) => {
       resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr || (err as Error | null)?.message || '') });
     });
   });
+
+/** gh with a time limit of its own, for a call that uploads. */
+export const ghWithin = (timeout: number): Gh => ghWith({}, timeout);
 
 export const gh: Gh = ghWith({});
 
