@@ -21,7 +21,7 @@ import { ForeignPeer, type PeerCaller, type PeerSocket } from './peer.ts';
 import { cutSafely } from './safe-cut.ts';
 import { wellFormedJson } from './well-formed-json.ts';
 import { unsupportedResetMessage } from './reset-hint.ts';
-import { fetchPr, fetchPrFiles, forgetStates, listRepoPrs, parsePrUrl, prAct, prStates, prStatus, type PrAction, type PrRef } from './github-pr.ts';
+import { fetchPr, fetchPrFiles, forgetStates, listRepoPrs, parsePrUrl, prAct, prStatus, type PrAction, type PrRef } from './github-pr.ts';
 
 type Conn = {
   id: number;
@@ -1321,10 +1321,7 @@ export class RpcServer {
       case 'github.prStates': {
         if (!Array.isArray(p.urls) || p.urls.some((u) => typeof u !== 'string')) throw bad('urls must be an array of strings');
         const urls = p.urls as string[];
-        return ghCall(async () => {
-          const parts = await Promise.all((await r.ghGroups(urls)).map((g) => prStates(g.urls, g.gh)));
-          return { states: Object.assign({}, ...parts.map((x) => x.states)) as Record<string, string>, titles: Object.assign({}, ...parts.map((x) => x.titles)) as Record<string, string> };
-        });
+        return ghCall(() => r.ghPrStates(urls));
       }
       // What decides whether each of a thread's PRs can merge, for
       // Highlights' Pull requests.

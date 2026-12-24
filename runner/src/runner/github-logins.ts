@@ -7,7 +7,7 @@ import type { RunnerPart } from './part.ts';
 import type { ThreadRecord } from '../store.ts';
 import { ghEnvFor, loginForOwner, loginForProjects, readGithubLogins, readToken } from '../github-logins.ts';
 import { ghWith, type Gh } from '../land-gate.ts';
-import { parsePrUrl, repoFromFolder } from '../github-pr.ts';
+import { parsePrUrl, prStates, repoFromFolder } from '../github-pr.ts';
 
 const repoKey = (owner: string, repo: string) => `${owner}/${repo}`.toLowerCase();
 
@@ -68,6 +68,13 @@ export const githubLoginsPart = {
       byLogin.set(login, [...(byLogin.get(login) ?? []), url]);
     }
     return Promise.all([...byLogin].map(async ([login, list]) => ({ urls: list, gh: ghWith(await ghEnvFor(login || undefined, this.githubToken ?? readToken)) })));
+  },
+
+  // PRs' titles and states, each asked with its repo's login: for the app
+  // (github.prStates) and for the phones and website (sync.ts, prStates).
+  async ghPrStates(this: Runner, urls: string[]): Promise<{ states: Record<string, string>; titles: Record<string, string> }> {
+    const parts = await Promise.all((await this.ghGroups(urls)).map((g) => prStates(g.urls, g.gh)));
+    return { states: Object.assign({}, ...parts.map((x) => x.states)) as Record<string, string>, titles: Object.assign({}, ...parts.map((x) => x.titles)) as Record<string, string> };
   },
 
   // A project's folders grouped the same way, for github.repoPrs, each

@@ -4,6 +4,7 @@
 // waitForRuns).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
 import { PATIENCE_MS } from '../helpers/patience.ts';
@@ -553,4 +554,23 @@ test("githubLogins: a PR's login is that of a thread with it in Highlights, else
   assert.equal(h.runner.githubLoginForRepo('work-org', 'anything'), 'work-login');
   const groups = await h.runner.ghGroups(['https://github.com/acme/api/pull/7', 'https://github.com/other/x/pull/1', 'https://github.com/Work-Org/y/pull/2', 'not a link']);
   assert.deepEqual(groups.map((g) => g.urls), [['https://github.com/acme/api/pull/7', 'https://github.com/Work-Org/y/pull/2'], ['https://github.com/other/x/pull/1', 'not a link']]);
+});
+
+test('githubLogins: the titles and states for PR pills are asked with each repo\'s own login', { skip: process.platform === 'win32' }, async (t) => {
+  const { h } = setup();
+  withLogins(h, { projects: {}, owners: { 'pills-org': 'work-login' } });
+  // A gh that answers with the token it was given as the PR's title.
+  const bin = tmpDir('gh-bin');
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nprintf \'[{"number":7,"state":"OPEN","isDraft":false,"title":"%s"}]\' "${GH_TOKEN:-active}"\n', { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => {
+    process.env.PATH = before;
+  });
+  const theirs = 'https://github.com/pills-org/api/pull/7';
+  const other = 'https://github.com/pills-other/x/pull/7';
+  assert.deepEqual(await h.runner.ghPrStates([theirs, other, 'not a link']), {
+    states: { [theirs]: 'open', [other]: 'open' },
+    titles: { [theirs]: 'tok-work', [other]: process.env.GH_TOKEN ?? 'active' },
+  });
 });

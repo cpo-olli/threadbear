@@ -67,7 +67,6 @@ import { ProjectTaskStore, answerParseView, answerTaskAsk, applyTaskChanges, dra
 import { fillTask, tagExamples } from './task-autofill.ts';
 import { askAboutTask, TASK_ASK_SYSTEM } from './task-ask.ts';
 import { parseView, viewContext } from './task-views.ts';
-import { prStates } from './github-pr.ts';
 import { Quilt, quiltMethods } from './quilt.ts';
 import { LivePagesStore, livePageMethods, wireLivePages, type HostedPage } from './live-pages-store.ts';
 import { Librarian, librarianMethods } from './librarian.ts';
@@ -1513,8 +1512,8 @@ async function main(): Promise<void> {
       ...(box ? {} : { parseView: (p: Record<string, unknown>) => answerParseView(taskStore, readView, p) }),
       // A task's Ask librarian box on the phones and the website (API 177): tasks.ask's and tasks.apply's own checks and model.
       ...(box ? {} : { askTask: (p: Record<string, unknown>) => answerTaskAsk(taskStore, askTask, p), applyTaskChanges: (p: Record<string, unknown>) => applyTaskChanges(taskStore, p) }),
-      // PRs' titles and states for their pills on the phones and website (API 175), from this machine's gh.
-      ...(box ? {} : { prStates: (urls: string[]) => prStates(urls) }),
+      // PRs' titles and states for their pills on the phones and website (API 175), from this machine's gh, as each repo's login.
+      ...(box ? {} : { prStates: (urls: string[]) => runner.ghPrStates(urls) }),
       // The main Mac's Use this Mac's Claude logins (login-share.ts): its
       // logins sealed to this runner's secrets key, set up in accounts/.
       // A box's login is its cloud token, so not there.
