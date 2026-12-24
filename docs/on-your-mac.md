@@ -1405,6 +1405,11 @@ output cannot renew image work. Rejected oversized output imports no images.
   runs `osascript` to count the windows of macOS's UserNotificationCenter, so
   it can tell you when a dialog has been left waiting. It sees how many, not
   what they say. `THREADBEAR_MAC_SCREEN=off` stops it.
+- **Pictures of a design review's HTML pages** (`runner/src/page-stills.ts`): when
+  an agent shows you pages with `show_options`, the runner runs `osascript` once to
+  draw them in macOS's own WebKit, scripts on, with no window. The pages can't use
+  the network or read files outside their own folder. It works on copies in a
+  `threadbear-page-stills-*` folder under the system temporary folder, removed after.
 - **Patches** (`.threadbear/patches/`): code from a folder runs only after
   you trust that folder (`runner/src/patch-trust.ts`). A folder's Claude
   Code hooks, other commands, `env` settings and (in Ask and Auto threads)

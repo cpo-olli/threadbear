@@ -12,6 +12,7 @@ import { cssUrlCaptures, cutQueryAndHash } from './linear-text.ts';
 import { copyImageInto, readAudioInfo, readImageInfo, readVideoInfo } from './media.ts';
 import type { ImageRef } from './protocol.ts';
 import { copyRegular, openRegular, readRegular } from './fsutil.ts';
+import { drawPages, shaOf, type DrawnPage } from './page-stills.ts';
 
 const MAC = process.platform === 'darwin';
 // Longest side of a still, about what the window's stage shows.
@@ -26,9 +27,34 @@ const maxAudioBytes = 100 * 1024 * 1024;
 
 export type ReviewMediaKind = 'video' | 'audio' | 'page';
 
-export function copyReviewMedia(dir: string, src: string, kind: ReviewMediaKind): { image: ImageRef; media: ImageRef } {
+/** `drawn` is a page's picture from drawReviewPages, used if the page is still the one it's of. */
+export function copyReviewMedia(dir: string, src: string, kind: ReviewMediaKind, drawn?: DrawnPage): { image: ImageRef; media: ImageRef } {
   const media = kind === 'video' ? copyVideo(dir, src) : kind === 'audio' ? copyAudio(dir, src) : copyPage(dir, src);
+  if (drawn && kind === 'page' && shaOf(media.path) === drawn.sha) return { image: copyImageInto(dir, drawn.still), media };
   return { image: stillOf(dir, media.path, kind, kind === 'page' ? pageSizeOf(media) : undefined), media };
+}
+
+/**
+ * Pictures of these pages with their scripts run, keyed by path, made in
+ * `tmp` from copies as the review keeps them. Apart from copyReviewMedia
+ * because it takes a second or two, which the runner's one event loop can't.
+ */
+export async function drawReviewPages(tmp: string, sources: string[]): Promise<Map<string, DrawnPage>> {
+  const pages = new Map<string, DrawnPage>();
+  if (!MAC) return pages;
+  const copies = new Map<string, { src: string; size?: PageSize }>();
+  for (const src of new Set(sources)) {
+    const media = copyPage(tmp, src);
+    copies.set(media.path, { src, size: pageSizeOf(media) });
+  }
+  const drawn = await stills.drawPages(tmp, [...copies].map(([file, { size }]) => ({ file, size })), STILL_PX);
+  for (const [file, page] of drawn) pages.set(copies.get(file)!.src, page);
+  return pages;
+}
+
+/** Whether a page has a script, without which Quick Look draws it right. */
+export function pageHasScript(file: string): boolean {
+  return /<script\b/i.test(readRegular(file, maxPageBytes)?.toString('utf8') ?? '');
 }
 
 // The size a page says it's drawn at, in its viewport meta:
@@ -208,7 +234,8 @@ function inside(file: string, root: string): boolean {
 }
 
 // A still of the video, sound or page, copied in as a picture. Quick Look
-// on a Mac (a frame of a video, the top of a page); ffmpeg for a video
+// on a Mac (a frame of a video, the top of a page that drawReviewPages
+// couldn't draw, without its scripts); ffmpeg for a video
 // elsewhere, and for a sound its waveform (Quick Look's is a music note);
 // a plain dark card when none can, so the review still opens.
 function stillOf(dir: string, file: string, kind: ReviewMediaKind, size?: PageSize): ImageRef {
@@ -227,7 +254,7 @@ function stillOf(dir: string, file: string, kind: ReviewMediaKind, size?: PageSi
 }
 
 // The makers of stills, an object so a test can stand in for them.
-export const stills = { quickLook, sizedPage, ffmpegFrame, ffmpegWaveform };
+export const stills = { drawPages, quickLook, sizedPage, ffmpegFrame, ffmpegWaveform };
 
 function quickLook(file: string, out: string): string | undefined {
   try {

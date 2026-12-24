@@ -92,7 +92,7 @@ The following RPCs take full thread/review IDs. Unknown IDs are errors.
 
 | method | params | result |
 |---|---|---|
-| `reviews.create` | `{ threadId, title, note?, options: { id, title, path?, shots?: { path, title?, note? }[], url?, note?, reference? }[] }` | `{ review: DesignReview }` |
+| `reviews.create` | `{ threadId, title, note?, options: { id, title, path?, shots?: { path, title?, note? }[], url?, note?, reference? }[] }` | `{ review: DesignReview, pageProblems?: { option, shot, problem: 'blank' \| 'failed' \| 'undrawn', error? }[] }`; `pageProblems` names the pages whose still came out wrong, `shot` counting from 1 |
 | `reviews.get` | `{ threadId, reviewId }` | `{ review: DesignReview }`; `reviewId` may be the start of one (8 or more characters) that names only it, among every review the thread has |
 | `reviews.list` | `{ threadId }` | `{ reviews: DesignReview[] }` pending reviews only, oldest first |
 | `reviews.save` | `{ threadId, reviewId, revision, draft: ReviewDraft }` | `{ review: DesignReview }` |
@@ -108,7 +108,14 @@ and Mike wanted to compare music beds and sounds as options (24 Nov 2026).
 A video, sound or page is copied in as the shot's `media`, and its still, made by
 Quick Look on a Mac or ffmpeg for a video elsewhere, and for a sound
 ffmpeg's waveform, light on dark (a plain dark card when
-none can), is its `image`, which thumbnails and older clients show. A
+none can), is its `image`, which thumbnails, the phone's board, the website and older clients show.
+On a Mac a page's still is the page as WebKit draws it just after it opens,
+with its scripts run and its fades finished, and nothing loaded but its own files
+(`runner/src/page-stills.ts`, since 24 Dec 2026). Quick Look, which never runs
+a script, showed 32 mockups on Crispaul's phone as blank sheets; it still draws
+a page WebKit couldn't. `show_options` tells the agent about a page that came
+out one flat colour (`blank`), threw an error (`failed`) or wasn't drawn with
+its scripts (`undrawn`). A
 page comes in a folder of its own with the files it names (`src`, `href`,
 `url()`, a stylesheet's own) from its folder down, at most 100 files and
 50 MB; never anything above its folder, nor other pages it links to. A page
@@ -116,10 +123,9 @@ can say how big it's drawn, `<meta name="viewport" content="width=1280,
 height=800">` (each side 160 to 4096): its `media` carries that `width` and
 `height`, its still has that shape, and the desktop lays it out at that width
 and scales it to fit. One that doesn't is laid out 1,024 wide in its still's
-shape. `show_options` tells the agent when a page hasn't, and refuses once,
-in words, a picture with a page of the same name beside it, as that's nearly
-always a screenshot of the page (at least 130 of December 2026's options
-were).
+shape. `show_options` tells the agent when a page hasn't. A screenshot of a
+page is taken like any other picture (for two days, from 22 Dec 2026, it was
+refused once and the page asked for).
 The desktop's review pane runs a page live in the sealed live-pages runtime
 (since 7 Dec 2026): scripts on, no network or sibling files, dialogs, popups,
 external navigation or printing. Buttons, tabs, toggles and local state work.

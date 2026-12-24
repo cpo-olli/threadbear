@@ -6,9 +6,10 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { makeHarness, tick } from '../helpers/fakes.ts';
 import { makePng } from '../helpers/png.ts';
-import { buildThreadbearTools } from '../../src/threadbear-mcp.ts';
+import { buildThreadbearTools, pageProblemsNote } from '../../src/threadbear-mcp.ts';
+import { shaOf, type DrawnPage, type PageProblem } from '../../src/page-stills.ts';
 import { pageSize, pageSizeFor, stills, withCharset } from '../../src/review-media.ts';
-import { PASSED_OVER_TAIL, fitReview, keepPictureMarkers, picturesOfPages, webLinksOnly } from '../../src/reviews.ts';
+import { PASSED_OVER_TAIL, fitReview, keepPictureMarkers, webLinksOnly } from '../../src/reviews.ts';
 import type { ImageRef, ReviewDraft } from '../../src/protocol.ts';
 
 function fixture() {
@@ -492,22 +493,58 @@ test('a page that says its size keeps it, with a still in its shape; one that do
   if(process.platform==='darwin') assert.deepEqual(asked,[{width:1280,height:800}]);
 });
 
-test('show_options asks once for the page when given a picture of it', async (t) => {
-  t.mock.method(stills,'sizedPage',()=>undefined);
-  t.mock.method(stills,'quickLook',()=>undefined);
+test('show_options takes a picture that has its page beside it', async () => {
   const {h,thread,input}=fixture();
   fs.writeFileSync(path.join(h.home,'mockup.html'),SIZED);
   const tool=buildThreadbearTools(h.runner,thread.id).find(x=>x.name==='show_options')!;
-  const first=await tool.handler(input as never,{} as never);
-  assert.equal(first.isError,true);
-  assert.match(JSON.stringify(first),/mockup\.png has mockup\.html beside it/);
-  assert.equal(h.runner.get(thread.id).pendingReviews??0,0);
-  const second=await tool.handler(input as never,{} as never);
-  assert.equal(second.isError,undefined,'the picture is meant');
-  // The mock kit's own picture of a page.
-  const check=path.join(h.home,'mockup.check.png');
-  fs.copyFileSync(path.join(h.home,'mockup.png'),check);
-  assert.deepEqual(picturesOfPages({title:'T',options:[{id:'A',title:'A',path:check}]},h.home),[{picture:check,page:path.join(h.home,'mockup.html')}]);
+  const said=await tool.handler(input as never,{} as never);
+  assert.equal(said.isError,undefined);
+  assert.equal(h.runner.get(thread.id).pendingReviews,1);
+});
+
+const drawnAs=(problem?:PageProblem,error?:string)=>async(out:string,pages:{file:string}[])=>new Map<string,DrawnPage>(pages.map(({file},i)=>{
+  const still=path.join(out,`drawn-${i}.png`); fs.writeFileSync(still,makePng(64,40));
+  return [file,{still,sha:shaOf(file),...(problem?{problem}:{}),...(error?{error}:{})}];
+}));
+
+test('a page is shown as it was drawn with its scripts run, unless it changed meanwhile', {skip:process.platform!=='darwin'&&'only a Mac draws pages'}, async (t) => {
+  const {h,thread}=fixture();
+  const page=path.join(h.home,'page.html'); fs.writeFileSync(page,'<script>document.write(1)</script>');
+  const raw={title:'Pages',options:[{id:'A',title:'A',path:page}]};
+  const quick=t.mock.method(stills,'quickLook',()=>undefined);
+  const draw=t.mock.method(stills,'drawPages',drawnAs());
+  const {review,pageProblems}=await h.runner.createDrawnReview(thread.id,raw);
+  assert.deepEqual([review.options[0]!.image.width,review.options[0]!.image.height],[64,40]);
+  assert.equal(pageProblems,undefined);
+  assert.equal(quick.mock.callCount(),0);
+  assert.equal(fs.existsSync(path.dirname(draw.mock.calls[0]!.arguments[0] as string)),true);
+  assert.equal(fs.existsSync(draw.mock.calls[0]!.arguments[0] as string),false,'its working folder is gone');
+  draw.mock.mockImplementation(async(out:string,pages:{file:string}[])=>{ const drawn=await drawnAs()(out,pages); fs.writeFileSync(page,'<script>document.write(2)</script>'); return drawn; });
+  const changed=await h.runner.createDrawnReview(thread.id,raw);
+  assert.notEqual(changed.review.options[0]!.image.width,64);
+  assert.equal(quick.mock.callCount(),1);
+});
+
+test('the agent hears which pages came out wrong, and a review is made all the same', async (t) => {
+  t.mock.method(stills,'quickLook',()=>undefined);
+  const {h,thread}=fixture();
+  const page=path.join(h.home,'page.html'); fs.writeFileSync(page,'<script>nope()</script>');
+  const plain=path.join(h.home,'plain.html'); fs.writeFileSync(plain,'<p>No script</p>');
+  const raw={title:'Pages',options:[{id:'A',title:'A',path:page}]};
+  const draw=t.mock.method(stills,'drawPages',async()=>new Map());
+  assert.deepEqual((await h.runner.createDrawnReview(thread.id,raw)).pageProblems,[{option:'A',shot:1,problem:'undrawn'}]);
+  draw.mock.mockImplementation(async()=>{throw new Error('no WebKit')});
+  assert.equal((await h.runner.createDrawnReview(thread.id,raw)).pageProblems?.[0]?.problem,'undrawn');
+  if(process.platform==='darwin') {
+    assert.equal((await h.runner.createDrawnReview(thread.id,{title:'Plain',options:[{id:'A',title:'A',path:plain}]})).pageProblems,undefined,'Quick Look draws a page with no script right');
+    draw.mock.mockImplementation(drawnAs('failed','nope is not defined'));
+    const {ThreadRouter}=await import('../../src/handover.ts');
+    const router=new ThreadRouter(h.runner,()=>undefined as never);
+    const tool=buildThreadbearTools(router,thread.id).find(x=>x.name==='show_options')!;
+    assert.match(JSON.stringify(await tool.handler(raw as never,{} as never)),/A script threw an error: A shot 1 \(nope is not defined\)\./);
+  }
+  assert.equal(pageProblemsNote(undefined),'');
+  assert.match(pageProblemsNote([{option:'A',shot:1,problem:'blank'},{option:'B',shot:2,problem:'blank'}]),/ Blank: A shot 1, B shot 2\. Fix the page/);
 });
 
 test('a shot can be a video or an HTML page: copied with a still, and the page brings what it names', (t) => {
@@ -1240,14 +1277,3 @@ test("another runner's page has its size, unless marks are on a still of another
   assert.equal(pageSizeFor(path.join(h.home,'gone.html'),undefined,false),undefined);
 });
 
-test('a picture of a page is only asked about when the page is missing and nothing is marked on it',()=>{
-  const {h,source}=fixture();
-  const picture=path.join(h.home,'one.png'), page=path.join(h.home,'one.htm');
-  fs.copyFileSync(source,picture);
-  fs.writeFileSync(page,'<p>One</p>');
-  const asked=(...shots:object[])=>picturesOfPages({title:'T',options:[{id:'A',title:'A',shots}]} as never,h.home);
-  assert.deepEqual(asked({path:picture}),[{picture,page}]);
-  assert.deepEqual(asked({path:picture},{path:page}),[],'the page is there too');
-  assert.deepEqual(asked({path:picture,marks:[{kind:'circle',box:[0,0,1,1]}]}),[]);
-  assert.deepEqual(asked({path:path.join(h.home,'gone.png')}),[]);
-});

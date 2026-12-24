@@ -140,7 +140,7 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
 - `.stories/` in the main checkout holds screenshots of the core screens on Mac, iPhone,
   Android and web: `node scripts/stories/capture.mjs --status` says how fresh, and where.
 - Mock up the desktop app with the mock kit (`shared/mock-kit/README.md`: its real font,
-  colours, icons and left bar). `show_options` gets the built `.html`, never a picture of it.
+  colours, icons and left bar). `show_options` gets the built `.html`, or a picture when there's nothing to try.
 - A UI idea that moves or is felt (an animation, a drag, a gesture): mock it and show Mike
   a short clip in motion before building it (show_options for several), not words.
 - Building a design Mike picked: before landing, put a shot of the build beside the

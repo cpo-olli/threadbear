@@ -85,31 +85,6 @@ function shotFile(raw: unknown, cwd: string): { path: string; kind: ReviewShotKi
   return bad(`Not a picture (PNG, JPEG, GIF, WebP), video (MP4, MOV), sound (MP3, M4A, AAC, WAV) or HTML page: ${file}`);
 }
 
-// Pictures given to show_options that are screenshots of a page the agent
-// has right there (A.png beside A.html): it wants the page, which the user
-// can click. In December 2026 at least 130 were, in 19 threads. A.check.png
-// is the mock kit's picture of A.html (shared/mock-kit).
-export function picturesOfPages(input: ReviewInput, cwd: string): { picture: string; page: string }[] {
-  const shots = (input.options ?? []).flatMap((o) => [{ path: o.path, marks: o.marks }, ...(o.shots ?? [])]);
-  const at = (file: string) => path.resolve(cwd, expandHome(file));
-  const isFile = (file: string) => {
-    try {
-      return fs.statSync(at(file)).isFile();
-    } catch {
-      return false;
-    }
-  };
-  const given = new Set(shots.flatMap((s) => (typeof s.path === 'string' ? [at(s.path)] : [])));
-  const found = new Map<string, string>();
-  for (const { path: picture, marks } of shots) {
-    // Marks go on a picture, so one with them is meant.
-    if (typeof picture !== 'string' || marks?.length || !/\.(png|jpe?g|webp)$/i.test(picture) || !isFile(picture)) continue;
-    const page = ['.html', '.htm'].map((ext) => picture.replace(/(\.check)?\.[a-z]+$/i, ext)).find(isFile);
-    if (page && !given.has(at(page))) found.set(picture, page);
-  }
-  return [...found].map(([picture, page]) => ({ picture, page }));
-}
-
 // Marks on the pictures (docs/protocol/events.md, "Marks: the canvas"):
 // Mike, 22 Nov 2026, asked for the agent's "little helpful arrows pointing
 // out things visually" on the review's pictures, and tools to circle,

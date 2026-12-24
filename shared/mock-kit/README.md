@@ -11,7 +11,8 @@ node shared/mock-kit/mock.mjs shot ~/dev/me/misc/<idea>/built/*.html   # *.check
 ```
 
 Look at the `.check.png`, fix what's off, then give `show_options` the **built .html**
-files, one per option. Never the picture: a page can be clicked, scrolled and marked up.
+files, one per option: a page can be clicked and scrolled. Give the picture instead when there's
+nothing to try.
 
 **A small change to a screen that exists** (a badge, a menu, one more button): draw it on
 a real screenshot instead of rebuilding the screen. The mockup is 1280 by 820, and what's
