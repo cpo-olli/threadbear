@@ -8,11 +8,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { cssUrlCaptures, cutQueryAndHash } from './linear-text.ts';
+import { cssUrlCaptures, cutQueryAndHash, hasScriptMarks } from './linear-text.ts';
 import { copyImageInto, readAudioInfo, readImageInfo, readVideoInfo } from './media.ts';
 import type { ImageRef } from './protocol.ts';
 import { copyRegular, openRegular, readRegular } from './fsutil.ts';
-import { drawPages, shaOf, type DrawnPage } from './page-stills.ts';
+import { drawPages, type DrawnPage, type PageProblem } from './page-stills.ts';
 
 const MAC = process.platform === 'darwin';
 // Longest side of a still, about what the window's stage shows.
@@ -27,34 +27,53 @@ const maxAudioBytes = 100 * 1024 * 1024;
 
 export type ReviewMediaKind = 'video' | 'audio' | 'page';
 
-/** `drawn` is a page's picture from drawReviewPages, used if the page is still the one it's of. */
-export function copyReviewMedia(dir: string, src: string, kind: ReviewMediaKind, drawn?: DrawnPage): { image: ImageRef; media: ImageRef } {
-  const media = kind === 'video' ? copyVideo(dir, src) : kind === 'audio' ? copyAudio(dir, src) : copyPage(dir, src);
-  if (drawn && kind === 'page' && shaOf(media.path) === drawn.sha) return { image: copyImageInto(dir, drawn.still), media };
+/** A page's copy from drawReviewPages, and its picture when it could be drawn. */
+export type ReviewPage = { media: ImageRef; still?: string; problem?: PageProblem; error?: string };
+
+/** `page` is the page from drawReviewPages: the review keeps that copy, so its picture is always of it. */
+export function copyReviewMedia(dir: string, src: string, kind: ReviewMediaKind, page?: ReviewPage): { image: ImageRef; media: ImageRef } {
+  const media = kind === 'video' ? copyVideo(dir, src) : kind === 'audio' ? copyAudio(dir, src) : page ? takePage(dir, page) : copyPage(dir, src);
+  if (page?.still) return { image: copyImageInto(dir, page.still), media };
   return { image: stillOf(dir, media.path, kind, kind === 'page' ? pageSizeOf(media) : undefined), media };
 }
 
-/**
- * Pictures of these pages with their scripts run, keyed by path, made in
- * `tmp` from copies as the review keeps them. Apart from copyReviewMedia
- * because it takes a second or two, which the runner's one event loop can't.
- */
-export async function drawReviewPages(tmp: string, sources: string[]): Promise<Map<string, DrawnPage>> {
-  const pages = new Map<string, DrawnPage>();
-  if (!stills.canDrawPages()) return pages;
-  const copies = new Map<string, { src: string; size?: PageSize }>();
-  for (const src of new Set(sources)) {
-    const media = copyPage(tmp, src);
-    copies.set(media.path, { src, size: pageSizeOf(media) });
+// Moved, not copied, as a page and its files can be 60 MB. A page shown twice
+// is copied from where the first went.
+function takePage(dir: string, page: ReviewPage): ImageRef {
+  const from = path.dirname(page.media.path);
+  const into = path.join(dir, crypto.randomUUID());
+  const media = { ...page.media, path: path.join(into, path.basename(page.media.path)) };
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    if (path.dirname(from) === dir) throw new Error('taken');
+    fs.renameSync(from, into);
+    page.media = media;
+  } catch {
+    fs.cpSync(from, into, { recursive: true });
   }
-  const drawn = await stills.drawPages(tmp, [...copies].map(([file, { size }]) => ({ file, size })), STILL_PX);
-  for (const [file, page] of drawn) pages.set(copies.get(file)!.src, page);
-  return pages;
+  return media;
 }
 
-/** Whether a page has a script, without which Quick Look draws it right. */
-export function pageHasScript(file: string): boolean {
-  return /<script\b/i.test(readRegular(file, maxPageBytes)?.toString('utf8') ?? '');
+/**
+ * Copies of these pages in `tmp`, keyed by path, with their pictures drawn
+ * with their scripts run. Apart from copyReviewMedia because it takes a
+ * second or two, which the runner's one event loop can't.
+ */
+export async function drawReviewPages(tmp: string, sources: string[], failed: (e: Error) => void): Promise<Map<string, ReviewPage>> {
+  const pages = new Map<string, ReviewPage>();
+  if (!stills.canDrawPages()) return pages;
+  for (const src of new Set(sources)) pages.set(src, { media: copyPage(tmp, src) });
+  const files = [...pages.values()].map(({ media }) => ({ file: media.path, size: pageSizeOf(media) }));
+  const drawn = await stills.drawPages(tmp, files, STILL_PX).catch((e: Error) => {
+    failed(e);
+    return new Map<string, DrawnPage>();
+  });
+  for (const page of pages.values()) {
+    const file = page.media.path;
+    // Quick Look draws a page with no script right.
+    Object.assign(page, drawn.get(file) ?? (hasScriptMarks(readRegular(file, maxPageBytes + 100)?.toString('utf8') ?? '') ? { problem: 'undrawn' } : {}));
+  }
+  return pages;
 }
 
 // The size a page says it's drawn at, in its viewport meta:

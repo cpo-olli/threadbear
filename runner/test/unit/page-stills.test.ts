@@ -47,10 +47,14 @@ test('a picture is blank when it is one flat colour', () => {
   assert.equal(oneColour(Buffer.from('not a picture')), false);
 });
 
-test('pages are drawn with their scripts run, sealed, each on its own', { skip: process.platform !== 'darwin' && 'only a Mac draws pages', timeout: 60_000 }, async () => {
+test('pages are drawn with their scripts run, sealed, each on its own', { skip: process.platform !== 'darwin' && 'only a Mac draws pages', timeout: 60_000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-stills-'));
   let reached = 0;
   const server = http.createServer((_q, r) => r.end('x')).on('connection', () => reached++);
+  t.after(() => {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const page = (name: string, html: string) => {
@@ -71,6 +75,8 @@ test('pages are drawn with their scripts run, sealed, each on its own', { skip: 
     empty: page('empty', '<div></div>'),
     throws: page('throws', '<p>Before</p><script>nope()</script>'),
     loops: page('loops', '<p>Before</p><script>setTimeout(()=>{for(;;);},20)</script>'),
+    // Its answer to the renderer isn't JSON, which must not end the others' drawing.
+    garbles: page('garbles', `<body><script>JSON.stringify=()=>'{no';${red}</script>`),
     // A way out that worked would show words, or leave for another page.
     leaves: page('leaves', `<link rel="preconnect" href="${at}"><link rel="stylesheet" href="${at}/a.css"><img src="${at}/a.png"><iframe src="${at}/frame"></iframe><h1>Still here</h1><script>
       fetch('${at}/fetch').catch(()=>{});navigator.sendBeacon('${at}/beacon','x');new WebSocket('${at.replace('http', 'ws')}/ws');window.open('${at}/open');setTimeout(()=>{location='${at}/nav'},50)</script>`),
@@ -80,19 +86,14 @@ test('pages are drawn with their scripts run, sealed, each on its own', { skip: 
   const { makePng } = await import('../helpers/png.ts');
   fs.writeFileSync(path.join(dir, 'outside.png'), makePng(4, 4));
   const out = fs.mkdtempSync(path.join(dir, 'out-'));
-  try {
-    const drawn = await drawPages(out, Object.values(files).map((file) => ({ file, size: { width: 400, height: 300 } })), 800);
-    const said = Object.fromEntries(Object.entries(files).map(([name, file]) => [name, drawn.has(file) ? (drawn.get(file)!.problem ?? 'fine') : 'not drawn']));
-    assert.deepEqual(said, { script: 'fine', frames: 'fine', fades: 'fine', beside: 'fine', glass: 'fine', empty: 'blank', throws: 'failed', loops: 'not drawn', leaves: 'fine', reads: 'blank' });
-    assert.equal(reached, 0, 'nothing reached the network');
-    const still = readImageInfo(drawn.get(files.script)!.still)!;
-    assert.deepEqual([still.width, still.height], [800, 600]);
-    const glass = greys(drawn.get(files.glass)!.still);
-    const spread = (y: number) => Math.max(...glass(y).slice(200, 600)) - Math.min(...glass(y).slice(200, 600));
-    assert.ok(spread(100) > 200, 'sharp above the glass');
-    assert.ok(spread(450) < 20, `blurred behind it, not ${spread(450)} apart`);
-  } finally {
-    server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const drawn = await drawPages(out, Object.values(files).map((file) => ({ file, size: { width: 400, height: 300 } })), 800);
+  const said = Object.fromEntries(Object.entries(files).map(([name, file]) => [name, drawn.has(file) ? (drawn.get(file)!.problem ?? 'fine') : 'not drawn']));
+  assert.deepEqual(said, { script: 'fine', frames: 'fine', fades: 'fine', beside: 'fine', glass: 'fine', empty: 'blank', throws: 'failed', loops: 'not drawn', garbles: 'fine', leaves: 'fine', reads: 'blank' });
+  assert.equal(reached, 0, 'nothing reached the network');
+  const still = readImageInfo(drawn.get(files.script)!.still)!;
+  assert.deepEqual([still.width, still.height], [800, 600]);
+  const glass = greys(drawn.get(files.glass)!.still);
+  const spread = (y: number) => Math.max(...glass(y).slice(200, 600)) - Math.min(...glass(y).slice(200, 600));
+  assert.ok(spread(100) > 200, 'sharp above the glass');
+  assert.ok(spread(450) < 20, `blurred behind it, not ${spread(450)} apart`);
 });
