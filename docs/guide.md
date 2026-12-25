@@ -467,8 +467,8 @@ itself, and that's checked again when you press it.
 
 On the iPhone and the Android app, tap Reviews in the thread's top bar, or a
 review link in a reply. The board shows the options, their notes and a still of each
-picture, with the agent's marks drawn on it. An HTML option's still is the page as it
-looks just after it opens, when the thread runs on a Mac. Videos and sounds play there
+picture, with the agent's marks drawn on it. When the thread runs on a Mac, an HTML
+option's still is the page once its scripts have run and its fades have finished. Videos and sounds play there
 too, up to 10 MB each. On iPhone, a delivered HTML option has **Interact**:
 it opens full screen in the sealed offline view, with **Stop** at the top.
 Android keeps HTML static. Bigger media shows its still, so open it on the Mac. You can mark a picture as you can on the Mac

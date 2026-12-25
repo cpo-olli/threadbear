@@ -126,8 +126,10 @@ function on(job, settleMs) {
   } else if (job.step === 'settle' && Date.now() >= job.settled) {
     job.step = 'end';
     ask(AFTER, (said) => {
-      const { error, glass } = JSON.parse(said || '{"error":"","glass":0}');
-      Object.assign(job, { error, glass, glassAt: 0, settled: 0, step: 'picture' });
+      // A page can change what JSON.stringify says, and an error thrown here ends every page's drawing.
+      let told = {};
+      try { told = JSON.parse(said) || {}; } catch (e) {}
+      Object.assign(job, { error: String(told.error || '').slice(0, 200), glass: Math.min(Number(told.glass) || 0, MAX_GLASS), glassAt: 0, settled: 0, step: 'picture' });
     });
   } else if (job.step === 'picture' && Date.now() >= job.settled) {
     job.step = 'drawing';
@@ -136,6 +138,7 @@ function on(job, settleMs) {
     const snapshot = $.WKSnapshotConfiguration.alloc.init;
     snapshot.snapshotWidth = $.NSNumber.numberWithDouble(w);
     view.takeSnapshotWithConfigurationCompletionHandler(snapshot, (image) => {
+      if (job.step === 'done') return; // it was given up on meanwhile
       const drawn = image && !image.isNil();
       if (drawn && job.glassAt < job.glass) {
         const behind = redrawn(image, page.width, page.height).representationUsingTypeProperties(4, $({}));

@@ -13,8 +13,8 @@ import type { QueuedSend } from '../store.ts';
 import { parkRecord } from '../place.ts';
 import { copyImageInto, extForMediaType, imageRefFor, readImageInfo } from '../media.ts';
 import { paths } from '../config.ts';
-import { copyReviewMedia, drawReviewPages, pageHasScript } from '../review-media.ts';
-import type { DrawnPage, PageProblem } from '../page-stills.ts';
+import { copyReviewMedia, drawReviewPages, stills, type ReviewPage } from '../review-media.ts';
+import type { PageProblem } from '../page-stills.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,17 +36,14 @@ export const reviewsPart = {
     if (!pages.length) return this.createReview(threadId, raw);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'threadbear-page-stills-'));
     try {
-      const drawn = await drawReviewPages(tmp, pages).catch((e: Error) => {
-        this.log.warn('could not draw a review\u2019s pages', { error: e.message });
-        return new Map<string, DrawnPage>();
-      });
+      const drawn = await drawReviewPages(tmp, pages, (e) => this.log.warn('could not draw a review\u2019s pages', { error: e.message }));
       return this.createReview(threadId, raw, drawn);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   },
 
-  createReview(this: Runner, threadId: string, raw: ReviewInput, drawn?: Map<string, DrawnPage>): CreatedReview {
+  createReview(this: Runner, threadId: string, raw: ReviewInput, drawn?: Map<string, ReviewPage>): CreatedReview {
     const st = this.mustGet(threadId);
     this.checkAccepting();
     const input = reviewInput(raw, st.rec.cwd);
@@ -58,7 +55,8 @@ export const reviewsPart = {
       const options = input.options.map(({shots: sources, ...option}) => {
         const shots = sources.map((s, i) => {
           const page = s.kind === 'page' ? drawn?.get(s.path) : undefined;
-          const problem = page?.problem ?? (s.kind === 'page' && !page && (process.platform !== 'darwin' || pageHasScript(s.path)) ? 'undrawn' : undefined);
+          // Where pages can't be drawn (not on a Mac), the agent hears that of every one.
+          const problem = page?.problem ?? (s.kind === 'page' && !page && !stills.canDrawPages() ? 'undrawn' : undefined);
           if (problem) pageProblems.push({option: option.id, shot: i + 1, problem, ...(page?.error ? {error: page.error} : {})});
           return {...(s.title ? {title: s.title} : {}), ...(s.note ? {note: s.note} : {}),
             ...(s.kind && s.kind !== 'image' ? copyReviewMedia(dir, s.path, s.kind, page) : {image: copyImageInto(dir, s.path)}),
