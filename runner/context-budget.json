@@ -1,18 +1,18 @@
 {
   "claude": {
     "instructions": 4079,
-    "tools": 53528,
-    "total": 57607
+    "tools": 53790,
+    "total": 57869
   },
   "codex": {
     "instructions": 2267,
-    "tools": 53723,
-    "total": 55990
+    "tools": 53985,
+    "total": 56252
   },
   "worktreeInstructions": 654,
   "perTool": {
     "add_button": 1944,
-    "ask_council": 1273,
+    "ask_council": 1402,
     "ask_secret": 1317,
     "create_project": 1332,
     "create_thread": 2609,
@@ -34,7 +34,7 @@
     "read_thread": 1063,
     "remember": 1260,
     "schedule_message": 3933,
-    "search_threads": 1600,
+    "search_threads": 1733,
     "send_message": 674,
     "show_options": 3682,
     "show_panel": 1397,
