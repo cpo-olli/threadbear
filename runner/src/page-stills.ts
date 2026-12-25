@@ -6,7 +6,6 @@
 // sealed (page-stills/draw.jxa). Mac only: anywhere else, or if it fails,
 // review-media.ts makes the still as before.
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,17 +22,13 @@ const UNSIZED: PageSize = { width: 1024, height: 1024 };
 
 // failed: a script on the page threw. blank: one flat colour.
 export type PageProblem = 'blank' | 'failed' | 'undrawn';
-/** A page's picture, and the page it's of by its contents, in case the file changes before the review copies it. */
-export type DrawnPage = { still: string; sha: string; problem?: PageProblem; error?: string };
+export type DrawnPage = { still: string; problem?: PageProblem; error?: string };
 
-export const shaOf = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-
-/** Draws copies of pages, each to a PNG in `out`, keyed by the copy. One it can't draw is left out. */
+/** Draws pages, each to a PNG in `out`, keyed by the page's path. One it can't draw is left out. */
 export async function drawPages(out: string, pages: { file: string; size?: PageSize }[], px: number): Promise<Map<string, DrawnPage>> {
   const drawn = new Map<string, DrawnPage>();
   if (!pages.length) return drawn;
   const jobs = pages.map(({ file, size }, i) => ({ file, out: path.join(out, `still-${i}.png`), px, ...(size ?? UNSIZED) }));
-  const shas = pages.map(({ file }) => shaOf(file));
   const list = path.join(out, 'pages.json');
   fs.writeFileSync(list, JSON.stringify({ settleMs: SETTLE_MS, pageMs: PAGE_MS, pages: jobs }));
   const script = fileURLToPath(new URL('./page-stills/draw.jxa', import.meta.url));
@@ -54,7 +49,7 @@ export async function drawPages(out: string, pages: { file: string; size?: PageS
     const problem = result.error ? 'failed' : result.tiny && oneColour(Buffer.from(result.tiny, 'base64')) ? 'blank' : undefined;
     // WebKit says only "Script error." of a page opened from a file.
     const error = result.error && !/^script error\.?$/i.test(result.error) ? result.error : undefined;
-    drawn.set(job.file, { still: job.out, sha: shas[result.i]!, ...(problem ? { problem } : {}), ...(error ? { error } : {}) });
+    drawn.set(job.file, { still: job.out, ...(problem ? { problem } : {}), ...(error ? { error } : {}) });
   }
   return drawn;
 }
