@@ -112,9 +112,9 @@ export function picturesOfPages(input: ReviewInput, cwd: string): { picture: str
 }
 
 // Pages given to show_options with nothing in them until their script runs.
-// Their stills (the thread's thumbnails, and all the phones show) are drawn
-// by Quick Look, which runs no scripts, so they came out blank: three black
-// ones on 25 Dec 2026.
+// Their stills (the thread's thumbnails, and all the phones show) come out
+// blank where nothing runs scripts to draw them, which is anywhere but a Mac
+// (page-stills.ts): three black ones on 25 Dec 2026.
 // Each by its full path, but for those in `asked`, which were sent back once.
 export function pagesBlankWithoutScripts(input: ReviewInput, cwd: string, asked: ReadonlySet<string>): string[] {
   const given = (input.options ?? []).flatMap((o) => [o.path, ...(o.shots ?? []).map((s) => s.path)]);

@@ -92,7 +92,7 @@ The following RPCs take full thread/review IDs. Unknown IDs are errors.
 
 | method | params | result |
 |---|---|---|
-| `reviews.create` | `{ threadId, title, note?, options: { id, title, path?, shots?: { path, title?, note? }[], url?, note?, reference? }[] }` | `{ review: DesignReview }` |
+| `reviews.create` | `{ threadId, title, note?, options: { id, title, path?, shots?: { path, title?, note? }[], url?, note?, reference? }[] }` | `{ review: DesignReview, pageProblems?: { option, shot, problem: 'blank' \| 'failed' \| 'undrawn', error? }[] }`; `pageProblems` names the pages whose still came out wrong, `shot` counting from 1 |
 | `reviews.get` | `{ threadId, reviewId }` | `{ review: DesignReview }`; `reviewId` may be the start of one (8 or more characters) that names only it, among every review the thread has |
 | `reviews.list` | `{ threadId }` | `{ reviews: DesignReview[] }` pending reviews only, oldest first |
 | `reviews.save` | `{ threadId, reviewId, revision, draft: ReviewDraft }` | `{ review: DesignReview }` |
@@ -119,10 +119,16 @@ and scales it to fit. One that doesn't is laid out 1,024 wide in its still's
 shape. `show_options` tells the agent when a page hasn't, and refuses once,
 in words, a picture with a page of the same name beside it, as that's nearly
 always a screenshot of the page (at least 130 of December 2026's options
-were). It refuses once too a page with nothing to see until its script runs:
-Quick Look runs none, so its still is blank (101 of the 1,583 pages in reviews
-kept up to 25 Dec 2026 were). The agent writes what the page first shows into
-its HTML, or calls again as it was when only a script can draw it.
+were). On a Mac a page's still is the page as WebKit draws it just after it
+opens, with its scripts run and its fades finished, and nothing loaded but its
+own files (`runner/src/page-stills.ts`). Quick Look, which runs no scripts,
+still draws one WebKit couldn't. The agent is told of a page that came out one
+flat colour (`blank`), threw an error (`failed`) or wasn't drawn with its
+scripts (`undrawn`). A runner that isn't on a Mac refuses once a page with
+nothing to see until its script runs, whose still would be blank (101 of the
+1,583 pages in reviews kept up to 25 Dec 2026 were). The agent writes what the
+page first shows into its HTML, or calls again as it was when only a script can
+draw it.
 The desktop's review pane runs a page live in the sealed live-pages runtime
 (since 7 Dec 2026): scripts on, no network or sibling files, dialogs, popups,
 external navigation or printing. Buttons, tabs, toggles and local state work.

@@ -11,6 +11,8 @@ import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { Runner } from './runner.ts';
+import type { ReviewPageProblem } from './runner/reviews.ts';
+import { stills } from './review-media.ts';
 import { diffLines, splitLines } from './diff.ts';
 import type { Ask, Account, EffortLevel, ImageRef, PermissionMode, PersistedEvent, Project, Schedule, ThreadSummary } from './protocol.ts';
 import type { ToolApprovalAnswer } from './adapters/types.ts';
@@ -1072,7 +1074,7 @@ export function buildThreadbearTools(
           suggested: z.boolean().optional(),
           id: z.string().min(1).max(200).describe('Stable option ID, such as A or B.'),
           title: z.string().min(1).max(200),
-          path: z.string().min(1).optional().describe('Image, video (MP4, MOV), sound (MP3, M4A, WAV) or HTML page path, absolute or relative to this thread\u2019s folder; videos and sounds play. HTML runs live, so give the page, never a screenshot of it: one self-contained offline file whose controls work, its first state in the HTML and not drawn by a script (stills run none), its size in <meta name="viewport" content="width=1280, height=800">; no network, dialogs, navigation, popups or printing. Or give shots.'),
+          path: z.string().min(1).optional().describe('Image, video (MP4, MOV), sound (MP3, M4A, WAV) or HTML page path, absolute or relative to this thread\u2019s folder; videos and sounds play. HTML runs live, so give the page, never a screenshot of it: one self-contained offline file whose controls work, its size in <meta name="viewport" content="width=1280, height=800">; no network, dialogs, navigation, popups or printing. Or give shots.'),
           shots: z.array(z.object({
             path: z.string().min(1),
             title: z.string().max(200).optional().describe('What it shows: "Mid-drag". The same across options.'),
@@ -1093,15 +1095,16 @@ export function buildThreadbearTools(
           for (const { picture } of shots) pagePicturesAsked.add(picture);
           throw new Error(`Not shown yet: ${shots.map(({ picture, page }) => `${picture} has ${path.basename(page)} beside it`).join(', ')}. Give the .html instead, which the user can click and try, with its size in <meta name="viewport" content="width=1280, height=800">. If the picture isn't of that page, call show_options again as it was.`);
         }
-        const blank = pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
+        // A Mac draws these with their scripts run (page-stills.ts).
+        const blank = stills.canDrawPages() ? [] : pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
         if (blank.length) {
           for (const page of blank) blankPagesAsked.add(page);
           throw new Error(`Not shown yet: ${blank.join(', ')} ${blank.length === 1 ? 'has' : 'have'} nothing to see until a script runs, and thumbnails and phones show a still made without scripts, so the user would see a blank. Write what it first shows into the HTML itself (the script can draw over it), then call show_options again. If it can only be drawn by a script, call it again as it was.`);
         }
         // Marks are checked by the runner (reviews.ts agentMarks).
-        const { review } = await control.createReview(selfId, input as Parameters<Runner['createReview']>[1]);
-        if (review.options.some(o => o.question)) return `Review ${review.id}: ${review.title}. Link review:${review.id} from one end_turn ask. Do not repeat the options as answer buttons. Wait for one reply across tabs.${oversizeShotsNote(review)}${unsizedPagesNote(review)}`;
-        return `Review ${review.id}: ${review.title} (${review.options.length} options). The user can compare them and send their picks and a reply. You can finish this turn; their reply will arrive as a later message. To open it from an end_turn ask, link to review:${review.id}.${REVIEW_NOTE}${oversizeShotsNote(review)}${unsizedPagesNote(review)}`;
+        const { review, pageProblems } = await control.createReview(selfId, input as Parameters<Runner['createReview']>[1]);
+        if (review.options.some(o => o.question)) return `Review ${review.id}: ${review.title}. Link review:${review.id} from one end_turn ask. Do not repeat the options as answer buttons. Wait for one reply across tabs.${oversizeShotsNote(review)}${unsizedPagesNote(review)}${pageProblemsNote(pageProblems)}`;
+        return `Review ${review.id}: ${review.title} (${review.options.length} options). The user can compare them and send their picks and a reply. You can finish this turn; their reply will arrive as a later message. To open it from an end_turn ask, link to review:${review.id}.${REVIEW_NOTE}${oversizeShotsNote(review)}${unsizedPagesNote(review)}${pageProblemsNote(pageProblems)}`;
       }),
     ),
   ];
@@ -3388,6 +3391,21 @@ function unsizedPagesNote(review: { options: { id: string; shots?: { media?: Ima
   const bare = review.options.flatMap((option) => (option.shots ?? []).flatMap((shot, i) => (shot.media?.mediaType === 'text/html' && !shot.media.width ? [`${option.id} shot ${i + 1}`] : [])));
   if (!bare.length) return '';
   return ` No size, so drawn in a 1024 x 1024 square with the rest cut off: ${bare.join(', ')}. Unless that suits, add <meta name="viewport" content="width=1280, height=800"> with the page's own size and call show_options again.`;
+}
+
+// And one naming the pages whose still came out wrong (page-stills.ts), as
+// thumbnails, phones and the website show that still.
+export function pageProblemsNote(problems: ReviewPageProblem[] | undefined): string {
+  const named = (kind: ReviewPageProblem['problem']) => (problems ?? []).filter((p) => p.problem === kind).map((p) => `${p.option} shot ${p.shot}${p.error ? ` (${p.error})` : ''}`).join(', ');
+  const [blank, failed, undrawn] = [named('blank'), named('failed'), named('undrawn')];
+  if (!blank && !failed && !undrawn) return '';
+  return (
+    ' Thumbnails and phones show a still of each page, and some came out wrong.' +
+    (blank ? ` Blank: ${blank}.` : '') +
+    (failed ? ` A script threw an error: ${failed}.` : '') +
+    (undrawn ? ` Couldn't be drawn with its scripts, so it may look empty: ${undrawn}.` : '') +
+    " Unless that's how it should look, fix the page and call show_options again."
+  );
 }
 
 // In the server's instructions, which every thread sees from its first
