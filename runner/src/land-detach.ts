@@ -71,8 +71,12 @@ export async function landInBackground(argv: string[], pollMs = 200): Promise<nu
   const files = { out: path.join(dir, 'out'), err: path.join(dir, 'err'), exit: path.join(dir, 'exit'), locked: path.join(dir, 'locked') };
   const env = { ...process.env, [WORKER_ENV]: dir, [FOLLOWER_ENV]: String(process.pid) };
   // A session of its own (detached), then left behind by the shell, so it's
-  // nobody's child and in nobody's process group.
-  const sh = spawn('/bin/sh', ['-c', '"$0" "$@" >"$THREADBEAR_LAND_WORKER/out" 2>"$THREADBEAR_LAND_WORKER/err" </dev/null & echo $!',
+  // nobody's child and in nobody's process group. On Linux it also has to lead
+  // its session (setsid, which keeps the pid here): the shell leads this one
+  // and exits, and the runner turns away a process whose session's leader has
+  // gone (peer.ts), so a thread's landing never got past its access check.
+  const lead = process.platform === 'linux' ? '$(command -v setsid) ' : '';
+  const sh = spawn('/bin/sh', ['-c', lead + '"$0" "$@" >"$THREADBEAR_LAND_WORKER/out" 2>"$THREADBEAR_LAND_WORKER/err" </dev/null & echo $!',
     process.execPath, ...process.execArgv, process.argv[1], ...argv], { env, cwd: process.cwd(), detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   let said = '';
   sh.stdout.on('data', (d) => (said += d));
