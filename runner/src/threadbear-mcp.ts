@@ -6,6 +6,7 @@
 import { wakeNote } from './wake-note.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pagesBlankWithoutScripts, type ReviewInput } from './reviews.ts';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -1056,6 +1057,7 @@ export function buildThreadbearTools(
     note: said(z.string().max(80), 'A few handwritten words beside it.', teach).optional(),
     ink: said(z.enum(['yellow', 'green', 'rose']), 'yellow points something out (default), green is what solves it, rose is a cost.', teach).optional(),
   })).max(6).optional().describe(teach ? 'Hand-drawn marks on path\u2019s picture, for what to notice. Only where they help, not on every picture.' : 'Marks on this picture, as an option\u2019s.');
+  const blankPagesAsked = new Set<string>();
   const reviewTools = [
     tool(
       'show_options',
@@ -1085,6 +1087,12 @@ export function buildThreadbearTools(
       },
       handle(async (input) => {
         if (!control.createReview) throw new Error('This runner does not support image reviews yet.');
+        // A Mac draws a page with its scripts run (page-stills.ts), so only elsewhere.
+        const blank = process.platform === 'darwin' ? [] : pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
+        if (blank.length) {
+          for (const page of blank) blankPagesAsked.add(page);
+          throw new Error(`Not shown yet: ${blank.join(', ')} ${blank.length === 1 ? 'has' : 'have'} nothing to see until a script runs, and thumbnails and phones show a still made without scripts, so the user would see a blank. Write what it first shows into the HTML itself (the script can draw over it), then call show_options again. If it can only be drawn by a script, call it again as it was.`);
+        }
         // Marks are checked by the runner (reviews.ts agentMarks).
         const { review, pageProblems } = await control.createReview(selfId, input as Parameters<Runner['createReview']>[1]);
         if (review.options.some(o => o.question)) return `Review ${review.id}: ${review.title}. Link review:${review.id} from one end_turn ask. Do not repeat the options as answer buttons. Wait for one reply across tabs.${oversizeShotsNote(review)}${unsizedPagesNote(review)}${pageProblemsNote(pageProblems)}`;

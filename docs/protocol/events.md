@@ -126,9 +126,15 @@ and scales it to fit. One that doesn't is laid out 1,024 wide in its still's
 shape. `show_options` tells the agent when a page hasn't. A screenshot of a
 page is taken like any other picture (for two days, from 22 Dec 2026, it was
 refused once and the page asked for).
+Where pages can't be drawn with their scripts (anywhere but a Mac), a page with
+nothing to see until its script runs is refused once, in words, as its still
+would be blank (101 of the 1,583 pages in reviews kept up to 25 Dec 2026 were).
+The agent writes what the page first shows into its HTML, or calls again as it
+was when only a script can draw it.
 The desktop's review pane runs a page live in the sealed live-pages runtime
 (since 7 Dec 2026): scripts on, no network or sibling files, dialogs, popups,
 external navigation or printing. Buttons, tabs, toggles and local state work.
+A page can name its own things `open` and `print`.
 The iPhone opens delivered HTML media full screen in its existing sealed
 live-pages sandbox. The website keeps snapshots: browser iframes cannot
 disable WebRTC as the native runtimes do, so scripts never run there. A video
