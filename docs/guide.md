@@ -2627,7 +2627,7 @@ five minutes. An active schedule can keep it running. Fly charges about
 2 cents an hour while it works and about US$1.50 a month for its disk.
 
 To set it up, start a new thread and pick Cloud under Runs on (it says "Set
-up…" until it's ready). A card on the message box takes you through it:
+up…" until it's ready). A window takes you through it:
 
 1. Connect Fly opens fly.io in your browser, to sign in or make an account.
 2. Pick which of your Fly organizations pays. One with no card on file
@@ -2635,15 +2635,17 @@ up…" until it's ready). A card on the message box takes you through it:
 3. Say whether Cloud may use this Mac's Claude logins. Without them, add a
    login for it in Settings > Runners.
 
-Making the machine takes a few minutes. You can send your message at any
-point: the thread waits, with the same card, and starts by itself when
-Cloud's ready. After that a thread for Cloud
+Making the machine takes about 2 minutes. You can close the window and carry
+on: Show setup, under the message box, opens it again. A message you send
+meanwhile waits in its thread and goes by itself when Cloud's ready. New
+threads go on starting where they did until Cloud is being made, so closing
+the window before then changes nothing. After that a thread for Cloud
 says "Starting on Cloud" for a moment, then opens there. Cloud works on its
 own copy of the folder's repo, so work you haven't pushed stays on your Mac.
-The first time it needs a private repo, the card shows a code: Copy code and
-open GitHub takes you to the page to type it on. Run on this Mac, on the
-first card and wherever something needs you or went wrong, starts the thread
-here instead: Back and Cancel take you to it.
+The first time it needs a private repo, a card on the thread's message box
+shows a code: Copy code and open GitHub takes you to the page to type it on.
+Run on this Mac, on that card and while a thread waits for the setup, starts
+the thread here instead.
 
 Settings > Runners says how Cloud is, who pays for it and where it is.
 Delete Cloud… there deletes the machine and everything on its disk, so push
