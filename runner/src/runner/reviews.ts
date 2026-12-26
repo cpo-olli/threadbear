@@ -13,7 +13,7 @@ import type { QueuedSend } from '../store.ts';
 import { parkRecord } from '../place.ts';
 import { copyImageInto, extForMediaType, imageRefFor, readImageInfo } from '../media.ts';
 import { paths } from '../config.ts';
-import { copyReviewMedia, drawReviewPages, stills, type ReviewPage } from '../review-media.ts';
+import { copyReviewMedia, drawReviewPages, type ReviewPage } from '../review-media.ts';
 import type { PageProblem } from '../page-stills.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -55,9 +55,7 @@ export const reviewsPart = {
       const options = input.options.map(({shots: sources, ...option}) => {
         const shots = sources.map((s, i) => {
           const page = s.kind === 'page' ? drawn?.get(s.path) : undefined;
-          // Where pages can't be drawn (not on a Mac), the agent hears that of every one.
-          const problem = page?.problem ?? (s.kind === 'page' && !page && !stills.canDrawPages() ? 'undrawn' : undefined);
-          if (problem) pageProblems.push({option: option.id, shot: i + 1, problem, ...(page?.error ? {error: page.error} : {})});
+          if (page?.problem) pageProblems.push({option: option.id, shot: i + 1, problem: page.problem, ...(page.error ? {error: page.error} : {})});
           return {...(s.title ? {title: s.title} : {}), ...(s.note ? {note: s.note} : {}),
             ...(s.kind && s.kind !== 'image' ? copyReviewMedia(dir, s.path, s.kind, page) : {image: copyImageInto(dir, s.path)}),
             ...(s.marks?.length ? {marks: s.marks} : {})};

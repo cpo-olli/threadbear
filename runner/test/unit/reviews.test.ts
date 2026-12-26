@@ -512,7 +512,8 @@ test('a page with nothing to see until its script runs is known from its HTML', 
   assert.ok(Date.now()-start<3_000);
 });
 
-test('show_options asks once for the first state of a page only a script draws, where nothing can draw it', {skip:process.platform==='darwin'&&'a Mac draws pages with their scripts run'}, async (t) => {
+test('show_options asks once for the first state of a page only a script draws, where nothing can draw it', async (t) => {
+  const can=t.mock.method(stills,'canDrawPages',()=>false);
   t.mock.method(stills,'sizedPage',()=>undefined);
   t.mock.method(stills,'quickLook',()=>undefined);
   const {h,thread}=fixture();
@@ -529,6 +530,11 @@ test('show_options asks once for the first state of a page only a script draws, 
   const second=await tool.handler(input as never,{} as never);
   assert.equal(second.isError,undefined,'one only a script can draw is meant');
   assert.equal(h.runner.listReviews(thread.id).reviews.length,1);
+  // Drawn with its scripts run, it's never sent back.
+  can.mock.mockImplementation(()=>true);
+  t.mock.method(stills,'drawPages',async()=>new Map());
+  const drawn=await buildThreadbearTools(h.runner,thread.id).find(x=>x.name==='show_options')!.handler(input as never,{} as never);
+  assert.equal(drawn.isError,undefined);
 });
 
 test('show_options takes a picture that has its page beside it', async () => {
@@ -582,7 +588,7 @@ test('pages past the limit on temporary copies are kept without being drawn', as
 });
 
 test('the agent hears which pages came out wrong, and a review is made all the same', async (t) => {
-  const can=t.mock.method(stills,'canDrawPages',()=>true);
+  t.mock.method(stills,'canDrawPages',()=>true);
   t.mock.method(stills,'quickLook',()=>undefined);
   const {h,thread}=fixture();
   const page=path.join(h.home,'page.html'); fs.writeFileSync(page,'<script>nope()</script>');
@@ -600,8 +606,6 @@ test('the agent hears which pages came out wrong, and a review is made all the s
   const router=new ThreadRouter(h.runner,()=>undefined as never);
   const tool=buildThreadbearTools(router,thread.id).find(x=>x.name==='show_options')!;
   assert.match(JSON.stringify(await tool.handler(raw as never,{} as never)),/A script threw an error: A shot 1 \(nope is not defined\)\./);
-  can.mock.mockImplementation(()=>false);
-  assert.equal((await h.runner.createDrawnReview(thread.id,raw)).pageProblems?.[0]?.problem,'undrawn','a runner that draws no pages says so');
   assert.equal(pageProblemsNote(undefined),'');
   assert.match(pageProblemsNote([{option:'A',shot:1,problem:'blank'},{option:'B',shot:2,problem:'blank'}]),/ Blank: A shot 1, B shot 2\. Fix the page/);
 });

@@ -7,6 +7,7 @@ import { wakeNote } from './wake-note.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pagesBlankWithoutScripts, type ReviewInput } from './reviews.ts';
+import { stills } from './review-media.ts';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
@@ -1087,8 +1088,8 @@ export function buildThreadbearTools(
       },
       handle(async (input) => {
         if (!control.createReview) throw new Error('This runner does not support image reviews yet.');
-        // A Mac draws a page with its scripts run (page-stills.ts), so only elsewhere.
-        const blank = process.platform === 'darwin' ? [] : pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
+        // Drawn with its scripts run (page-stills.ts), it wouldn't be blank.
+        const blank = stills.canDrawPages() ? [] : pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
         if (blank.length) {
           for (const page of blank) blankPagesAsked.add(page);
           throw new Error(`Not shown yet: ${blank.join(', ')} ${blank.length === 1 ? 'has' : 'have'} nothing to see until a script runs, and thumbnails and phones show a still made without scripts, so the user would see a blank. Write what it first shows into the HTML itself (the script can draw over it), then call show_options again. If it can only be drawn by a script, call it again as it was.`);
