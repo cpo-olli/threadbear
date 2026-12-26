@@ -120,8 +120,8 @@ shape. `show_options` tells the agent when a page hasn't, and refuses once,
 in words, a picture with a page of the same name beside it, as that's nearly
 always a screenshot of the page (at least 130 of December 2026's options
 were). On a Mac a page's still is the page as WebKit draws it a moment after
-it opens, with its scripts run and its fades finished, and nothing loaded but its
-own files (`runner/src/page-stills.ts`). Quick Look, which runs no scripts,
+it opens, with its scripts run and its fades finished, light or dark as the Mac is, and nothing
+loaded but its own files (`runner/src/page-stills.ts`). Quick Look, which runs no scripts,
 still draws one WebKit couldn't. The agent is told of a page that came out one
 flat colour (`blank`), threw an error (`failed`) or wasn't drawn with its
 scripts (`undrawn`). A runner that isn't on a Mac refuses once a page with

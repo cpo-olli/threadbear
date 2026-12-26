@@ -27,22 +27,22 @@ const maxAudioBytes = 100 * 1024 * 1024;
 
 export type ReviewMediaKind = 'video' | 'audio' | 'page';
 
-/** A page's copy from drawReviewPages, and its picture when it could be drawn. */
-export type ReviewPage = { media: ImageRef; still?: string; problem?: PageProblem; error?: string };
+/** A page's copy from drawReviewPages, unless it was past the limit, and its picture when it could be drawn. */
+export type ReviewPage = { media?: ImageRef; still?: string; problem?: PageProblem; error?: string };
 
 /** `page` is the page from drawReviewPages: the review keeps that copy, so its picture is always of it. */
 export function copyReviewMedia(dir: string, src: string, kind: ReviewMediaKind, page?: ReviewPage): { image: ImageRef; media: ImageRef } {
-  const media = kind === 'video' ? copyVideo(dir, src) : kind === 'audio' ? copyAudio(dir, src) : page ? takePage(dir, page) : copyPage(dir, src);
+  const media = kind === 'video' ? copyVideo(dir, src) : kind === 'audio' ? copyAudio(dir, src) : page?.media ? takePage(dir, page.media, page) : copyPage(dir, src);
   if (page?.still) return { image: copyImageInto(dir, page.still), media };
   return { image: stillOf(dir, media.path, kind, kind === 'page' ? pageSizeOf(media) : undefined), media };
 }
 
 // Moved, not copied, as a page and its files can be 60 MB. A page shown twice
 // is copied from where the first went.
-function takePage(dir: string, page: ReviewPage): ImageRef {
-  const from = path.dirname(page.media.path);
+function takePage(dir: string, copy: ImageRef, page: ReviewPage): ImageRef {
+  const from = path.dirname(copy.path);
   const into = path.join(dir, crypto.randomUUID());
-  const media = { ...page.media, path: path.join(into, path.basename(page.media.path)) };
+  const media = { ...copy, path: path.join(into, path.basename(copy.path)) };
   fs.mkdirSync(dir, { recursive: true });
   try {
     if (path.dirname(from) === dir) throw new Error('taken');
@@ -62,18 +62,31 @@ function takePage(dir: string, page: ReviewPage): ImageRef {
 export async function drawReviewPages(tmp: string, sources: string[], failed: (e: Error) => void): Promise<Map<string, ReviewPage>> {
   const pages = new Map<string, ReviewPage>();
   if (!stills.canDrawPages()) return pages;
-  for (const src of new Set(sources)) pages.set(src, { media: copyPage(tmp, src) });
-  const files = [...pages.values()].map(({ media }) => ({ file: media.path, size: pageSizeOf(media) }));
+  let bytes = 0;
+  for (const src of new Set(sources)) {
+    if (bytes >= stills.maxDrawnBytes) {
+      pages.set(src, {});
+      continue;
+    }
+    const media = copyPage(tmp, src);
+    pages.set(src, { media });
+    bytes += folderBytes(path.dirname(media.path));
+  }
+  const files = [...pages.values()].flatMap(({ media }) => (media ? [{ file: media.path, size: pageSizeOf(media) }] : []));
   const drawn = await stills.drawPages(tmp, files, STILL_PX).catch((e: Error) => {
     failed(e);
     return new Map<string, DrawnPage>();
   });
-  for (const page of pages.values()) {
-    const file = page.media.path;
+  for (const [src, page] of pages) {
+    const file = page.media?.path ?? src;
     // Quick Look draws a page with no script right.
     Object.assign(page, drawn.get(file) ?? (hasScriptMarks(readRegular(file, maxPageBytes + 100)?.toString('utf8') ?? '') ? { problem: 'undrawn' } : {}));
   }
   return pages;
+}
+
+function folderBytes(dir: string): number {
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).reduce((sum, e) => sum + (e.isFile() ? fs.statSync(path.join(e.parentPath, e.name)).size : 0), 0);
 }
 
 // The size a page says it's drawn at, in its viewport meta:
@@ -273,7 +286,8 @@ function stillOf(dir: string, file: string, kind: ReviewMediaKind, size?: PageSi
 }
 
 // The makers of stills, an object so a test can stand in for them.
-export const stills = { canDrawPages: () => MAC, drawPages, quickLook, sizedPage, ffmpegFrame, ffmpegWaveform };
+// maxDrawnBytes: what a review's pages may take up in temporary copies. The ones past it get Quick Look's still.
+export const stills = { canDrawPages: () => MAC, maxDrawnBytes: 500 * 1024 * 1024, drawPages, quickLook, sizedPage, ffmpegFrame, ffmpegWaveform };
 
 function quickLook(file: string, out: string): string | undefined {
   try {

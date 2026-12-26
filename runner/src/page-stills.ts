@@ -18,6 +18,8 @@ const PAGE_MS = 8_000;
 // draw.jxa runs six pages at a time.
 const AT_ONCE = 6;
 const START_MS = 20_000;
+// A page can't open an app or write to the clipboard (draw.jxa says why it's done here).
+const SANDBOX = '(version 1)(allow default)(deny lsopen)(deny mach-lookup (global-name-prefix "com.apple.pasteboard") (global-name-prefix "com.apple.pboard"))';
 const UNSIZED: PageSize = { width: 1024, height: 1024 };
 
 // failed: a script on the page threw. blank: one flat colour.
@@ -33,9 +35,9 @@ export async function drawPages(out: string, pages: { file: string; size?: PageS
   fs.writeFileSync(list, JSON.stringify({ settleMs: SETTLE_MS, pageMs: PAGE_MS, pages: jobs }));
   const script = fileURLToPath(new URL('./page-stills/draw.jxa', import.meta.url));
   const timeout = START_MS + PAGE_MS * Math.ceil(pages.length / AT_ONCE);
-  const said = await new Promise<string>((resolve) => {
+  const said = await new Promise<string>((resolve, reject) => {
     // What it said before it was cut short still counts.
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', script, list], { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => resolve(stdout));
+    execFile('/usr/bin/sandbox-exec', ['-p', SANDBOX, '/usr/bin/osascript', '-l', 'JavaScript', script, list], { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err && !stdout ? reject(err) : resolve(stdout)));
   });
   for (const line of said.split('\n')) {
     let result: { i: number; ok: boolean; error?: string; tiny?: string };
