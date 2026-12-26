@@ -529,6 +529,20 @@ test('a review keeps the page that was drawn, with its picture, even if the file
   assert.equal(fs.existsSync(draw.mock.calls[0]!.arguments[0] as string),false,'its working folder is gone');
 });
 
+test('pages past the limit on temporary copies are kept without being drawn', async (t) => {
+  t.mock.method(stills,'canDrawPages',()=>true);
+  const before=stills.maxDrawnBytes; stills.maxDrawnBytes=1500; t.after(()=>{ stills.maxDrawnBytes=before; });
+  t.mock.method(stills,'quickLook',()=>undefined);
+  const draw=t.mock.method(stills,'drawPages',drawnAs());
+  const {h,thread}=fixture();
+  fs.writeFileSync(path.join(h.home,'big.js'),'x'.repeat(1000));
+  const options=['A','B','C'].map((id)=>{ const page=path.join(h.home,`${id}.html`); fs.writeFileSync(page,'<script src="big.js"></script>'); return {id,title:id,path:page}; });
+  const {review,pageProblems}=await h.runner.createDrawnReview(thread.id,{title:'Pages',options});
+  assert.deepEqual(pageProblems,[{option:'C',shot:1,problem:'undrawn'}]);
+  assert.equal(draw.mock.calls[0]!.arguments[1].length,2,'files beside a page count');
+  assert.equal(review.options.length,3);
+});
+
 test('the agent hears which pages came out wrong, and a review is made all the same', async (t) => {
   const can=t.mock.method(stills,'canDrawPages',()=>true);
   t.mock.method(stills,'quickLook',()=>undefined);
