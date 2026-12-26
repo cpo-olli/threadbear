@@ -110,8 +110,8 @@ Quick Look on a Mac or ffmpeg for a video elsewhere, and for a sound
 ffmpeg's waveform, light on dark (a plain dark card when
 none can), is its `image`, which thumbnails, the phone's board, the website and older clients show.
 On a Mac a page's still is the page as WebKit draws it just after it opens,
-with its scripts run and its fades finished, and nothing loaded but its own files
-(`runner/src/page-stills.ts`, since 24 Dec 2026). Quick Look, which never runs
+with its scripts run and its fades finished, light or dark as the Mac is, and
+nothing loaded but its own files (`runner/src/page-stills.ts`, since 24 Dec 2026). Quick Look, which never runs
 a script, showed 32 mockups on Crispaul's phone as blank sheets; it still draws
 a page WebKit couldn't. `show_options` tells the agent about a page that came
 out one flat colour (`blank`), threw an error (`failed`) or wasn't drawn with

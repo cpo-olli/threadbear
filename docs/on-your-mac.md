@@ -1473,7 +1473,8 @@ output cannot renew image work. Rejected oversized output imports no images.
 - **Pictures of a design review's HTML pages** (`runner/src/page-stills.ts`): when
   an agent shows you pages with `show_options`, the runner runs `osascript` once to
   draw them in macOS's own WebKit, scripts on, with no window. The pages can't use
-  the network or read files outside their own folder. It works on copies in a
+  the network, read files outside their own folder, open other apps or write to the
+  clipboard (`sandbox-exec` stops those two), and make no sound. It works on copies in a
   `threadbear-page-stills-*` folder under the system temporary folder, removed after.
 - **Patches** (`.threadbear/patches/`): code from a folder runs only after
   you trust that folder (`runner/src/patch-trust.ts`). A folder's Claude

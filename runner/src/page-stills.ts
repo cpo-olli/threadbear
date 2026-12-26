@@ -1,13 +1,11 @@
 // Pictures of a design review's HTML pages, made with their scripts run.
 //
-// Quick Look made them until 24 Dec 2026, and it never runs a script, so a
-// mockup whose script draws it came out as an empty sheet. The phone and the
-// website show that picture, and Crispaul, on his phone, got four reviews of
-// blank sheets in two days (32 pages). Here WebKit draws each page as it looks
-// a moment after it opens, sealed (page-stills/draw.jxa). Mac only: anywhere
-// else, or if it fails, review-media.ts makes the still as before.
+// Quick Look never runs a script, so a mockup whose script draws it came out as
+// an empty sheet in thumbnails, on phones and on the website, which show this
+// picture. Here WebKit draws each page as it looks a moment after it opens,
+// sealed (page-stills/draw.jxa). Mac only: anywhere else, or if it fails,
+// review-media.ts makes the still as before.
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,28 +18,26 @@ const PAGE_MS = 8_000;
 // draw.jxa runs six pages at a time.
 const AT_ONCE = 6;
 const START_MS = 20_000;
+// A page can't open an app or write to the clipboard (draw.jxa says why it's done here).
+const SANDBOX = '(version 1)(allow default)(deny lsopen)(deny mach-lookup (global-name-prefix "com.apple.pasteboard") (global-name-prefix "com.apple.pboard"))';
 const UNSIZED: PageSize = { width: 1024, height: 1024 };
 
 // failed: a script on the page threw. blank: one flat colour.
 export type PageProblem = 'blank' | 'failed' | 'undrawn';
-/** A page's picture, and the page it's of by its contents, in case the file changes before the review copies it. */
-export type DrawnPage = { still: string; sha: string; problem?: PageProblem; error?: string };
+export type DrawnPage = { still: string; problem?: PageProblem; error?: string };
 
-export const shaOf = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-
-/** Draws copies of pages, each to a PNG in `out`, keyed by the copy. One it can't draw is left out. */
+/** Draws pages, each to a PNG in `out`, keyed by the page's path. One it can't draw is left out. */
 export async function drawPages(out: string, pages: { file: string; size?: PageSize }[], px: number): Promise<Map<string, DrawnPage>> {
   const drawn = new Map<string, DrawnPage>();
   if (!pages.length) return drawn;
   const jobs = pages.map(({ file, size }, i) => ({ file, out: path.join(out, `still-${i}.png`), px, ...(size ?? UNSIZED) }));
-  const shas = pages.map(({ file }) => shaOf(file));
   const list = path.join(out, 'pages.json');
   fs.writeFileSync(list, JSON.stringify({ settleMs: SETTLE_MS, pageMs: PAGE_MS, pages: jobs }));
   const script = fileURLToPath(new URL('./page-stills/draw.jxa', import.meta.url));
   const timeout = START_MS + PAGE_MS * Math.ceil(pages.length / AT_ONCE);
-  const said = await new Promise<string>((resolve) => {
+  const said = await new Promise<string>((resolve, reject) => {
     // What it said before it was cut short still counts.
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', script, list], { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => resolve(stdout));
+    execFile('/usr/bin/sandbox-exec', ['-p', SANDBOX, '/usr/bin/osascript', '-l', 'JavaScript', script, list], { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err && !stdout ? reject(err) : resolve(stdout)));
   });
   for (const line of said.split('\n')) {
     let result: { i: number; ok: boolean; error?: string; tiny?: string };
@@ -55,7 +51,7 @@ export async function drawPages(out: string, pages: { file: string; size?: PageS
     const problem = result.error ? 'failed' : result.tiny && oneColour(Buffer.from(result.tiny, 'base64')) ? 'blank' : undefined;
     // WebKit says only "Script error." of a page opened from a file.
     const error = result.error && !/^script error\.?$/i.test(result.error) ? result.error : undefined;
-    drawn.set(job.file, { still: job.out, sha: shas[result.i]!, ...(problem ? { problem } : {}), ...(error ? { error } : {}) });
+    drawn.set(job.file, { still: job.out, ...(problem ? { problem } : {}), ...(error ? { error } : {}) });
   }
   return drawn;
 }
