@@ -74,9 +74,8 @@ fn marked(environ: &[u8]) -> bool {
 }
 
 /// Whether this process's session is led by a live process with a thread's
-/// mark. One that has gone or is exiting has nothing to read; one that's
-/// there but can't be read counts as a thread's, so the app keeps its
-/// session.
+/// mark. One that has gone, is exiting or is a zombie isn't; one that's there
+/// but can't be read counts as a thread's, so the app keeps its session.
 #[cfg(target_os = "linux")]
 fn in_a_threads_session() -> bool {
     // SAFETY: getsid(0) only reads this process's session id.
@@ -86,60 +85,90 @@ fn in_a_threads_session() -> bool {
     }
     match std::fs::read(format!("/proc/{leader}/environ")) {
         Ok(environ) => marked(&environ),
-        Err(e) => !leader_gone(&e),
+        Err(e) if leader_gone(&e) => false,
+        // A zombie's environ belongs to root on newer kernels, so an exited
+        // gtk-launch not yet reaped can refuse the read (Codex's fourth
+        // review). Its state says so; read after the refusal, as a zombie
+        // stays one until it's reaped.
+        Err(_) => match std::fs::read(format!("/proc/{leader}/stat")) {
+            Ok(stat) => !exited(&stat),
+            Err(e) => !leader_gone(&e),
+        },
     }
 }
 
-/// Whether reading a leader's environment failed because it has gone:
-/// NotFound once it has, and ESRCH while it's exiting, as gtk-launch may be
-/// as the app starts (Codex's third review). Any other failure isn't.
+/// Whether reading a leader's file failed because it has gone: NotFound
+/// once it has, and ESRCH while it's exiting, as gtk-launch may be as the
+/// app starts (Codex's third review). Any other failure isn't.
 #[cfg(unix)]
 #[cfg_attr(
     all(not(target_os = "linux"), not(test)),
-    expect(dead_code, reason = "only Linux reads a session leader's environment")
+    expect(dead_code, reason = "only Linux reads a session leader's files")
 )]
 fn leader_gone(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Whether /proc/<pid>/stat says the process has exited: a zombie (Z) or
+/// dead (X, x). The state follows the last `)`, as the name before it can
+/// hold spaces and brackets. One that can't be parsed hasn't.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(dead_code, reason = "only Linux reads a session leader's files")
+)]
+fn exited(stat: &[u8]) -> bool {
+    let Some(close) = stat.iter().rposition(|b| *b == b')') else {
+        return false;
+    };
+    matches!(
+        stat[close + 1..].iter().find(|b| !b.is_ascii_whitespace()),
+        Some(b'Z' | b'X' | b'x')
+    )
 }
 
 /// Leads a new session when `wanted` says so. Once, early in `main`, after
 /// the helper launches that exit (svg_worker.rs), so those stay in the
 /// app's session.
 pub(crate) fn lead() {
-    if !wanted(
+    let wanted = wanted(
         cfg!(target_os = "linux"),
         std::env::args_os().skip(1).any(|a| a == FLAG),
         crate::scripted::scripted(),
         |k| std::env::var_os(k),
-    ) {
+    );
+    #[cfg(target_os = "linux")]
+    if wanted {
+        lead_now();
+    }
+    #[cfg(not(target_os = "linux"))]
+    debug_assert!(!wanted, "only Linux leads a session of its own");
+}
+
+#[cfg(target_os = "linux")]
+fn lead_now() {
+    if in_a_threads_session() {
+        threadbear_client::log::write("app", "stays in the thread's session it started in");
         return;
     }
-    #[cfg(target_os = "linux")]
-    {
-        if in_a_threads_session() {
-            threadbear_client::log::write("app", "stays in the thread's session it started in");
-            return;
-        }
-        // SAFETY: setsid takes no arguments and changes only this process's
-        // session and process group. It fails, changing nothing, when the
-        // process already leads a group.
-        let led = unsafe { libc::setsid() } != -1;
-        threadbear_client::log::write(
-            "app",
-            if led {
-                "leads a session of its own"
-            } else {
-                "keeps the session it started in, as it leads a process group"
-            },
-        );
-    }
+    // SAFETY: setsid takes no arguments and changes only this process's
+    // session and process group. It fails, changing nothing, when the
+    // process already leads a group.
+    let led = unsafe { libc::setsid() } != -1;
+    threadbear_client::log::write(
+        "app",
+        if led {
+            "leads a session of its own"
+        } else {
+            "keeps the session it started in, as it leads a process group"
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
     use super::leader_gone;
-    use super::{marked, wanted};
+    use super::{exited, marked, wanted};
     use std::ffi::OsString;
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -235,5 +264,20 @@ mod tests {
         assert!(!leader_gone(&std::io::Error::from(
             std::io::ErrorKind::PermissionDenied
         )));
+    }
+
+    #[test]
+    fn a_zombie_or_dead_leader_has_exited() {
+        assert!(exited(b"4242 (gtk-launch) Z 1 4242 4242 0 -1"));
+        assert!(exited(b"4242 (a (b) c) X 1"));
+        assert!(exited(b"4242 (x) x 1"));
+    }
+
+    #[test]
+    fn a_running_or_sleeping_leader_has_not() {
+        assert!(!exited(b"4242 (claude) S 1 4242 4242 0 -1"));
+        assert!(!exited(b"4242 (Z) R 1"));
+        assert!(!exited(b""));
+        assert!(!exited(b"no brackets Z"));
     }
 }
