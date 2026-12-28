@@ -308,7 +308,11 @@ its process tree (a new session; on a Mac, orphaned and in a process group of
 its own) gets past this as it gets past the runner's own look; on Windows tb
 can't tell and asks the runner, which places it by its job: the
 same-user boundary in `SECURITY.md`. On Linux a process whose session leader has
-gone is no answer. An `lsof` that exits with anything but 1 (nothing
+gone is no answer. So the Linux desktop app's menu entry passes `--own-session`, and with it the app
+starts a session of its own unless a thread's mark is in its environment or a
+script drives it (desktop/gpui/src/own_session.rs): a launcher such as gtk-launch
+leads the session it starts the app in, then exits. Without the flag the app
+keeps the session it was started in. An `lsof` that exits with anything but 1 (nothing
 matched) is a failed look even if it printed something, and on Linux the runner
 reads its process table from `/proc` as well, so needs neither `lsof` nor `ps`. A
 parent missing from the table (other than on Windows, which keeps dead parents'
