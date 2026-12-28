@@ -101,32 +101,26 @@ fn in_a_threads_session() -> bool {
 }
 
 /// One look at the leader: Some(whether it's a thread's), or None while it
-/// can't be read and hasn't exited.
+/// can't be read and hasn't exited alone.
 #[cfg(target_os = "linux")]
 fn leader_now(leader: libc::pid_t) -> Option<bool> {
     match std::fs::read(format!("/proc/{leader}/environ")) {
         Ok(environ) => return Some(marked(&environ)),
-        Err(e) if leader_gone(&e) => return Some(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        // ESRCH too: a CLI whose main thread has ended gives it while its
+        // other threads run (Codex's sixth review), so stat decides.
         Err(_) => {}
     }
     match std::fs::read(format!("/proc/{leader}/stat")) {
-        Ok(stat) if !exiting(&stat) => return None,
-        Ok(_) => {}
-        Err(e) if leader_gone(&e) => return Some(false),
-        Err(_) => return None,
-    }
-    // Exiting or a zombie: gone only once it's the last of its threads, as
-    // a CLI whose main thread has ended can still be running.
-    match std::fs::read_dir(format!("/proc/{leader}/task")) {
-        Ok(tasks) => (tasks.count() <= 1).then_some(false),
+        Ok(stat) => exited_alone(&stat).then_some(false),
         Err(e) if leader_gone(&e) => Some(false),
         Err(_) => None,
     }
 }
 
-/// Whether reading a leader's file failed because it has gone: NotFound
-/// once it has, and ESRCH while it's exiting, as gtk-launch may be as the
-/// app starts (Codex's third review). Any other failure isn't.
+/// Whether reading a leader's stat failed because it has gone: NotFound once
+/// it has, and ESRCH while it's being reaped (Codex's third review). Any
+/// other failure isn't.
 #[cfg(unix)]
 #[cfg_attr(
     all(not(target_os = "linux"), not(test)),
@@ -139,24 +133,32 @@ fn leader_gone(e: &std::io::Error) -> bool {
 /// PF_EXITING in the flags /proc/<pid>/stat gives (include/linux/sched.h).
 const PF_EXITING: u64 = 0x4;
 
-/// Whether /proc/<pid>/stat says the process is exiting or has: a zombie
-/// (Z) or dead (X, x), or PF_EXITING in its flags (the ninth field), set
-/// before anything else of it goes. The fields follow the last `)`, as the
-/// name before it can hold spaces and brackets. One that can't be parsed
-/// isn't.
+/// Whether /proc/<pid>/stat says the process is exiting or has, with no
+/// other thread of it left: a zombie (Z) or dead (X, x), or PF_EXITING in
+/// its flags (field 9), set before anything else of it goes; and at most one
+/// thread in field 20, as a CLI whose main thread has ended can still be
+/// running. The fields follow the last `)`, as the name before it can hold
+/// spaces and brackets. One that can't be parsed hasn't.
 #[cfg_attr(
     all(not(target_os = "linux"), not(test)),
     expect(dead_code, reason = "only Linux reads a session leader's files")
 )]
-fn exiting(stat: &[u8]) -> bool {
+fn exited_alone(stat: &[u8]) -> bool {
     let Some(close) = stat.iter().rposition(|b| *b == b')') else {
         return false;
     };
     let rest = String::from_utf8_lossy(stat.get(close + 1..).unwrap_or_default());
-    let mut fields = rest.split_ascii_whitespace();
-    let state = fields.next();
-    let flags = fields.nth(5).and_then(|f| f.parse::<u64>().ok());
-    matches!(state, Some("Z" | "X" | "x")) || flags.is_some_and(|f| f & PF_EXITING != 0)
+    // Field 3 (the state) is the first after the name.
+    let fields: Vec<&str> = rest.split_ascii_whitespace().collect();
+    let field = |n: usize| fields.get(n - 3).copied();
+    let exiting = matches!(field(3), Some("Z" | "X" | "x"))
+        || field(9)
+            .and_then(|f| f.parse::<u64>().ok())
+            .is_some_and(|f| f & PF_EXITING != 0);
+    let alone = field(20)
+        .and_then(|f| f.parse::<u64>().ok())
+        .is_some_and(|n| n <= 1);
+    exiting && alone
 }
 
 /// Leads a new session when `wanted` says so. Once, early in `main`, after
@@ -201,7 +203,7 @@ fn lead_now() {
 mod tests {
     #[cfg(unix)]
     use super::leader_gone;
-    use super::{exiting, marked, wanted};
+    use super::{exited_alone, marked, wanted};
     use std::ffi::OsString;
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -299,26 +301,42 @@ mod tests {
         )));
     }
 
+    /// A /proc/<pid>/stat line up to field 20, the thread count.
+    fn stat(name: &str, state: &str, flags: u64, threads: u32) -> Vec<u8> {
+        format!(
+            "4242 ({name}) {state} 1 4242 4242 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 {threads} 0 1234"
+        )
+        .into_bytes()
+    }
+
+    // 0x400100: no PF_EXITING. 0x404044: PF_EXITING (0x4) set.
+    const RUNNING: u64 = 0x40_0100;
+    const EXITING: u64 = 0x40_4044;
+
     #[test]
-    fn a_zombie_or_dead_leader_is_exiting() {
-        assert!(exiting(b"4242 (gtk-launch) Z 1 4242 4242 0 -1 4227084"));
-        assert!(exiting(b"4242 (a (b) c) X 1"));
-        assert!(exiting(b"4242 (x) x 1"));
+    fn a_zombie_or_dead_leader_alone_has_exited() {
+        assert!(exited_alone(&stat("gtk-launch", "Z", RUNNING, 1)));
+        assert!(exited_alone(&stat("a (b) c", "X", RUNNING, 1)));
+        assert!(exited_alone(&stat("x", "x", RUNNING, 0)));
     }
 
     #[test]
-    fn a_leader_with_pf_exiting_is_exiting() {
-        // R, but flags 0x404044 has PF_EXITING (0x4).
-        assert!(exiting(b"4242 (gtk-launch) R 1 4242 4242 0 -1 4210756 0"));
+    fn a_leader_with_pf_exiting_alone_has_exited() {
+        assert!(exited_alone(&stat("gtk-launch", "R", EXITING, 1)));
     }
 
     #[test]
-    fn a_running_or_sleeping_leader_is_not() {
-        // 4194560 is 0x400100: no PF_EXITING.
-        assert!(!exiting(b"4242 (claude) S 1 4242 4242 0 -1 4194560 0"));
-        assert!(!exiting(b"4242 (Z) R 1 4242 4242 0 -1 4194560"));
-        assert!(!exiting(b"4242 (claude) S 1"));
-        assert!(!exiting(b""));
-        assert!(!exiting(b"no brackets Z"));
+    fn a_leader_whose_other_threads_run_has_not() {
+        // A CLI whose main thread ended while its workers go on.
+        assert!(!exited_alone(&stat("claude", "Z", EXITING, 9)));
+    }
+
+    #[test]
+    fn a_running_or_sleeping_leader_has_not() {
+        assert!(!exited_alone(&stat("claude", "S", RUNNING, 1)));
+        assert!(!exited_alone(&stat("Z", "R", RUNNING, 1)));
+        assert!(!exited_alone(b"4242 (gtk-launch) Z 1"));
+        assert!(!exited_alone(b""));
+        assert!(!exited_alone(b"no brackets Z"));
     }
 }
