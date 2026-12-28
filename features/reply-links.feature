@@ -14,6 +14,48 @@ Feature: Links in a reply
     When I choose "Copy Link" from the menu of the link "the release notes"
     Then the clipboard holds "https://example.com/notes"
 
+  # Hide Panels keeps the layout, so the link has to bring it back into sight.
+  # The page opens over Highlights, whichever tab was up, as it does unhidden.
+  @rich.webmenu
+  Scenario: Opening a web link in the panel brings hidden panels back
+    When I open the thread "Morning brief"
+    And a reply linking "the release notes" to "https://example.com/notes" streams in
+    And I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    When I choose "Open in Panel" from the menu of the link "the release notes"
+    Then the right rail has a "Hide Panels" button
+    And the "Highlights" button in the right rail is lit
+    And the pane previews the web link "https://example.com/notes"
+    And nothing was opened in the browser
+    When I press Back in the pane
+    Then the pane shows Highlights
+
+  @rich.webmenu
+  Scenario: Clicking a web link brings hidden panels back from another tab
+    When I open the thread "Morning brief"
+    And a reply linking "the release notes" to "https://example.com/notes" streams in
+    And I click "Files" in the right rail
+    And I pick "Open in Panel" under Default in the menu of the link "the release notes"
+    And I click "Hide Panels" in the right rail
+    And I click the link "the release notes"
+    Then the right rail has a "Hide Panels" button
+    And the "Highlights" button in the right rail is lit
+    And the pane previews the web link "https://example.com/notes"
+
+  @rich.webmenu
+  Scenario: A web link open in the panel is still there after hiding and showing it
+    When I open the thread "Morning brief"
+    And a reply linking "the release notes" to "https://example.com/notes" streams in
+    And I choose "Open in Panel" from the menu of the link "the release notes"
+    And I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    When I click "Show Panels" in the right rail
+    Then the pane previews the web link "https://example.com/notes"
+    When I click "Hide Panels" in the right rail
+    And I choose "Open in Panel" from the menu of the link "the release notes"
+    Then the right rail has a "Hide Panels" button
+    And the pane previews the web link "https://example.com/notes"
+
   # Chrome's windows come from the stand-in BrowserBear: a scripted app
   # never asks the real one. Each row is named for scripts by the window's
   # profile and what it's showing. They go by profile name, a profile's
