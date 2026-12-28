@@ -74,8 +74,9 @@ fn marked(environ: &[u8]) -> bool {
 }
 
 /// Whether this process's session is led by a live process with a thread's
-/// mark. One that has gone, is exiting or is a zombie isn't; one that's there
-/// but can't be read counts as a thread's, so the app keeps its session.
+/// mark. One that has gone, or has exited with none of its threads left,
+/// isn't. One that's there but can't be read counts as a thread's, so the
+/// app keeps its session.
 #[cfg(target_os = "linux")]
 fn in_a_threads_session() -> bool {
     // SAFETY: getsid(0) only reads this process's session id.
@@ -83,17 +84,43 @@ fn in_a_threads_session() -> bool {
     if leader <= 1 || u32::try_from(leader).ok() == Some(std::process::id()) {
         return false;
     }
+    // A launcher on its way out can be caught between states: its environ
+    // given to root once its memory goes, before /proc says it's a zombie,
+    // and a zombie whose other threads are still going (Codex's fourth and
+    // fifth reviews). gtk-launch is through that in well under a second,
+    // so a leader that can't be read is looked at again until it's
+    // readable, gone or exited, and kept as a thread's only after that.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match leader_now(leader) {
+            Some(threads) => return threads,
+            None if std::time::Instant::now() >= deadline => return true,
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
+/// One look at the leader: Some(whether it's a thread's), or None while it
+/// can't be read and hasn't exited.
+#[cfg(target_os = "linux")]
+fn leader_now(leader: libc::pid_t) -> Option<bool> {
     match std::fs::read(format!("/proc/{leader}/environ")) {
-        Ok(environ) => marked(&environ),
-        Err(e) if leader_gone(&e) => false,
-        // A zombie's environ belongs to root on newer kernels, so an exited
-        // gtk-launch not yet reaped can refuse the read (Codex's fourth
-        // review). Its state says so; read after the refusal, as a zombie
-        // stays one until it's reaped.
-        Err(_) => match std::fs::read(format!("/proc/{leader}/stat")) {
-            Ok(stat) => !exited(&stat),
-            Err(e) => !leader_gone(&e),
-        },
+        Ok(environ) => return Some(marked(&environ)),
+        Err(e) if leader_gone(&e) => return Some(false),
+        Err(_) => {}
+    }
+    match std::fs::read(format!("/proc/{leader}/stat")) {
+        Ok(stat) if !exiting(&stat) => return None,
+        Ok(_) => {}
+        Err(e) if leader_gone(&e) => return Some(false),
+        Err(_) => return None,
+    }
+    // Exiting or a zombie: gone only once it's the last of its threads, as
+    // a CLI whose main thread has ended can still be running.
+    match std::fs::read_dir(format!("/proc/{leader}/task")) {
+        Ok(tasks) => (tasks.count() <= 1).then_some(false),
+        Err(e) if leader_gone(&e) => Some(false),
+        Err(_) => None,
     }
 }
 
@@ -109,21 +136,27 @@ fn leader_gone(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
 }
 
-/// Whether /proc/<pid>/stat says the process has exited: a zombie (Z) or
-/// dead (X, x). The state follows the last `)`, as the name before it can
-/// hold spaces and brackets. One that can't be parsed hasn't.
+/// PF_EXITING in the flags /proc/<pid>/stat gives (include/linux/sched.h).
+const PF_EXITING: u64 = 0x4;
+
+/// Whether /proc/<pid>/stat says the process is exiting or has: a zombie
+/// (Z) or dead (X, x), or PF_EXITING in its flags (the ninth field), set
+/// before anything else of it goes. The fields follow the last `)`, as the
+/// name before it can hold spaces and brackets. One that can't be parsed
+/// isn't.
 #[cfg_attr(
     all(not(target_os = "linux"), not(test)),
     expect(dead_code, reason = "only Linux reads a session leader's files")
 )]
-fn exited(stat: &[u8]) -> bool {
+fn exiting(stat: &[u8]) -> bool {
     let Some(close) = stat.iter().rposition(|b| *b == b')') else {
         return false;
     };
-    matches!(
-        stat[close + 1..].iter().find(|b| !b.is_ascii_whitespace()),
-        Some(b'Z' | b'X' | b'x')
-    )
+    let rest = String::from_utf8_lossy(stat.get(close + 1..).unwrap_or_default());
+    let mut fields = rest.split_ascii_whitespace();
+    let state = fields.next();
+    let flags = fields.nth(5).and_then(|f| f.parse::<u64>().ok());
+    matches!(state, Some("Z" | "X" | "x")) || flags.is_some_and(|f| f & PF_EXITING != 0)
 }
 
 /// Leads a new session when `wanted` says so. Once, early in `main`, after
@@ -168,7 +201,7 @@ fn lead_now() {
 mod tests {
     #[cfg(unix)]
     use super::leader_gone;
-    use super::{exited, marked, wanted};
+    use super::{exiting, marked, wanted};
     use std::ffi::OsString;
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -267,17 +300,25 @@ mod tests {
     }
 
     #[test]
-    fn a_zombie_or_dead_leader_has_exited() {
-        assert!(exited(b"4242 (gtk-launch) Z 1 4242 4242 0 -1"));
-        assert!(exited(b"4242 (a (b) c) X 1"));
-        assert!(exited(b"4242 (x) x 1"));
+    fn a_zombie_or_dead_leader_is_exiting() {
+        assert!(exiting(b"4242 (gtk-launch) Z 1 4242 4242 0 -1 4227084"));
+        assert!(exiting(b"4242 (a (b) c) X 1"));
+        assert!(exiting(b"4242 (x) x 1"));
     }
 
     #[test]
-    fn a_running_or_sleeping_leader_has_not() {
-        assert!(!exited(b"4242 (claude) S 1 4242 4242 0 -1"));
-        assert!(!exited(b"4242 (Z) R 1"));
-        assert!(!exited(b""));
-        assert!(!exited(b"no brackets Z"));
+    fn a_leader_with_pf_exiting_is_exiting() {
+        // R, but flags 0x404044 has PF_EXITING (0x4).
+        assert!(exiting(b"4242 (gtk-launch) R 1 4242 4242 0 -1 4210756 0"));
+    }
+
+    #[test]
+    fn a_running_or_sleeping_leader_is_not() {
+        // 4194560 is 0x400100: no PF_EXITING.
+        assert!(!exiting(b"4242 (claude) S 1 4242 4242 0 -1 4194560 0"));
+        assert!(!exiting(b"4242 (Z) R 1 4242 4242 0 -1 4194560"));
+        assert!(!exiting(b"4242 (claude) S 1"));
+        assert!(!exiting(b""));
+        assert!(!exiting(b"no brackets Z"));
     }
 }
