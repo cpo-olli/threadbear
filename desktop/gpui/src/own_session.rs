@@ -74,8 +74,9 @@ fn marked(environ: &[u8]) -> bool {
 }
 
 /// Whether this process's session is led by a live process with a thread's
-/// mark. One that has gone has nothing to read; one that's there but can't
-/// be read counts as a thread's, so the app keeps its session.
+/// mark. One that has gone or is exiting has nothing to read; one that's
+/// there but can't be read counts as a thread's, so the app keeps its
+/// session.
 #[cfg(target_os = "linux")]
 fn in_a_threads_session() -> bool {
     // SAFETY: getsid(0) only reads this process's session id.
@@ -85,8 +86,20 @@ fn in_a_threads_session() -> bool {
     }
     match std::fs::read(format!("/proc/{leader}/environ")) {
         Ok(environ) => marked(&environ),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Err(e) => !leader_gone(&e),
     }
+}
+
+/// Whether reading a leader's environment failed because it has gone:
+/// NotFound once it has, and ESRCH while it's exiting, as gtk-launch may be
+/// as the app starts (Codex's third review). Any other failure isn't.
+#[cfg(unix)]
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(dead_code, reason = "only Linux reads a session leader's environment")
+)]
+fn leader_gone(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Leads a new session when `wanted` says so. Once, early in `main`, after
@@ -124,6 +137,8 @@ pub(crate) fn lead() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use super::leader_gone;
     use super::{marked, wanted};
     use std::ffi::OsString;
 
@@ -200,5 +215,25 @@ mod tests {
         assert!(!marked(
             b"THREADBEAR_THREAD_KEYS=abc\0XTHREADBEAR_THREAD_ID=abc\0"
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leader_that_has_gone_or_is_exiting_is_gone() {
+        assert!(leader_gone(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+        assert!(leader_gone(&std::io::Error::from_raw_os_error(libc::ESRCH)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leader_that_cant_be_read_is_not_gone() {
+        assert!(!leader_gone(&std::io::Error::from_raw_os_error(
+            libc::EACCES
+        )));
+        assert!(!leader_gone(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
     }
 }
