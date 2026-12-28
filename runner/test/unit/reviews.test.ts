@@ -512,7 +512,7 @@ test('a page with nothing to see until its script runs is known from its HTML', 
   assert.ok(Date.now()-start<3_000);
 });
 
-test('show_options asks once for the first state of a page only a script draws, where nothing can draw it', async (t) => {
+test('off a Mac, show_options asks once for the first state of a page only a script draws', async (t) => {
   const can=t.mock.method(stills,'canDrawPages',()=>false);
   t.mock.method(stills,'sizedPage',()=>undefined);
   t.mock.method(stills,'quickLook',()=>undefined);
@@ -607,7 +607,7 @@ test('the agent hears which pages came out wrong, and a review is made all the s
   const tool=buildThreadbearTools(router,thread.id).find(x=>x.name==='show_options')!;
   assert.match(JSON.stringify(await tool.handler(raw as never,{} as never)),/A script threw an error: A shot 1 \(nope is not defined\)\./);
   assert.equal(pageProblemsNote(undefined),'');
-  assert.match(pageProblemsNote([{option:'A',shot:1,problem:'blank'},{option:'B',shot:2,problem:'blank'}]),/ Blank: A shot 1, B shot 2\. Fix the page/);
+  assert.match(pageProblemsNote([{option:'A',shot:1,problem:'blank'},{option:'B',shot:2,problem:'blank'}]),/ Blank: A shot 1, B shot 2\. Unless that's how it should look, fix the page/);
 });
 
 test('a shot can be a video or an HTML page: copied with a still, and the page brings what it names', (t) => {
@@ -1283,6 +1283,11 @@ test('a message closes a review with one named question, not one put off with De
   h.runner.send(thread.id, 'They all said yes, no need to hide anyone');
   assert.equal(h.runner.getReview(thread.id, single.id).review.status, 'superseded');
   assert.equal(h.runner.getReview(thread.id, several.id).review.status, 'pending');
+  // Words alone answer one named question, as a phone sends them; not one of several.
+  const words = ask(['Faces']);
+  h.runner.respondReview(thread.id, words.id, 0, { notes: {}, reply: 'Neither, try a wider shot' });
+  assert.equal(h.runner.getReview(thread.id, words.id).review.status, 'answered');
+  assert.throws(() => h.runner.respondReview(thread.id, several.id, 0, { notes: {}, reply: 'Neither' }), /Shot/);
   h.runner.respondReview(thread.id, several.id, 0, { pickedId: 'A', notes: {}, later: ['Light'] });
   h.runner.send(thread.id, 'Carry on');
   const open = h.runner.listReviews(thread.id).reviews;

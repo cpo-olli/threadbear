@@ -75,7 +75,11 @@ export async function landInBackground(argv: string[], pollMs = 200): Promise<nu
   // its session (setsid, which keeps the pid here): the shell leads this one
   // and exits, and the runner turns away a process whose session's leader has
   // gone (peer.ts), so a thread's landing never got past its access check.
-  const lead = process.platform === 'linux' ? '$(command -v setsid) ' : '';
+  // set +m: under job control (an exported SHELLOPTS, where sh is bash) setsid
+  // would fork, and the pid here be of one that has gone.
+  // Run by name, as a path with a space in it would split. With no setsid the
+  // landing starts as it did before.
+  const lead = process.platform === 'linux' ? 'set +m; $(command -v setsid >/dev/null && echo setsid) ' : '';
   const sh = spawn('/bin/sh', ['-c', lead + '"$0" "$@" >"$THREADBEAR_LAND_WORKER/out" 2>"$THREADBEAR_LAND_WORKER/err" </dev/null & echo $!',
     process.execPath, ...process.execArgv, process.argv[1], ...argv], { env, cwd: process.cwd(), detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   let said = '';

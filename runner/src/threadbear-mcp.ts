@@ -7,12 +7,12 @@ import { wakeNote } from './wake-note.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pagesBlankWithoutScripts, type ReviewInput } from './reviews.ts';
-import { stills } from './review-media.ts';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { Runner } from './runner.ts';
 import type { ReviewPageProblem } from './runner/reviews.ts';
+import { stills } from './review-media.ts';
 import { diffLines, splitLines } from './diff.ts';
 import type { Ask, Account, EffortLevel, ImageRef, PermissionMode, PersistedEvent, Project, Schedule, ThreadSummary } from './protocol.ts';
 import type { ToolApprovalAnswer } from './adapters/types.ts';
@@ -38,7 +38,7 @@ export { parseWhen };
 import { RUNNER_VERSION, expandHome } from './config.ts';
 import { COUNCIL_ASK_FACTS, COUNCIL_STARTING, userAskedForCouncil } from './council.ts';
 import type { OpenPr } from './loose-ends.ts';
-import { archiveFromTool, askWhenFromTool, checksForReply, replyCheckNudge, replyCheckNudged, awayNudge, awayNudged, jobsNudge, jobsNudged, runsFromTool, waitForFromTool, heldNudge, heldNudged, droppedOpenLines, OPEN_GONE, ALREADY_ENDED, ARCHIVE_ADDED, MAX_UNTIL, MAX_WAIT_FOR, SNOOZE_ADDED, snoozeFromTool, endTurnDescription, endTurnForm, endTurnMisfit, endTurnTaken, strayAskFields, strayAskProblem, openCardsNote, ANSWER_DESCRIPTION_REQUIRED, END_TURN_TOOL, BULLETS_ONLY, ENDED, takenEndTurn, MAX_BYLINE, NARRATION_ONLY, NO_REPLY, needsFromTool, oneReplyAccepted, APPROVAL_CHOICES_REQUIRED, isMissingApprovalChoices, handsOverAStep, oneReplyAlreadyWritten, summaryFromTool, triedFirstNudged, tryFirstNudge, projectStepNudge, projectStepNudged, dismissedProjectStep, openPrNudge, openPrNudged, unansweredItems, deadEndNudge, deadEndNudged, hasDeadEnd, handoffNudge, handoffNudged, settledElsewhereNudge, settledElsewhereNudged, settledHereNudge, settledHereNudged, KEEPS_ANSWER, threadsMikeLinked, scheduleHereNudge, scheduleHereNudged, plainCardNudge, plainCardNudged, wantsPlainCard, defersPicture, picksFromSeveral, turnReply, unreadMessageRefusal, type TurnReply, type UnreadRefusal } from './needs.ts';
+import { archiveFromTool, askWhenFromTool, checksForReply, replyCheckNudge, replyCheckNudged, awayNudge, awayNudged, jobsNudge, jobsNudged, runsFromTool, waitForFromTool, heldNudge, heldNudged, droppedOpenLines, OPEN_GONE, ALREADY_ENDED, ARCHIVE_ADDED, MAX_UNTIL, MAX_WAIT_FOR, SNOOZE_ADDED, snoozeFromTool, endTurnDescription, endTurnForm, endTurnMisfit, endTurnTaken, strayAskFields, strayAskProblem, openCardsNote, ANSWER_DESCRIPTION_REQUIRED, END_TURN_TOOL, BULLETS_ONLY, ENDED, takenEndTurn, MAX_BYLINE, NARRATION_ONLY, NO_REPLY, needsFromTool, oneReplyAccepted, APPROVAL_CHOICES_REQUIRED, isMissingApprovalChoices, isMissingYesNoChoices, handsOverAStep, oneReplyAlreadyWritten, summaryFromTool, triedFirstNudged, tryFirstNudge, projectStepNudge, projectStepNudged, dismissedProjectStep, openPrNudge, openPrNudged, unansweredItems, deadEndNudge, deadEndNudged, hasDeadEnd, handoffNudge, handoffNudged, settledElsewhereNudge, settledElsewhereNudged, settledHereNudge, settledHereNudged, KEEPS_ANSWER, threadsMikeLinked, scheduleHereNudge, scheduleHereNudged, plainCardNudge, plainCardNudged, wantsPlainCard, defersPicture, picksFromSeveral, turnReply, unreadMessageRefusal, type TurnReply, type UnreadRefusal } from './needs.ts';
 
 // end_turn's needs, both forms: "done" meant this turn's step until 11 Nov
 // 2026, when thread 0222c475 said nothing with three draft PRs unmerged in
@@ -536,8 +536,10 @@ export function buildThreadbearTools(
   };
   const checkApprovalChoices = async (asks: Ask[]): Promise<void> => {
     for (const [index, ask] of asks.entries()) {
-      if (!isMissingApprovalChoices(ask) || await hasPendingComparison(ask)) continue;
-      throw new Error(`${APPROVAL_CHOICES_REQUIRED} Give asks[${index}].options at least two { label, does } answers, including a way to decline. If you need them to write or attach something, state the step directly, like “Attach a screenshot.” Keep any links and the other questions. Then call end_turn again.`);
+      if (!isMissingApprovalChoices(ask)) continue;
+      // A comparison's window has its own picks, not a yes or no to this.
+      if (!isMissingYesNoChoices(ask) && await hasPendingComparison(ask)) continue;
+      throw new Error(`${APPROVAL_CHOICES_REQUIRED} Give asks[${index}].options at least two { label, does } answers, including a way to say no. If you need them to write or attach something, state the step directly, like “Attach a screenshot.” Keep any links and the other questions. Then call end_turn again.`);
     }
   };
   const checkPlainCard = (needs: string, asks: Ask[], next: string[] | undefined, events: PersistedEvent[]): void => {
@@ -1088,7 +1090,7 @@ export function buildThreadbearTools(
       },
       handle(async (input) => {
         if (!control.createReview) throw new Error('This runner does not support image reviews yet.');
-        // Drawn with its scripts run (page-stills.ts), it wouldn't be blank.
+        // A Mac draws these with their scripts run (page-stills.ts).
         const blank = stills.canDrawPages() ? [] : pagesBlankWithoutScripts(input as ReviewInput, await folder('.'), blankPagesAsked);
         if (blank.length) {
           for (const page of blank) blankPagesAsked.add(page);
@@ -3388,19 +3390,18 @@ function unsizedPagesNote(review: { options: { id: string; shots?: { media?: Ima
   return ` No size, so drawn in a 1024 x 1024 square with the rest cut off: ${bare.join(', ')}. Unless that suits, add <meta name="viewport" content="width=1280, height=800"> with the page's own size and call show_options again.`;
 }
 
-// And one naming the pages whose picture came out wrong (page-stills.ts), as
-// the phone and the website show that picture. Nobody told the agent until
-// Crispaul had opened it on his phone to a blank sheet.
+// And one naming the pages whose still came out wrong (page-stills.ts), as
+// thumbnails, phones and the website show that still.
 export function pageProblemsNote(problems: ReviewPageProblem[] | undefined): string {
   const named = (kind: ReviewPageProblem['problem']) => (problems ?? []).filter((p) => p.problem === kind).map((p) => `${p.option} shot ${p.shot}${p.error ? ` (${p.error})` : ''}`).join(', ');
   const [blank, failed, undrawn] = [named('blank'), named('failed'), named('undrawn')];
   if (!blank && !failed && !undrawn) return '';
   return (
-    ' On a phone or the website the user sees a picture of each page, and some came out wrong.' +
+    ' Thumbnails and phones show a still of each page, and some came out wrong.' +
     (blank ? ` Blank: ${blank}.` : '') +
     (failed ? ` A script threw an error: ${failed}.` : '') +
     (undrawn ? ` Couldn't be drawn with its scripts, so it may look empty: ${undrawn}.` : '') +
-    ' Fix the page, or give a PNG screenshot of it, and call show_options again.'
+    " Unless that's how it should look, fix the page and call show_options again."
   );
 }
 
@@ -3582,13 +3583,28 @@ export function threadbearMcpServer(control: ThreadControl, selfId: string, sche
   return server;
 }
 
+function openWithParents(tasks: ProjectTask[], closed: (t: ProjectTask) => boolean): ProjectTask[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const keep = new Set<string>();
+  for (const t of tasks) {
+    if (closed(t)) continue;
+    for (let at: ProjectTask | undefined = t; at && !keep.has(at.id); at = at.parentId ? byId.get(at.parentId) : undefined) keep.add(at.id);
+  }
+  return tasks.filter((t) => keep.has(t.id));
+}
+
 // A project's tasks for list_tasks and read_project: nested two spaces a
 // level, open ones before closed, questions marked.
 export function taskLines(tasks: ProjectTask[], title: string, all = false, workspace = false): string {
-  if (!tasks.length) return `${title} has no ${all ? '' : 'open '}tasks or questions.`;
-  const ids = new Set(tasks.map((t) => t.id));
   const closed = (t: ProjectTask) => t.state === 'done' || t.state === 'dropped';
-  const sorted = [...tasks].sort((a, b) => Number(closed(a)) - Number(closed(b)) || a.order - b.order);
+  // The store's list has what closed in the last month too, for the apps.
+  // Without `all`, a closed one shows only as the parent of an open one.
+  const shown = all ? tasks : openWithParents(tasks, closed);
+  const left = tasks.length - shown.length;
+  const more = left ? [`${left} finished one${left === 1 ? '' : 's'} left out: list_tasks with all shows ${left === 1 ? 'it' : 'them'}.`] : [];
+  if (!shown.length) return [`${title} has no ${all ? '' : 'open '}tasks or questions.`, ...more].join('\n');
+  const ids = new Set(shown.map((t) => t.id));
+  const sorted = [...shown].sort((a, b) => Number(closed(a)) - Number(closed(b)) || a.order - b.order);
   const out: string[] = [];
   const line = (t: ProjectTask, depth: number) => {
     const owner = t.owner ? (t.owner.kind === 'person' ? t.owner.name : t.owner.kind) : '';
@@ -3600,5 +3616,5 @@ export function taskLines(tasks: ProjectTask[], title: string, all = false, work
     for (const c of sorted) if (c.parentId === t.id) line(c, depth + 1);
   };
   for (const t of sorted) if (!t.parentId || !ids.has(t.parentId)) line(t, 0);
-  return [`${title}'s tasks:`, ...out].join('\n');
+  return [`${title}'s tasks:`, ...out, ...more].join('\n');
 }

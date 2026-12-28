@@ -73,7 +73,7 @@ import { fillTask, tagExamples } from './task-autofill.ts';
 import { askAboutTask, TASK_ASK_SYSTEM } from './task-ask.ts';
 import { parseView, viewContext } from './task-views.ts';
 import { Quilt, quiltMethods } from './quilt.ts';
-import { LivePagesStore, livePageMethods, wireLivePages, type HostedPage } from './live-pages-store.ts';
+import { LivePagesStore, livePageMethods, wireLivePages, type HostedPage, type LivePagesDeps } from './live-pages-store.ts';
 import { Librarian, librarianMethods } from './librarian.ts';
 import { SharedConnectors } from './shared-connectors.ts';
 import { ConnectorsMonitor, claudeSessionGateway, connectorsMethods, serviceState } from './connectors.ts';
@@ -748,20 +748,19 @@ async function main(): Promise<void> {
   // The Live pages list (live-pages-store.ts): this Mac's record of the HTML
   // pages it has shown or opened, with their web copies once sync is made.
   let hostedPages: () => Promise<HostedPage[] | undefined> = () => Promise.resolve(undefined);
+  let pageProjects: LivePagesDeps['tellProjects'] = () => Promise.resolve(false);
   const livePagesOn = () => !box;
   const livePages = new LivePagesStore({
     file: path.join(cfg.home, 'live-pages.json'),
     clock: realClock,
     log,
     thread: (id) => {
-      try {
-        const t = runner.peek(id);
-        return { title: t.title, projects: (t.projects ?? []).map((p) => ({ id: p.id, title: p.title })) };
-      } catch {
-        return undefined;
-      }
+      // One finishing its turn on the runner before this one counts too.
+      const t = runner.has(id) ? runner.peek(id) : peers.find(id);
+      return t && { title: t.title, projects: (t.projects ?? []).map((p) => ({ id: p.id, title: p.title })) };
     },
     hosted: () => hostedPages(),
+    tellProjects: (pages) => pageProjects(pages),
     publish: (n) => runner.publish(n),
   });
   // The done card's Tasks strip for the phone and the website (sync.ts
@@ -1443,7 +1442,10 @@ async function main(): Promise<void> {
   }) : undefined;
   const sync = new ConvexSync({
     cloudMachineId,
-    backendHeard: () => archiveSearch?.lookElsewhere(),
+    backendHeard: () => {
+      archiveSearch?.lookElsewhere();
+      if (livePagesOn()) livePages.fileSoon();
+    },
     config: { ...cfg.sync, runnerId: syncRunnerId, icon: runnerIcon },
     use: new ConvexUseTally({ home: cfg.home }),
     key: syncKey,
@@ -1651,12 +1653,12 @@ async function main(): Promise<void> {
   // Pages an agent shows (a reply's ![title](page.html), a pinned .html)
   // go on the Live pages list with their thread, opened or not.
   wireLivePages(runner, livePages, livePagesOn);
-  // The quilt's squares (quilt.ts, experiment quilt). Not in a box, which has no one at it.
+  // The quilt's squares (quilt.ts). Not in a box, which has no one at it.
   const quilt = new Quilt({
     file: path.join(cfg.home, 'quilt.json'),
     clock: realClock,
     log,
-    on: () => !box && experimentOn(cfg.home, 'quilt'),
+    on: !box,
     threads: () => [...runner.threads.values()].map((t) => t.rec),
     eventsFile: (id) => path.join(store.threadDir(id), 'events.ndjson'),
     inboxCount: () => runner.inboxCount(),
@@ -3233,6 +3235,7 @@ async function main(): Promise<void> {
   tasksSource = () => sync.tasksSource();
   tasksChanged = () => sync.taskBadgeChanged();
   hostedPages = () => sync.artifactsList();
+  pageProjects = (pages) => sync.fileArtifacts(pages);
   taskStore.start();
   clockJumps.start();
   if (handedOver) {
@@ -3419,6 +3422,7 @@ async function main(): Promise<void> {
     clearInterval(movesTimer);
     moves.close();
     signIn.stop();
+    livePages.stop();
     const flyEnded = cloudRunner.stop();
     tally.stop();
     webRuntimeUpdates.stop();
