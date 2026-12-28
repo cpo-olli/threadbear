@@ -894,7 +894,7 @@ impl Threadbear {
         !layout.is_floating(panel) && self.is_pane(panel, layout)
     }
 
-    fn panel_has_content(&self, panel: &str, cx: &App) -> bool {
+    pub(crate) fn panel_has_content(&self, panel: &str, cx: &App) -> bool {
         // Folded away with ⌘/: the main panel takes its room, and it comes
         // back at the same width (thread_panels.rs).
         if panel == THREADS {
@@ -1190,7 +1190,8 @@ impl Threadbear {
         self.thread_panels_layout_changed(&layout, cx);
         self.thread_tabs_layout_changed(&layout, cx);
         // Closing the host tab also closes a web link shown over it. A thread
-        // switch or temporarily hiding all panels keeps the preview.
+        // switch keeps the preview, and so does Hide Panels, which leaves the
+        // layout as it is.
         if !self.thread_panels.switching_context {
             if let Some(thread) = self.pane_thread() {
                 let side = self.side.clone();
@@ -1200,7 +1201,6 @@ impl Threadbear {
                     .get(&thread.id)
                     .is_some_and(|preview| {
                         matches!(preview.target, crate::highlights::Target::Page(_))
-                            && !self.hidden_panes.contains(&preview.from)
                             && !layout.contains(&preview.from)
                             && !self.dock.read(cx).layout().contains(&preview.from)
                     })

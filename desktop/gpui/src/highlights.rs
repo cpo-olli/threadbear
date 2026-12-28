@@ -1072,7 +1072,8 @@ impl SidePane {
         // A Highlight is an ordinary link, even when a patch on the same
         // site exists. Keep it out of the patch's signed-in session.
         let mut section = self.section_for(thread);
-        if !app.read(cx).panel_available(&section, cx) {
+        // Hidden panels come back for the link, so they count as there.
+        if !app.read(cx).panel_has_content(&section, cx) {
             section = HIGHLIGHTS.to_owned();
             self.choose_section(&thread.id, &section, cx);
         }
