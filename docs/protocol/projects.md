@@ -292,7 +292,8 @@ answer): only a url that's in what it was sent, never more than 8, and it
 never takes one away. Merging two projects keeps both lots.
 
 **Agents** have tools for projects (see Tools for agents):
-`list_projects`, `read_project`, `create_project`, `update_project`,
+`list_projects` (`query` finds by words in the title, folders, goals and
+state; over 12 results leave out where each is up to), `read_project`, `create_project`, `update_project`,
 `join_project` and `leave_project` (each for their own thread by default).
 `create_project` and `update_project` had a `coordinator` argument until
 project coordinators were removed (16 Dec 2026). A session resumed from
@@ -423,6 +424,10 @@ doesn't repeat a review within 7 days unless the task changes.
 | `tasks.update` | `{ taskId, rev?, title?, type?, state?, owner?, parentId?, details?, answer?, options?, due?, list?, priority?, kind?, links?, addThread?, beforeId? }` | `{ task }` |
 | `tasks.delete` | `{ taskId }` | `{ deleted: string[] }` |
 
+`tasks.update` with `dismissReady`, from an app older than 27 Dec 2026 (the
+Ready tasks experiment, taken out), is refused with an error and changes
+nothing. A `ready` key in an old tasks.json is ignored and drops on the next save.
+
 `autoFields` (the New task box) lists the fields Mike left on automatic,
 from `title`, `list`, `priority`, `projects`, `tags`, `due` and `kind`;
 `autoTitle: true` is the older way to say `title` alone. `title` in it
@@ -437,19 +442,19 @@ It sets the ones the words give a reason for with `by:
 "librarian"`: a list only Up next or Ideas, a due date not in the past,
 projects it knows, at most three short tags. A field changed meanwhile
 stays. No pool, no room, an unreadable answer or a private folder leaves
-the task as saved. A title that isn't being rewritten is read with the
-details. An older runner ignores `autoFields`.
+the task as saved, except for the local date rule below. A title that isn't
+being rewritten is read with the details. An older runner ignores `autoFields`.
 
-With runner.json's `tasks.alwaysDue` (off unless `true`; Mike's runners
-set it), an unfiled task with `due` asked for and none set always gets a
-date: the model is told to give the day the words name, else the soonest
-sensible one (today or tomorrow for a quick message, call or reply, the
-coming weekend for chores, errands and jobs at home), null only for an
-idea. When it gives none, or the model fails or answers unreadably, the
-runner sets the coming weekend in local time (`weekendDue`: Monday to
-Friday the Saturday, Saturday the Sunday, Sunday the next Saturday). Not
-for a task on Ideas or being put there, one the model files in a project,
-one closed meanwhile, or one whose due date was set meanwhile.
+With runner.json's `tasks.alwaysDue` (off by default), every open task
+with `due` on automatic gets a date, including project tasks. The model
+uses the day in the text (today through 731 days ahead) or picks a
+sensible one for the work. For Ideas without a stated day the runner
+sets a review date eight weeks ahead.
+If the model gives no usable date, fails or cannot read a private
+folder, the runner uses that same review date for tasks on Ideas
+and the coming weekend for other tasks
+(Saturday, or Sunday on a Saturday, in local time). A date already set
+or changed during the request stays.
 
 The phone's New task box asks the same through Convex (`phone:createTask`'s
 `autoFields`, API 153, below): the row carries them as `autoFill`
@@ -589,8 +594,9 @@ Tasks has to be on for that runner, or every add is refused.
 
 Agents get two tools: `list_tasks` (a project's tasks, open ones nested,
 done ones only with `all`, though a done parent of an open one shows, and a
-last line counts those left out) and `update_tasks` (`add` and `edit` lists in one
-call). `read_project` lists the open ones, and a thread's brief says how
+last line counts those left out; one line each, a `+` marking one with details,
+which `task` shows in full) and `update_tasks` (`add` and `edit` lists in one
+call). `read_project` lists the first 40 open ones, and a thread's brief says how
 many there are.
 
 Project tasks replaced Notion task boards (2 Dec 2026). A `notion` on a

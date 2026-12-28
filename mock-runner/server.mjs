@@ -1581,6 +1581,7 @@ let pendingRestart;
 // queued behind a running turn is. closingMs delays a tick so an archive
 // can finish before the tick arrives. All 0 by default.
 let slow = { ms: 0, queueMs: 0, closingMs: 0 };
+let heldTaskWrites;
 // A send to another runner whose confirmation Convex loses (mock.unconfirmed),
 // answered as relay.ts does: 'arrives' shows it in the thread first, 'lost' doesn't.
 let unconfirmed = '';
@@ -1689,7 +1690,10 @@ async function handle(client, { id, method, params = {} }) {
     const jitter = Number(process.env.THREADBEAR_MOCK_JITTER_MS ?? 0);
     // Not the specs' own mock.* calls: they set up a scenario in order, and a
     // real runner never sees them.
-    if (jitter > 0 && method !== 'hello' && !method.startsWith('mock.')) await new Promise((resolve) => setTimeout(resolve, Math.random() * jitter));
+    // Hold in arrival order until the spec has made its second click.
+    if (heldTaskWrites && (method === 'tasks.create' || method === 'tasks.update')) {
+      await heldTaskWrites.promise;
+    } else if (jitter > 0 && method !== 'hello' && !method.startsWith('mock.')) await new Promise((resolve) => setTimeout(resolve, Math.random() * jitter));
     if (slow.closingMs > 0 && method === 'tasks.update' && params?.closing === true) {
       await new Promise((resolve) => setTimeout(resolve, slow.closingMs));
     }
@@ -3912,6 +3916,14 @@ async function dispatch(client, method, p) {
       broadcastSummary(p.threadId);
       return { ok: true };
     }
+    case 'mock.holdTaskWrites': {
+      if (p.hold) heldTaskWrites ??= Promise.withResolvers();
+      else {
+        heldTaskWrites?.resolve();
+        heldTaskWrites = undefined;
+      }
+      return { ok: true };
+    }
     case 'mock.slow': {
       slow = { ms: Math.max(0, Number(p.ms ?? 0)), queueMs: Math.max(0, Number(p.queueMs ?? 0)), closingMs: Math.max(0, Number(p.closingMs ?? 0)) };
       return slow;
@@ -5721,10 +5733,6 @@ function demoTasks() {
     t(5, 'Relay keys', 'waiting', { list: 'Backlog', priority: 'medium', kind: 'chore', owner: { kind: 'person', name: 'Wayne' } }),
     t(6, 'Compare SQLite and plain files', 'todo', { list: 'Backlog', priority: 'low', threadIds: ['demo_sqlite_vs_files'], due: day(0) }),
     t(7, 'Ship the release notes', 'done', { list: 'Milestone 1', closedAt: iso() }),
-    ...(process.env.TB_MOCK_TASK_READY === '1' ? [
-      t(8, 'Verify the watcher after Bruce switches hosts', 'todo', { threadIds: ['demo_sqlite_vs_files'], ready: { id: 'example-report', why: 'The migration thread confirmed the switch.', expiresAt: Date.now() + 3600000 } }),
-      t(9, 'Message the tea room when on the bus', 'todo', { list: 'Backlog', ready: { id: 'example-chat', why: 'You mentioned you’re on the bus.', inlineThreadId: 'demo_sqlite_vs_files', expiresAt: Date.now() + 3600000 } }),
-    ] : []),
   ];
 }
 // The Close rows on the done card of a thread the user archived: they go,
@@ -5798,11 +5806,6 @@ function taskRequest(method, p) {
   } else {
     task = projectTasks.find((x) => x.id === p.taskId);
     if (!task) throw rpcError(-32602, `No task ${p.taskId}.`);
-    if (p.dismissReady && p.dismissReady === task.ready?.id) {
-      delete task.ready;
-      broadcast('tasks.updated', { projectId: task.projectId, tasks: tasksOf(task.projectId) });
-      return { task };
-    }
     if (typeof p.closing === 'boolean') {
       // Like the runner: a tick closes the task there and then, and an
       // untick opens it again as it was.
@@ -5821,10 +5824,7 @@ function taskRequest(method, p) {
       broadcast('tasks.updated', { projectId: task.projectId, tasks: tasksOf(task.projectId) });
       return { task };
     }
-    if (p.state) {
-      delete task.ready;
-      delete task.closing;
-    }
+    if (p.state) delete task.closing;
     if (p.rev !== undefined && p.rev !== task.rev) throw rpcError(-32000, `Task #${task.number} changed meanwhile. Load it again.`);
     for (const key of ['title', 'type', 'state', 'owner', 'parentId', 'details', 'answer', 'due', 'list', 'priority', 'kind', 'links', 'projectIds', 'tags']) {
       if (p[key] === null) delete task[key];

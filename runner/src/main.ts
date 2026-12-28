@@ -618,7 +618,7 @@ async function main(): Promise<void> {
     registry,
     log,
     mcpServersFor: (threadId) => ({
-      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, vaultTools, () => taskControl, archiveTools, runner.councilToolFor(threadId), !box && experimentOn(cfg.home, 'plugins')),
+      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, vaultTools, () => taskControl, archiveToolsFor(threadId), runner.councilToolFor(threadId), !box && experimentOn(cfg.home, 'plugins')),
       ...Object.fromEntries(
         Object.entries(sessionMcpServers({threadId,provider:'claude'})).map(([name, server]) => [
           name,
@@ -640,7 +640,7 @@ async function main(): Promise<void> {
   // What Codex and ACP agents get beside the tools: the rich blocks and
   // live pages.
   const richGuidance = () => `${RICH_BLOCKS_LINE} ${LIVE_PAGES_LINE} ${WEB_PAGES_LINE}`;
-  const codexStyleTools = (threadId: string, unreadRefusal?: 'nextPrompt') => buildThreadbearTools(router(), threadId, Date.now, scheduleControl(), projectControl(), appRestarts, { provider: 'codex', ...(unreadRefusal ? { unreadRefusal } : {}), bulletReplies: () => cfg.bulletReplies, oneReply: () => cfg.oneReply, gateway: () => cfg.connectorsUrl, gatewayHealth, remote: remoteControl, memory: vaultTools, tasks: () => taskControl, archive: archiveTools, council: runner.councilToolFor(threadId) });
+  const codexStyleTools = (threadId: string, unreadRefusal?: 'nextPrompt') => buildThreadbearTools(router(), threadId, Date.now, scheduleControl(), projectControl(), appRestarts, { provider: 'codex', ...(unreadRefusal ? { unreadRefusal } : {}), bulletReplies: () => cfg.bulletReplies, oneReply: () => cfg.oneReply, gateway: () => cfg.connectorsUrl, gatewayHealth, remote: remoteControl, memory: vaultTools, tasks: () => taskControl, archive: archiveToolsFor(threadId), council: runner.councilToolFor(threadId) });
   // One app-server per live Codex thread, each starting what E says is
   // current, with the same threadbear tools as dynamic tools.
   const codex = new CodexAdapter({
@@ -705,7 +705,6 @@ async function main(): Promise<void> {
     log,
     on: () => !box && (experimentOn(cfg.home, 'projectTasks') || experimentOn(cfg.home, 'taskWorkspace')),
     workspace: () => experimentOn(cfg.home, 'taskWorkspace'),
-    readyOn: () => experimentOn(cfg.home, 'taskReady'),
     publish: (n) => {
       runner.publish(n);
       if (n.method === 'tasks.updated') tasksChanged();
@@ -741,7 +740,6 @@ async function main(): Promise<void> {
         new Promise<string[]>((done) => realClock.setTimeout(() => done([]), 1_500)),
       ]),
       apply: (changes, adds) => taskStore.applyChanges(changes, 'librarian', adds),
-      ready: () => experimentOn(cfg.home, 'taskReady'),
       alwaysDue: () => peekRunnerJson(cfg.home).tasks?.alwaysDue === true,
     }, taskId, text, turns),
   };
@@ -858,6 +856,9 @@ async function main(): Promise<void> {
   const vaultTools = () => (box ? undefined : memoryTools);
   // search_threads and read_thread's ranges, while archiveSearch is on (archive-search.ts).
   const archiveTools = () => (archiveSearch?.on() ? archiveSearch : undefined);
+  // For a session being built: a thread started from outside is always
+  // refused search_threads, so it isn't offered it.
+  const archiveToolsFor = (threadId: string) => (runner.startedOutside(threadId) ? () => undefined : archiveTools);
   // Not in box mode: its spawn gate (spawn-gate.ts) holds processes on the
   // main thread only, and the look runs git.
   const trustWorker = box ? undefined : new TrustOffThread();
@@ -2216,7 +2217,7 @@ async function main(): Promise<void> {
   });
   // The New task box's automatic fields, from the Mac (tasks.create) and
   // from the phone (a heard row's autoFill, API 153), filled in by the model.
-  taskStore.setAutoFill((task, fields) =>
+  taskStore.setAutoFill((task, fields, canFillDue) =>
     fillTask({
       generate: (p) => models.generate(p),
       find: (id) => taskStore.find(id),
@@ -2231,6 +2232,7 @@ async function main(): Promise<void> {
         return cwd !== undefined && models.isPrivateFolder(cwd);
       }),
       cwd: (t) => projects.find(t.projectId)?.folders[0],
+      canFillDue,
       alwaysDue: () => peekRunnerJson(cfg.home).tasks?.alwaysDue === true,
     }, task, fields)
       .catch((err: unknown) => log.warn('task fill failed', { taskId: task.id, error: String(err) })));

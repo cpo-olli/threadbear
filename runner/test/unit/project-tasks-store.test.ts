@@ -6,7 +6,7 @@ import { tmpDir } from '../helpers/tmp.ts';
 import { ProjectTaskStore, SINCE_OVERLAP_MS, answerParseView, drainTaskMethods, taskMethods, type ProjectTask, type TasksSource } from '../../src/project-tasks-store.ts';
 import { taskRouter } from '../../src/handover.ts';
 import { ErrorCode, RpcError } from '../../src/protocol.ts';
-import { taskLines } from '../../src/threadbear-mcp.ts';
+import { taskInFull, taskLines } from '../../src/threadbear-mcp.ts';
 import { FakeClock } from '../../src/clock.ts';
 import { nullLogger } from '../../src/log.ts';
 import type { Notification } from '../../src/runner.ts';
@@ -133,6 +133,27 @@ function make(opts: { source?: () => TasksSource | undefined; home?: string; on?
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
+// For what a busy machine can take longer over than settle.
+async function until(f: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !f(); i++) await settle();
+}
+
+// Ready tasks (taken out 27 Dec 2026) kept hints in tasks.json under `ready`
+// and dismissed them with tasks.update's `dismissReady`.
+test('a tasks.json saved with Ready tasks hints still loads, and drops them on the next save', async () => {
+  const first = make({ workspace: true });
+  const t = first.store.create({ projectId: 'p1', title: 'Check the watcher after Bruce moves', by: 'you' });
+  const file = path.join(first.home, 'tasks.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...saved, ready: [[t.id, { state: 'ready', snapshot: 'x', hint: { id: 'h1', why: 'Moved', expiresAt: 9e15 } }]] }));
+  const { store, home } = make({ workspace: true, home: first.home });
+  assert.equal(store.get(t.id)?.title, t.title);
+  assert.equal('ready' in store.forDisplay(store.get(t.id)!), false);
+  const rpc = taskMethods(store);
+  await assert.rejects(async () => rpc['tasks.update']!({ taskId: t.id, dismissReady: 'h1' }), /taken out/);
+  store.update(t.id, { title: 'Check the watcher' });
+  assert.equal('ready' in JSON.parse(fs.readFileSync(path.join(home, 'tasks.json'), 'utf8')), false);
+});
 
 test('tasks number up per project, nest, and keep titles short and plain', () => {
   const { store, sent } = make();
@@ -914,8 +935,23 @@ test('list_tasks nests subtasks under their parent and marks questions', () => {
   store.create({ projectId: 'p1', title: 'Which way?', type: 'question', parentId: a.id, options: [{ label: 'Left' }, { label: 'Right' }], by: 'librarian' });
   const text = taskLines(store.list({ projectId: 'p1' }), 'Threadbear');
   assert.match(text, /^#1 Parent \(todo · Wayne\)$/m);
-  assert.match(text, /^ {2}#2 Which way\? \(question · todo\)$/m);
-  assert.match(text, /Options: Left \| Right/);
+  assert.match(text, /^ {2}#2 Which way\? \(question · todo\) \+$/m);
+});
+
+// Details were 300 characters a task in every list, and most of read_project.
+test('a list has one line a task and says which have details; one task is shown in full', () => {
+  const { store } = make();
+  const details = `Why it matters.\n\n${'More about it. '.repeat(60)}The end.`;
+  const t = store.create({ projectId: 'p1', title: 'Big one', by: 'you', details, options: [{ label: 'Left' }, { label: 'Right' }], links: [{ title: 'Spec', url: 'https://example.com/spec' }] });
+  for (let i = 0; i < 5; i++) store.create({ projectId: 'p1', title: `Small ${i}`, by: 'you' });
+  const text = taskLines(store.list({ projectId: 'p1' }), 'Threadbear');
+  assert.doesNotMatch(text, /Why it matters|Left/);
+  assert.match(text, /^#1 Big one \(todo\) \+$/m);
+  assert.match(text, /^\+ has details: list_tasks with task shows them\.$/m);
+  const cut = taskLines(store.list({ projectId: 'p1' }), 'Threadbear', false, false, 4);
+  assert.match(cut, /#4 Small 2 .*\n… and 2 more: list_tasks has them all\./);
+  const full = taskInFull(store.get(t.id)!);
+  assert.match(full, /The end\.\nOptions: Left \| Right\nLinks: Spec https:\/\/example\.com\/spec$/);
 });
 
 // The store lists what closed in the last month for the apps. An agent asked
@@ -1195,7 +1231,7 @@ test('a task shows the fields the model is still filling, from its first update 
   assert.deepEqual((store.forDisplay(store.get(task.id)!) as Shown).autoFilling, ['title', 'due']);
 
   answer();
-  await settle();
+  await until(() => !(store.forDisplay(store.get(task.id)!) as Shown).autoFilling);
   assert.equal((store.forDisplay(store.get(task.id)!) as Shown).autoFilling, undefined);
   assert.equal(shownIn(task.id).at(-1), undefined, 'an update says it is done');
 
@@ -1203,7 +1239,7 @@ test('a task shows the fields the model is still filling, from its first update 
   const failing = taskMethods(store, { autoFill: () => Promise.reject(new Error('boom')) });
   const short = failing['tasks.create']({ title: 'Call the bank', autoFields: ['title', 'due'] }) as { task: Shown };
   assert.deepEqual(short.task.autoFilling, ['due']);
-  await settle();
+  await until(() => !(store.forDisplay(store.get(short.task.id)!) as Shown).autoFilling);
   assert.equal((store.forDisplay(store.get(short.task.id)!) as Shown).autoFilling, undefined);
 
   // Nothing automatic, or no model: nothing shows as filling.
@@ -1459,9 +1495,9 @@ test('the fallback due date is the coming weekend, in local time', () => {
   assert.equal(weekendDue(Date.parse('2026-12-19T00:01:00')), '2026-12-20');
 });
 
-// runner.json tasks.alwaysDue: every personal task saved with due on
-// automatic gets a date, except an idea (Mike, 19 Dec 2026).
-test('with alwaysDue, a personal task always gets a due date, but not an idea, and the model failing still gives one', async () => {
+// runner.json tasks.alwaysDue: every open task saved with due on
+// automatic gets a date, including parked ideas and project work.
+test('with alwaysDue, Ideas get review dates and project tasks get dates even if the model fails', async () => {
   const { store } = make({ workspace: true });
   const rpc = taskMethods(store, { autoFill: () => {} });
   const add = (title: string, extra: Record<string, unknown> = {}) => (rpc['tasks.create']({ title, autoFields: ['list', 'tags', 'due'], ...extra }) as { task: ProjectTask }).task;
@@ -1508,16 +1544,20 @@ test('with alwaysDue, a personal task always gets a due date, but not an idea, a
   await fillTask(deps, both, ['list', 'tags', 'due']);
   assert.match(prompts.at(-1)!, /Call the plumber\n\nabout the leak/);
 
-  // An idea stays undated: put on Ideas by the model, or there already.
+  // An idea gets a review date whether the model files it or it was already parked.
   answer = '{"list":"Ideas","due":null}';
   const idea = add('Maybe learn the banjo');
-  assert.deepEqual(await fillTask(deps, idea, ['list', 'tags', 'due']), ['list']);
+  assert.deepEqual(await fillTask(deps, idea, ['list', 'tags', 'due']), ['list', 'due']);
   assert.equal(store.get(idea.id)!.list, 'Ideas');
-  assert.equal(due(idea), undefined);
+  assert.equal(due(idea), '2027-02-12');
   answer = '{"due":null}';
   const parked = add('A shed with a green roof', { list: 'Ideas' });
-  assert.equal(await fillTask(deps, parked, ['tags', 'due']), undefined);
-  assert.equal(due(parked), undefined);
+  assert.deepEqual(await fillTask(deps, parked, ['tags', 'due']), ['due']);
+  assert.equal(due(parked), '2027-02-12');
+  answer = '{"list":"Ideas","due":"2027-01-05"}';
+  const named = add('Think about banjo lessons on January 5');
+  await fillTask(deps, named, ['list', 'due']);
+  assert.equal(due(named), '2027-01-05');
 
   // The model out of room, unreadable, or throwing: still the fallback.
   for (const failure of [undefined, 'Sure! Saturday sounds good.', new Error('cli crashed')]) {
@@ -1538,20 +1578,41 @@ test('with alwaysDue, a personal task always gets a due date, but not an idea, a
   store.update(mine.id, { due: '2027-01-05', by: 'you' });
   assert.equal(await fillTask(deps, mine, ['list', 'tags', 'due']), undefined);
   assert.equal(due(mine), '2027-01-05');
+  // The UI giving up on a slow model is different from clearing the date.
+  for (const clear of [false, true]) {
+    let canFillDue!: () => boolean;
+    let finish!: () => void;
+    const slow = taskMethods(store, { autoFill: (_task, _fields, allowed) => {
+      canFillDue = allowed;
+      return new Promise<void>((resolve) => { finish = resolve; });
+    } });
+    const { task } = slow['tasks.create']({ title: 'Maybe buy a tent', list: 'Ideas', autoFields: ['due'] }) as { task: ProjectTask };
+    store.endAutoFilling(task.id);
+    if (clear) {
+      store.update(task.id, { due: '2027-01-05', by: 'you' });
+      store.update(task.id, { due: null, by: 'you' });
+    }
+    await fillTask({ ...deps, canFillDue }, task, ['due']);
+    finish();
+    assert.equal(due(task), clear ? undefined : '2027-02-12');
+  }
   const picked = add('Pay the window cleaner', { due: '2026-12-22', autoFields: ['list', 'tags'] });
   assert.equal(await fillTask(deps, picked, ['list', 'tags']), undefined);
   assert.equal(due(picked), '2026-12-22');
 
-  // A project's task, or the setting off, keeps the plain rule: no date
-  // unless the words name one, and a failed model changes nothing.
+  answer = new Error('unavailable');
   const work = add('Tidy the uploader logs', { projectId: 'p1' });
-  assert.equal(await fillTask(deps, work, ['list', 'tags', 'due']), undefined);
-  assert.doesNotMatch(systems.at(-1)!, /always a date/);
-  assert.equal(due(work), undefined);
+  assert.deepEqual(await fillTask(deps, work, ['list', 'tags', 'due']), ['due']);
+  assert.match(systems.at(-1)!, /always a date/);
+  assert.equal(due(work), '2026-12-19');
+
+  // Without the setting, only date tasks when the words name a day.
   on = false;
+  answer = '{"due":null}';
   const off = add('Mow the lawn');
   assert.equal(await fillTask(deps, off, ['list', 'tags', 'due']), undefined);
   assert.equal(due(off), undefined);
+  assert.doesNotMatch(systems.at(-1)!, /always a date/);
   answer = new Error('cli crashed');
   await assert.rejects(fillTask(deps, add('Wash the car'), ['due']), /cli crashed/, 'with nothing to fall back on, a throw goes to main.ts as before');
 });
@@ -2700,7 +2761,7 @@ test('a resumed fill leaves a field the phone set while the Mac was down, and on
 });
 
 // docs/protocol/task-workspace.md, "Asking the librarian about a task".
-function askBox(opts: { private?: string; ready?: boolean; alwaysDue?: boolean } = {}) {
+function askBox(opts: { private?: string; alwaysDue?: boolean } = {}) {
   const made = make({ workspace: true });
   const { store } = made;
   const prompts: string[] = [];
@@ -2718,7 +2779,6 @@ function askBox(opts: { private?: string; ready?: boolean; alwaysDue?: boolean }
     isPrivate: (id) => id === opts.private,
     comments: async () => ['Waiting on the thumbnail'],
     apply: (changes, adds) => store.applyChanges(changes, 'librarian', adds),
-    ready: () => opts.ready === true,
     alwaysDue: () => opts.alwaysDue === true,
   };
   return { ...made, deps, prompts, say: (a: unknown) => (answer = a), rpc: taskMethods(store, { ask: { warm: () => undefined, ask: (id, text, turns) => askAboutTask(deps, id, text, turns) } }) };

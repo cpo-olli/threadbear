@@ -23,13 +23,6 @@ source thread id for agent changes. The signed-in website and phone can write
 there while the runner sleeps. The librarian can send open task titles and
 ids from relevant projects to its small model to match a thread to work.
 
-The optional `taskReady` experiment uses the librarian’s strong model
-when words in your latest message or a completed reply overlap a condition
-in a task title. It sends that title and a bounded excerpt, including for
-tasks without a project. The runner stores match explanations and dismissal
-records locally in `tasks.json`. Every 30 seconds the existing task sync
-timer clears expired suggestions. These hints stay out of Convex.
-
 With the optional `projectTasks` experiment on (`runner/src/project-tasks-store.ts`),
 each project's tasks and open questions are kept in `tasks.json` in the runner
 data folder and, with sync on and a backend of API 122 or later, in your Convex
@@ -203,11 +196,13 @@ output cannot renew image work. Rejected oversized output imports no images.
   the framework and five small "Threadbear Helper" apps beside it, copies
   of the GPUI app's own `threadbear-web-helper`, in `Threadbear
   Web.bundle` in a folder named for the build; `profile/`, Chromium's own
-  folder, where the web panels' sign-ins and site storage are kept between
+  folder, where the patch web panels' sign-ins and site storage are kept between
   launches (its cookies aren't locked with a Keychain key, as Chromium
   would otherwise ask the Keychain for one: they're protected by your
   account's file permissions); and
-  `web-runtime.log`, Chromium's warnings. The download goes through
+  `web-runtime.log`, Chromium's warnings. A web link preview from a thread
+  uses its own in-memory browser session, separate from patch panels.
+  The download goes through
   `download/` and is deleted once it's unpacked. When an update to the
   installed app moves the pinned build and an older one was installed
   here, the app downloads the new build by itself (same checks), then
@@ -221,7 +216,7 @@ output cannot renew image work. Rejected oversized output imports no images.
   extra disk on a Mac's own drive) and signs them with it: Chromium's own
   process sandbox reaches only a runtime inside the app's bundle, so the
   app runs that copy with the sandbox on, and the data folder's copy, with
-  it off, only until then. An agent's live page runs only with it on
+  it off, only until then. Live pages and link previews run only with it on
   (`desktop/web/src/mac/host.rs`, `desktop/core/src/web_runtime.rs`
   `InApp`). Removing the `web-runtime` folder uninstalls it; the bundle's
   copy goes at the next update. The pictures it draws of ```` ```mermaid ```` and
@@ -1769,7 +1764,10 @@ only to Slack, when you sign in and when the sign-in renews. The log includes ar
 up to 90 days before pruning. For a connected Gmail account available to Codex, Threadbear
 checks the Codex Gmail profile and compares label names and IDs when a
 Codex session starts. [Sharing across runners](shared-connectors.md)
-requires a separate opt-in on the host and each client. With `sendProvider`
+requires a separate opt-in on the host and each client. A file an agent downloads from
+an email (Gmail's `get_attachment`) waits in `state/downloads` there for up to ten minutes, and is
+deleted as it's fetched or when they're up (or, if that server stopped meanwhile, at the next
+download or the daily tidy). With `sendProvider`
 enabled the client includes the provider name in its signed requests so the
 host can apply its private `config/provider-access.json` rules. The runner
 asks the configured HTTPS host for service status. An explicit `existingHost` in `choices.json`

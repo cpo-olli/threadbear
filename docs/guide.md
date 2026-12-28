@@ -167,7 +167,8 @@ every word of this computer's threads, tool output included, with
 scrubbed of secrets first, and threads in a folder marked private are left
 out. On the main Mac they also search your other computers that share their
 threads (`tb runner archive`), asleep or not, and the answer names each one
-that wasn't searched. None shares until you say so there, with **Share this
+that wasn't searched. A thread started by an email or another tool doesn't get
+`search_threads`. None shares until you say so there, with **Share this
 computer's threads for search** in the same place, and on the main Mac
 (`tb runner archive <runnerId> share on`): that uploads its threads and tool
 output, masked, and never a private folder's. With one computer, leave it off:
@@ -1790,7 +1791,11 @@ and it stays folded everywhere. A project's heading folds for that project.
 Click a file and it opens in the panel, with Back to return to the list
 (code and text open there ready to type in). A link opens in your browser,
 unless you change Default in its right-click menu to open pages in the
-panel. A Tandem project opens in Tandem and an app launches, here and in a reply. Right-click any of them for more,
+panel. Choose Open in Panel for a single link. A new web preview has its
+own sign-ins, which go away when you press Back to return to Highlights.
+If you just installed the web runtime, previews work after Threadbear's
+next update. Until then, use Open in browser.
+A Tandem project opens in Tandem and an app launches, here and in a reply. Right-click any of them for more,
 such as Reveal in Finder, or Remove to take it off the list. You can drag
 files out of Highlights into other apps.
 
@@ -2131,12 +2136,13 @@ its list, priority, tags, due date and kind as the New task box does (a
 new title only for a long one cut short). Set a new hash to turn an old
 key off.
 
-With `"tasks": { "alwaysDue": true }` in runner.json, every unfiled task
-saved with its due date on automatic (from the box or a shortcut) gets a
-date even when your words name none: the soonest sensible day (today or
-tomorrow for a quick message or call, the coming weekend for chores and
-errands), or the coming weekend if the model can't say (Saturday, or Sunday
-when it's Saturday). Ideas stay undated.
+With `"tasks": { "alwaysDue": true }` in runner.json, every task you save
+with its due date on automatic gets a date, including project tasks and
+tasks added by shortcut. Name a day or let Threadbear pick one. It gives
+you eight weeks to revisit an idea, picks today or tomorrow for quick calls
+and uses the coming weekend for chores. If the model can't choose, tasks
+on Ideas still get eight weeks and other tasks get the coming weekend
+(Saturday, or Sunday if today is Saturday).
 
 Open a task to read its changes and comments together. On desktop, each
 entry shows how long ago it happened. Hover over the time for the exact
@@ -2212,19 +2218,6 @@ comment on the task saying what showed it, and nothing else: no thread,
 no inbox item, no question. A subtask with no linked thread, or one whose
 thread is still going, stays open, and when in doubt it stays open. One
 nobody touches for over two weeks folds into the quiet line instead.
-
-With **Ready tasks** on, the desktop librarian checks new messages from
-you and completed replies for conditions in to-do titles. Try “Read the
-notes when I’m on the bus”. Saying you plan to catch a bus is too early.
-Saying you're on it now can bring the task back above the message box.
-A report from a thread can bring work back in **Tasks** without opening
-a conversation. The blue dot leads to **Ready**, with a reason for each
-match. Dismiss leaves the task alone. Done completes it. You can open a
-linked thread or prepare a draft if there isn't one.
-
-This is a best-effort match on words in Threadbear. It can miss a paraphrase.
-The app doesn't know where you are or watch your other apps for these tasks.
-Short-lived suggestions disappear after 30 minutes and others after a week.
 
 With a connected runner, tap **Tasks** at the bottom of the iPhone Inbox
 or choose **Tasks** on the signed-in website. With an internet connection you can save,
