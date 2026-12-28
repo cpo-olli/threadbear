@@ -19,8 +19,14 @@
 // Dec 2026). Starting a new session on purpose gets past the runner's look
 // from any program, `setsid` included: the same-user boundary in
 // SECURITY.md. Even when asked, not for an app that carries a thread's mark
-// (MARK_NAMES in peer.ts), nor a scripted one. An app that already leads a
-// process group can't start a session, and keeps the one it has.
+// (MARK_NAMES in peer.ts), nor a scripted one, nor one whose session is led
+// by a live process with a thread's mark. That's a thread's CLI, which the
+// runner starts in a session it leads, so a thread that opens the menu entry
+// through a helper that takes the marks out and exits still has its app
+// counted as the thread's (Codex's second review). A leader that has gone,
+// as gtk-launch soon does, or has no mark, is no thread's. An app that
+// already leads a process group can't start a session, and keeps the one it
+// has.
 
 /// What the menu entry passes (desktopEntry in scripts/desktop-app.mjs).
 const FLAG: &str = "--own-session";
@@ -50,6 +56,39 @@ fn wanted(
             .all(|k| var(k).is_none_or(|v| v.is_empty()))
 }
 
+/// Whether a process's environment, as /proc/<pid>/environ has it (each
+/// NAME=value ending in a NUL), carries a thread's mark that isn't empty.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(dead_code, reason = "only Linux reads a session leader's environment")
+)]
+fn marked(environ: &[u8]) -> bool {
+    environ.split(|b| *b == 0).any(|entry| {
+        THREAD_MARKS.iter().any(|k| {
+            entry
+                .strip_prefix(k.as_bytes())
+                .and_then(|rest| rest.strip_prefix(b"="))
+                .is_some_and(|value| !value.is_empty())
+        })
+    })
+}
+
+/// Whether this process's session is led by a live process with a thread's
+/// mark. One that has gone has nothing to read; one that's there but can't
+/// be read counts as a thread's, so the app keeps its session.
+#[cfg(target_os = "linux")]
+fn in_a_threads_session() -> bool {
+    // SAFETY: getsid(0) only reads this process's session id.
+    let leader = unsafe { libc::getsid(0) };
+    if leader <= 1 || u32::try_from(leader).ok() == Some(std::process::id()) {
+        return false;
+    }
+    match std::fs::read(format!("/proc/{leader}/environ")) {
+        Ok(environ) => marked(&environ),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Leads a new session when `wanted` says so. Once, early in `main`, after
 /// the helper launches that exit (svg_worker.rs), so those stay in the
 /// app's session.
@@ -64,6 +103,10 @@ pub(crate) fn lead() {
     }
     #[cfg(target_os = "linux")]
     {
+        if in_a_threads_session() {
+            threadbear_client::log::write("app", "stays in the thread's session it started in");
+            return;
+        }
         // SAFETY: setsid takes no arguments and changes only this process's
         // session and process group. It fails, changing nothing, when the
         // process already leads a group.
@@ -81,7 +124,7 @@ pub(crate) fn lead() {
 
 #[cfg(test)]
 mod tests {
-    use super::wanted;
+    use super::{marked, wanted};
     use std::ffi::OsString;
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -139,5 +182,23 @@ mod tests {
     #[test]
     fn a_scripted_app_stays_where_it_was_started() {
         assert!(!wanted(true, true, true, env(&[])));
+    }
+
+    #[test]
+    fn a_threads_cli_leading_the_session_is_marked() {
+        assert!(marked(
+            b"HOME=/home/someone\0THREADBEAR_THREAD_KEY=abc\0PATH=/usr/bin\0"
+        ));
+        assert!(marked(b"THREADBARE_THREAD_ID=t1"));
+    }
+
+    #[test]
+    fn a_launcher_leading_the_session_is_not() {
+        assert!(!marked(b"HOME=/home/someone\0WAYLAND_DISPLAY=wayland-1\0"));
+        assert!(!marked(b""));
+        assert!(!marked(b"THREADBEAR_THREAD_ID=\0"));
+        assert!(!marked(
+            b"THREADBEAR_THREAD_KEYS=abc\0XTHREADBEAR_THREAD_ID=abc\0"
+        ));
     }
 }
