@@ -75,10 +75,13 @@ export function appPlaces({ platform = process.platform, env = process.env, home
 
 // The apps menu's entry. Exec has quoting of its own: inside double quotes,
 // " ` $ and \ take a backslash, which the file's own strings then double,
-// and % is a field code unless it's doubled.
+// and % is a field code unless it's doubled. --own-session: the app leads a
+// session of its own, as the launcher that starts it may lead the one it's
+// in and then exit, and the runner refuses a client whose session leader
+// has gone (desktop/gpui/src/own_session.rs).
 export function desktopEntry({ exe, icon }) {
   const quoted = `"${exe.replace(/["`$\\]/g, '\\$&').replace(/\\/g, '\\\\').replace(/%/g, '%%')}"`;
-  return ['[Desktop Entry]', 'Type=Application', 'Name=Threadbear', 'Comment=Run your coding agents in threads', `Exec=${quoted}`, `Icon=${icon}`, 'Terminal=false', 'Categories=Development;', 'StartupWMClass=threadbear', ''].join('\n');
+  return ['[Desktop Entry]', 'Type=Application', 'Name=Threadbear', 'Comment=Run your coding agents in threads', `Exec=${quoted} --own-session`, `Icon=${icon}`, 'Terminal=false', 'Categories=Development;', 'StartupWMClass=threadbear', ''].join('\n');
 }
 
 // Puts a program in place. One that's running can't be written over (Windows
