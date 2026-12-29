@@ -122,6 +122,7 @@ export const THREAD_METHODS = new Set([
   'threads.commands',
   'threads.contextUsage',
   'threads.explain',
+  'threads.regenerateTitle',
   'threads.hibernateWhen',
   'threads.keepWaiting',
   'threads.removeHighlight',
@@ -200,8 +201,6 @@ export type RpcServerOptions = {
   // Other runners' threads, through the backend (relay.ts). Without it, or
   // for a thread it doesn't own, they're unknown here as before.
   relay?: RelayHandler;
-  // threads.create with a serviceId: a thread on a virtual runner (virtual-runners.ts).
-  virtualStart?: (params: Record<string, unknown>) => Promise<unknown>;
   // threads.create with `cloud`: the thread held here until it's on Cloud (cloud-starts.ts).
   cloudStart?: () => CloudStart;
   // Whether this runner knows of a move under way for another runner's
@@ -823,7 +822,7 @@ export class RpcServer {
   private dispatch(conn: Conn, method: string, p: Record<string, unknown>): unknown {
     const r = this.opts.runner;
     if (method === 'threads.create' || method === 'threads.send') {
-      const local = p.runnerId == null && p.serviceId === undefined && !p.notOwner && !p.startedBy && !p.origin && !p.sender;
+      const local = p.runnerId == null && !p.notOwner && !p.startedBy && !p.origin && !p.sender;
       if (p.fastOnce !== undefined && (!local || (p.fastOnce !== 'claude' && p.fastOnce !== 'codex'))) {
         throw bad('Send fast once needs a local message from the user and a supported provider.');
       }
@@ -928,13 +927,7 @@ export class RpcServer {
         return remote.search(query, limit ?? 50).then((more) => ({ threads: mergeSummaries(local, more).slice(0, limit ?? 50) }));
       }
       case 'threads.create': {
-        if (p.cloud !== undefined && (p.cloud !== true || p.runnerId !== undefined || p.serviceId !== undefined || p.startedBy !== undefined)) throw bad('cloud: true goes without runnerId, serviceId and startedBy');
-        // On a virtual runner (docs/protocol/keys.md, Virtual runners, "Starting from the Mac").
-        if (p.serviceId !== undefined) {
-          if (typeof p.serviceId !== 'string' || !p.serviceId) throw bad('serviceId must be a virtual runner\'s id');
-          if (!this.opts.virtualStart) throw bad("This runner can't start threads on a virtual runner.");
-          return this.opts.virtualStart(p);
-        }
+        if (p.cloud !== undefined && (p.cloud !== true || p.runnerId !== undefined || p.startedBy !== undefined)) throw bad('cloud: true goes without runnerId and startedBy');
         // On Cloud (docs/protocol/cloud-start.md): made here as any other, and held.
         let cloudStart: CloudStart | undefined;
         if (p.cloud !== undefined) {
@@ -1144,6 +1137,8 @@ export class RpcServer {
         return r.markSeen(reqString(p, 'threadId'), reqNumber(p, 'seq'));
       case 'threads.highlights':
         return r.highlights(reqString(p, 'threadId'));
+      case 'threads.regenerateTitle':
+        return r.regenerateTitle(reqString(p, 'threadId'));
       case 'threads.explain': {
         const selection = reqString(p, 'selection');
         if (!selection.trim()) throw bad('selection is empty');
@@ -1179,10 +1174,12 @@ export class RpcServer {
       case 'threads.showPanel':
         return r.showPanel(reqString(p, 'threadId'), { panel: reqString(p, 'panel'), ...(p.reload === true ? { reload: true } : {}) }).then(result => ({ available: true, ...result }));
       case 'threads.share': {
-        const access = reqString(p, 'access');
-        if (access !== 'off' && access !== 'link') throw bad('access is "off" or "link"');
+        // Left out with `pictures`: only that changes.
+        const access = p.access === undefined && typeof p.pictures === 'boolean' ? undefined : reqString(p, 'access');
+        if (access !== undefined && access !== 'off' && access !== 'link') throw bad('access is "off" or "link"');
         if (p.newLink !== undefined && typeof p.newLink !== 'boolean') throw bad('newLink must be a boolean');
-        return r.share(reqString(p, 'threadId'), { access: access as ShareAccess, ...(p.newLink ? { newLink: true } : {}) });
+        if (p.pictures !== undefined && typeof p.pictures !== 'boolean') throw bad('pictures must be a boolean');
+        return r.share(reqString(p, 'threadId'), { ...(access === undefined ? {} : { access: access as ShareAccess }), ...(p.newLink ? { newLink: true } : {}), ...(p.pictures === undefined ? {} : { pictures: p.pictures }) });
       }
       // The Done card's "Start it in a new thread" (connection.md): a thread
       // another runner has is passed on above; a draining runner's is refused

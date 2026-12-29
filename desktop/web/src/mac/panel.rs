@@ -28,8 +28,9 @@
     reason = "cef's wrap_client! makes PreviewClient::new take every handler, nine of them"
 )]
 use super::host::{
-    tb_view_has_keyboard, tb_view_input_count, tb_view_note_input, tb_view_picture_size,
-    tb_view_remove, tb_view_set_frame, tb_view_set_hidden, tb_view_set_parent, tb_view_watch_input,
+    tb_view_has_keyboard, tb_view_input_count, tb_view_last_input_was_click, tb_view_note_input,
+    tb_view_picture_size, tb_view_remove, tb_view_set_frame, tb_view_set_hidden,
+    tb_view_set_parent, tb_view_watch_input,
 };
 use crate::panel_rules::{
     browse, grants, popup, site, Browse, Event, Kind, LeaveGate, Popup, LOOPBACK_NETWORK,
@@ -110,19 +111,37 @@ impl Shared {
     /// A page for the browser, one for each click and at most one a second
     /// from this panel; any more are dropped without a word (`LeaveGate`).
     fn leave(&self, url: String) {
+        if self.gate_allows(|gate, inputs| gate.allow(std::time::Instant::now(), inputs)) {
+            self.send(Event::Leave(url));
+        }
+    }
+
+    /// A local page's link, for the app to ask about: only while a click (or
+    /// Return) in the page is the last thing the person did. Typing gives a
+    /// script leave to open a window too, and one can hold a click back till
+    /// they're typing somewhere else, so the question would come up under
+    /// their fingers (Codex's and Gemini's reviews, 28 Dec).
+    fn ask(&self, url: String) {
+        // SAFETY: as in `gate_allows`; the shim returns false for null.
+        let clicked = unsafe {
+            tb_view_last_input_was_click(self.view.load(Ordering::Acquire) as *mut c_void)
+        };
+        if clicked && self.gate_allows(|gate, inputs| gate.allow_question(inputs)) {
+            self.send(Event::Ask(url));
+        }
+    }
+
+    /// What the gate says, given the clicks and keys in the page so far.
+    fn gate_allows(&self, allow: impl FnOnce(&mut LeaveGate, u64) -> bool) -> bool {
         // SAFETY: the address is 0 until open stores the page's NSView, and
         // the shim returns 0 for null. Handlers run on Chromium's UI thread,
         // the main thread here. It relies on no handler running after the
         // PanelPage's drop removes the view, as the address isn't cleared.
         let inputs =
             unsafe { tb_view_input_count(self.view.load(Ordering::Acquire) as *mut c_void) };
-        let allowed = self
-            .gate
+        self.gate
             .lock()
-            .is_ok_and(|mut gate| gate.allow(std::time::Instant::now(), inputs));
-        if allowed {
-            self.send(Event::Leave(url));
-        }
+            .is_ok_and(|mut gate| allow(&mut gate, inputs))
     }
 
     pub(crate) fn fail_calls(&self, why: &str) {
@@ -223,12 +242,19 @@ fn settings_and_client(kind: &Kind, shared: &Arc<Shared>) -> (BrowserSettings, C
                 databases_deprecated: State::DISABLED,
                 ..Default::default()
             };
+            let on_link: super::preview::OnLink = {
+                let shared = shared.clone();
+                Arc::new(move |url| shared.ask(url))
+            };
             let client = PreviewClient::new(
-                super::preview::PreviewRequests::new(preview.clone()),
-                super::preview::PreviewLife::new({
-                    let shared = shared.clone();
-                    std::sync::Arc::new(move |why: &str| shared.fail_calls(why))
-                }),
+                super::preview::PreviewRequests::new(preview.clone(), on_link.clone()),
+                super::preview::PreviewLife::new(
+                    {
+                        let shared = shared.clone();
+                        std::sync::Arc::new(move |why: &str| shared.fail_calls(why))
+                    },
+                    on_link,
+                ),
                 PanelLoads::new(shared.clone()),
                 PanelDisplay::new(shared.clone()),
                 super::sealed::NoMenu::new(),
@@ -726,6 +752,13 @@ impl PanelPage {
         // ignores), kept alive by its parent until drop removes it; PanelPage
         // isn't Send, so this is on the main thread.
         unsafe { tb_view_input_count(self.view) }
+    }
+
+    /// Whether a click (or Return) in the page is still the last thing the
+    /// person did, for the app to check again as it's about to ask.
+    pub fn last_input_was_click(&self) -> bool {
+        // SAFETY: as in `input_count`.
+        unsafe { tb_view_last_input_was_click(self.view) }
     }
 
     /// A scripted app's stand-in for a person's click in the page: the

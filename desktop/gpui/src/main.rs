@@ -46,6 +46,7 @@ mod composer;
 mod composer_account;
 mod composer_answers;
 mod composer_card;
+mod composer_carry;
 mod composer_chips;
 mod composer_context;
 mod composer_drafts;
@@ -65,6 +66,7 @@ mod ding;
 mod draft_boxes;
 mod drafts;
 mod due_calendar;
+mod elsewhere;
 mod emoji_palette;
 mod explain_pane;
 mod far_rows;
@@ -93,6 +95,7 @@ mod icons;
 mod inbox_priority;
 mod inbox_tasks;
 mod input_probe;
+mod inside_threads;
 mod installed;
 mod key_hints;
 mod left_bar;
@@ -192,7 +195,6 @@ mod thread_map;
 mod thread_palette;
 mod thread_panels;
 mod tips;
-mod token_card;
 mod tour;
 mod tour_media;
 mod unsent;
@@ -423,6 +425,9 @@ fn main() {
     // goes on gets a pasteboard of its own, before the platform reads it
     // (scripted.rs).
     scripted::guard();
+    // Opened by an agent: started again as the user's, before it connects or
+    // starts anything that would inherit the thread's id (app_update.rs).
+    app_update::restart_without_thread_identity();
     // A build staged while the app last ran, put in place and the new app
     // opened once this one's gone: before anything else (app_update.rs).
     // Not the new copy of a handover: the old one put it in place already,

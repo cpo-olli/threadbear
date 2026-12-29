@@ -92,9 +92,6 @@ export type Config = {
   // Where accounts are discovered. Tests can narrow these.
   claudeMainDir: string;
   claudeMainJson: string;
-  // Box mode (box-mode.ts): claude-main's email as the boot exchange gave
-  // it, as a setup-token login writes no oauthAccount to .claude.json.
-  claudeMainEmail?: string;
   tokenStatsAccountsDir: string;
   // <data dir>/accounts: more logins for anyone without Token Stats (the
   // guide's "Adding another login"), claude-N and codex-N as there.
@@ -781,6 +778,7 @@ export const paths = {
   panels: (home: string, id: string) => path.join(home, 'threads', id, 'panels'),
   inbox: (home: string) => path.join(home, 'inbox'),
   run: (home: string) => path.join(home, 'run'),
+  spareRoom: (home: string) => path.join(home, 'spare-room'),
 };
 
 // Creates the data dir layout and the bearer token (0600) if missing.
