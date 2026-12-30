@@ -30,6 +30,17 @@ Feature: A plugin's panel that's in no thread
     Then the app-wide panel "Server health" is closed
 
   @plugins.panels @plugins @plugin-app-panels
+  Scenario: Clicked while the panels are hidden, it's shown rather than closed
+    When I open the thread "Add dark mode to the dashboard"
+    And I click "Server health" in the right rail
+    Then the app-wide panel "Server health" shows "api | web | docs | mail"
+    When I click "Hide Panels" in the right rail
+    Then the right rail has a "Show Panels" button
+    When I click "Server health" in the right rail
+    Then the right rail has a "Hide Panels" button
+    And the app-wide panel "Server health" shows "api | web | docs | mail"
+
+  @plugins.panels @plugins @plugin-app-panels
   Scenario: It stays as it is from one thread to another, and isn't read again for it
     When I open the thread "Add dark mode to the dashboard"
     And I click "Server health" in the right rail
