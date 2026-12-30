@@ -170,7 +170,7 @@ impl Threadbear {
 
     /// Its button on the rail: closed if it's showing, else brought up.
     pub(crate) fn click_app_panel(&mut self, key: &str, cx: &mut Context<Self>) {
-        if self.dock.read(cx).is_showing(key) {
+        if self.is_panel_showing(key, cx) {
             self.dock.update(cx, |m, cx| m.close(key, cx));
         } else {
             self.open_app_panel(key, cx);
@@ -310,7 +310,7 @@ impl Threadbear {
                 "tip": p.tip(),
                 "badge": p.badge,
                 "open": dock.layout().contains(&p.key),
-                "showing": dock.is_showing(&p.key),
+                "showing": self.is_panel_showing(&p.key, cx),
                 "shows": shows,
                 "says": says,
                 "line": line,
