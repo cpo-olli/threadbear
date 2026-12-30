@@ -1015,7 +1015,7 @@ async function main(): Promise<void> {
   });
   pluginSections = new PluginSections({ plugins: agentPlugins, engine: pluginEngine, signIns: pluginSignIns, home: cfg.home, log });
   pluginServers = new PluginServers({ home: cfg.home, log, changed: (top) => runner.rereadPluginServer(top) });
-  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, signIns: pluginSignIns, log, changed: (cwd) => runner.rereadPluginPanels(cwd) });
+  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, signIns: pluginSignIns, log, changed: (cwd, threadId) => runner.rereadPluginPanels(cwd, threadId) });
   // Threads an older runner is still finishing count too: their folders, and an agent of theirs that asks first.
   const elsewhereNow = () => peers.summaries(['inbox', 'snoozed']);
   pluginAppPanels = runner.appPanels = new PluginAppPanels({

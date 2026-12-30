@@ -458,7 +458,8 @@ job, so it's never spent, and the agent hears nothing of it. A press reads that 
 again (its badge, its summary and whether it's there, which is what starts the YouTube
 page's server) and then shows it, without waiting for anything else the thread shows (on
 a busy runner that wait once kept the panel away for 13 minutes, 23 Nov 2026). It's then
-read as often as the folder's own threads read it.
+read as often as the folder's own threads read it. A count its own server says (`server.badge` in
+[plugins.md](plugins.md)) isn't among them: such a page has none here.
 
 The plugin's own rules hold ("Where it's on" in [plugins.md](plugins.md)): what it reads runs
 in that folder, only once **Start** has been pressed there and only in a thread with Full

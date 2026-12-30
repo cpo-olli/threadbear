@@ -9,13 +9,14 @@ import type { Logger } from './log.ts';
 import { realpath, repoTop } from './module-scan.ts';
 import { badgeCount, isInside, panelItem, projectRoots, summaryText, type CommandOutcome, type PanelRender } from './patches.ts';
 import { isLocalPath } from './platform.ts';
+import { PluginCounts } from './plugin-counts.ts';
 import { PluginReadError, type EngineAsk, type PluginEngine } from './plugin-engine.ts';
 import { siteAnswer, type SiteKeys, type SiteSend } from './plugin-fetch.ts';
 import { gitAnswer, runWords } from './plugin-host.ts';
 import type { PluginServers, RunningServer, ServerOf } from './plugin-servers.ts';
 import { mainProject, projectHas, repoCheckouts, whereFinder } from './plugin-projects.ts';
 import type { PluginSignIns } from './plugin-sign-ins.ts';
-import { checkWaits, commandLine, LIVE_MIN_MS, namesOwnFile, PLUGIN_FEATURES, portIsRead, readsWait, runsByItself, serverLine, shownLine, sitesOf, type PluginContribution } from './plugin-ui.ts';
+import { checkWaits, commandLine, countAddress, LIVE_MIN_MS, namesOwnFile, PLUGIN_FEATURES, portIsRead, readsWait, runsByItself, serverLine, shownLine, sitesOf, type PluginContribution } from './plugin-ui.ts';
 import type { Action, HookTell, Panel, PanelItem } from './protocol.ts';
 import { untrustedGit } from './safe-git.ts';
 import { pathMatch } from './plugin-words.ts';
@@ -52,12 +53,14 @@ export type PluginThread = {
   folders?: string[];
   /** In the inbox: live panels are read by themselves. */
   live: boolean;
+  /** Whether it's still there, with the same folders: asked again as what waited its turn is about to go. */
+  still?: () => boolean;
   /** Whether its agent has Full access now, asked again as each command is about to run: below it, none of a plugin's runs here by itself. */
   full: () => boolean;
   /** The afterTurns waiting for a press, by id, as they were when the turn set them off. */
   waiting?: ReadonlyMap<string, PluginCheck>;
 };
-type InThread = Omit<PluginThread, 'live' | 'full'>;
+type InThread = Omit<PluginThread, 'live' | 'full' | 'still'>;
 /** A plugin's afterTurn, as it runs in one thread's checkout. */
 export type PluginCheck = { id: string; title: string; patch: string; plugin: string; command: string; edited?: string[]; tell: HookTell; cwd: string };
 // One thing a plugin gives a thread, and the folder it works in: the thread's
@@ -78,14 +81,14 @@ export type PluginPanelsDeps = {
   plugins: { activeUi(): ActivePluginUi[]; stillOn(id: string, digest: string, cwd: string): boolean; startedIn(id: string, cwd: string): boolean; canStartIn(cwd: string): boolean; startIn(id: string, digest: string, cwd: string): boolean; noteRead(id: string, problem: string | undefined, contribution: string): void };
   engine: Pick<PluginEngine, 'read' | 'stop'>;
   /** What a panel with a server has started. Without it, none of those are given. */
-  servers?: Pick<PluginServers, 'port' | 'start' | 'stop' | 'sweep'>;
+  servers?: Pick<PluginServers, 'port' | 'runId' | 'saysNew' | 'start' | 'stop' | 'sweep'>;
   /** The accounts of yours their scripts can use. Without it, none is signed in to. */
   signIns?: Pick<PluginSignIns, 'keys' | 'of'>;
   /** What asks a site, once it may be: a test's own. */
   send?: SiteSend;
   log: Logger;
-  /** What a live read changed shows in this folder's threads. */
-  changed: (cwd: string) => void;
+  /** What a live read changed shows in this folder's threads, or only in the one it names. */
+  changed: (cwd: string, threadId?: string) => void;
   now?: () => number;
   platform?: NodeJS.Platform;
 };
@@ -129,9 +132,11 @@ export class PluginPanels {
   // The folders whose live reads are waiting for one of those to end.
   private held = new Set<string>();
   private buttons = new Map<string, { is: string; since: number }>();
+  private readonly counts: PluginCounts;
 
   constructor(deps: PluginPanelsDeps) {
     this.deps = deps;
+    this.counts = new PluginCounts(deps.log, () => this.now());
   }
 
   private now(): number {
@@ -226,6 +231,10 @@ export class PluginPanels {
         if (!this.deps.servers) continue;
         const page = this.page(plugin, c, at, had);
         const up = page !== undefined;
+        if (up && c.countAt !== undefined) {
+          live = true;
+          Object.assign(page, this.count(plugin, c, at));
+        }
         this.noteButton(plugin, c, at);
         this.noteSwap(plugin, c, cwd, up);
         if (page) panels.push(page);
@@ -252,6 +261,22 @@ export class PluginPanels {
     if (!portIsRead(url)) return { ...panel, url };
     const port = c.server ? this.deps.servers?.port(serverOf(plugin, c, t.cwd), c.run!) : had?.port;
     return port === undefined ? undefined : { ...panel, url: url.replace('{port}', String(port)) };
+  }
+
+  // What a panel's own server says its count is. It was started by a press and
+  // the page asks it things too, so it's asked whatever access the thread has.
+  private count(plugin: ActivePluginUi, c: PluginContribution, t: PluginThread): Pick<PanelAnswer, 'badge' | 'summary'> {
+    const at = c.countAt!.replaceAll('{threadId}', encodeURIComponent(t.id));
+    const of = serverOf(plugin, c, t.cwd);
+    // What one run of it said is no part of the next's.
+    const run = this.deps.servers?.runId(of, c.run!);
+    const address = () => {
+      if (t.still?.() === false || this.deps.servers?.runId(of, c.run!) !== run || !this.deps.plugins.stillOn(plugin.id, plugin.digest, t.cwd)) return undefined;
+      const port = this.deps.servers?.port(of, c.run!);
+      return port === undefined ? undefined : countAddress(c.url!, at).replace('{port}', String(port));
+    };
+    const key = JSON.stringify([plugin.id, plugin.digest, c.id, of.cwd, run, at]);
+    return this.counts.get({ key, address, changed: () => (c.countAt!.includes('{threadId}') ? this.deps.changed(t.cwd, t.id) : this.deps.servers?.saysNew(of)), read: (v) => readAnswer({ ...answerOf(v), items: [] }, [], undefined) }, t.live);
   }
 
   /** The panels a folder's threads have from plugins, for a panel button to name one: whatever they show just now. */

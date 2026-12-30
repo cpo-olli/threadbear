@@ -57,7 +57,7 @@ type Server = Kept & {
 export type PluginServersDeps = {
   home: string;
   log: Logger;
-  /** One came up or went: its checkout's threads have a panel more or less. */
+  /** One came up or went, or says another count: its checkout's threads, in whichever folder of it, are looked at again. */
   changed: (cwd: string) => void;
   upWithinMs?: number;
   graceMs?: number;
@@ -83,8 +83,23 @@ export class PluginServers {
 
   /** The port it's answering on, if it's up and these words started it: not the ones its panel had before an update. */
   port(of: ServerOf, words: string[]): number | undefined {
+    return this.answering(of, words)?.port;
+  }
+
+  /** Which run of it that is: started again, it's another, and may be for another thread's work in the same folder. */
+  runId(of: ServerOf, words: string[]): string | undefined {
+    const s = this.answering(of, words);
+    return s && `${s.pid} ${s.startedAt}`;
+  }
+
+  /** It says something else for all of its checkout. */
+  saysNew(of: ServerOf): void {
+    this.deps.changed(of.cwd);
+  }
+
+  private answering(of: ServerOf, words: string[]): Server | undefined {
     const s = this.live(of);
-    return s?.up && !s.ending && sameWords(s.words, words) ? s.port : undefined;
+    return s?.up && !s.ending && sameWords(s.words, words) ? s : undefined;
   }
 
   running(): ServerOf[] {
