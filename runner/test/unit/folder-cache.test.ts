@@ -56,8 +56,8 @@ test('many threads in a few folders: one shared cache lists each folder once and
   fs.mkdirSync(path.join(app, 'convex'), { recursive: true });
   fs.writeFileSync(path.join(app, 'package.json'), '{}');
   fs.writeFileSync(path.join(app, '.env.local'), 'CONVEX_DEPLOYMENT=dev:happy-otter-123\n');
-  fs.mkdirSync(path.join(app, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(app, '.threadbear/patches/go.mjs'), 'export default { actions: [{ title: "Go", run: "true" }] };');
+  fs.mkdirSync(path.join(app, '.threadbear'), { recursive: true });
+  fs.writeFileSync(path.join(app, '.threadbear/worktree.json'), '{ "check": "true" }');
   const shared = new FolderCache(10_000, () => 0);
   const listed: string[] = [];
   const realReaddir = fs.promises.readdir;
@@ -73,7 +73,7 @@ test('many threads in a few folders: one shared cache lists each folder once and
   }) as typeof fs.readdirSync;
   let sets: Awaited<ReturnType<typeof loadPatchSet>>[];
   try {
-    sets = await Promise.all(Array.from({ length: 20 }, () => loadPatchSet(app, home, new Map(), [], [], shared)));
+    sets = await Promise.all(Array.from({ length: 20 }, () => loadPatchSet(app, home, [], shared)));
   } finally {
     fs.promises.readdir = realReaddir;
     fs.readdirSync = realReaddirSync;
@@ -81,7 +81,7 @@ test('many threads in a few folders: one shared cache lists each folder once and
   assert.deepEqual(listed.filter((l) => l.startsWith('sync ')), [], 'warm read everything the walk asked for');
   assert.equal(new Set(listed).size, listed.length, `each folder once: ${listed.join(', ')}`);
   const fresh = await loadPatchSet(app, home);
-  assert.deepEqual(fresh.actions.map((a) => a.id), ['go.go']);
+  assert.deepEqual(fresh.patches.map((p) => p.id).sort(), ['convex', 'worktree-setup']);
   for (const set of sets) assert.deepEqual(set, fresh);
   assert.deepEqual(projectPanels(app, home, [], shared), fresh.panels);
 });

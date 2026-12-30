@@ -1,6 +1,5 @@
 // A repo's own worktree settings, `.threadbear/worktree.json`: what gives a
-// thread its worktree without a patch, and that trust holds it as it does a
-// patch file (docs/protocol/trust.md).
+// thread its worktree, and how trust holds it (docs/protocol/trust.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -10,16 +9,15 @@ import { execFileSync } from 'node:child_process';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
 import { SHELL } from '../helpers/platform.ts';
 import { checkSummary } from '../helpers/protocol-check.ts';
-import { findWorktreePatch, loadPatchSet, projectPatchFiles, readWorktreePatch } from '../../src/patches.ts';
-import { folderKey, PatchTrust, patchHash } from '../../src/patch-trust.ts';
+import { findWorktreePatch, loadPatchSet, readWorktreePatch } from '../../src/patches.ts';
+import { cardHash, folderKey, PatchTrust, patchHash } from '../../src/patch-trust.ts';
 import { readWorktreeJsonBytes } from '../../src/worktree-json.ts';
-import { PATCH, commit, notes, sh, teardowns, until, write } from '../helpers/worktrees-harness.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { commit, notes, sh, teardowns, until, write, WT_JSON as JSON_AT, wtJson as setting } from '../helpers/worktrees-harness.ts';
 
-const JSON_AT = '.threadbear/worktree.json';
 const sha = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const setting = (folder: string) => path.join(folder, JSON_AT);
 
-// A repo with scripts that say where they ran, and no patches.
+// A repo with scripts that say where they ran.
 function repoWith(worktree: object, scripts: Record<string, string> = { 'setup.sh': '#!/bin/sh\ntouch .setup-ran\n' }): { root: string; main: string } {
   const root = fs.realpathSync(tmpDir('tb-wtj-'));
   const main = path.join(root, 'proj');
@@ -32,16 +30,16 @@ function repoWith(worktree: object, scripts: Record<string, string> = { 'setup.s
   return { root, main };
 }
 
-const load = (cwd: string, home: string, trust: PatchTrust) => loadPatchSet(cwd, home, new Map(), [], [], undefined, trust);
+const load = (cwd: string, home: string, trust: PatchTrust) => loadPatchSet(cwd, home, [], undefined, trust);
+const find = (cwd: string, home: string, trust: PatchTrust) => findWorktreePatch(cwd, home, undefined, trust);
 
-test('worktree.json gives a worktree as a patch does: the nearest folder first, before a patch beside it, never home\'s', async () => {
+test('worktree.json gives a worktree: the nearest folder\'s first, never home\'s, nor one an old patch file asks for', async () => {
   const home = fs.realpathSync(tmpDir());
   write(home, {
     [JSON_AT]: '{ "setup": "from home" }',
     [`dev/repo/${JSON_AT}`]: '{ "setup": "./s.sh", "check": "./check.sh --quick", "keep": ["target"], "later": 1 }',
-    'dev/repo/.threadbear/patches/a.ts': PATCH(`{ setup: "patch" }`),
-    'dev/repo/pkg/.threadbear/patches/inner.ts': PATCH(`{ check: "inner" }`),
-    'dev/plain/x.txt': '',
+    [`dev/repo/pkg/${JSON_AT}`]: '{ "check": "inner" }',
+    'dev/plain/.threadbear/patches/a.ts': 'export default { worktree: { setup: "patch" } };\n',
   });
   const repo = path.join(home, 'dev/repo');
   assert.deepEqual(await findWorktreePatch(repo, home), { setup: './s.sh', check: './check.sh --quick', keep: ['target'], patch: 'worktree-setup', file: setting(repo), folder: repo });
@@ -52,8 +50,9 @@ test('worktree.json gives a worktree as a patch does: the nearest folder first, 
 
 test('a malformed one is its own error, and the next is looked at', async () => {
   const home = fs.realpathSync(tmpDir());
-  const repo = path.join(home, 'repo');
-  write(repo, { '.threadbear/patches/a.ts': PATCH(`{ setup: "patch" }`) });
+  const outer = path.join(home, 'repo');
+  const repo = path.join(outer, 'pkg');
+  write(outer, { [JSON_AT]: '{ "setup": "outer" }' });
   for (const [text, error] of [
     ['{ "setup": ', /^worktree\.json isn't JSON/],
     ['[]', /^worktree\.json should be an object/],
@@ -64,61 +63,77 @@ test('a malformed one is its own error, and the next is looked at', async () => 
     write(repo, { [JSON_AT]: text });
     const read = await readWorktreePatch(setting(repo));
     assert.match(read && 'error' in read ? read.error : '', error);
-    assert.equal((await findWorktreePatch(repo, home))?.setup, 'patch');
+    assert.equal((await findWorktreePatch(repo, home))?.setup, 'outer');
   }
 });
 
-test('it waits for a yes like a patch, its own: a patch\'s yes leaves its script waiting', async () => {
+test('it waits for your yes, to what its card showed, and asks again when a script it runs changes', async () => {
   const { root, main } = repoWith({ setup: './setup.sh', check: './setup.sh' });
-  write(main, { '.threadbear/patches/tools.ts': `export default { actions: [{ title: 'Hi', run: 'true' }] };` });
   const trust = new PatchTrust();
-  const waiting = (await load(main, root, trust)).patches;
-  assert.deepEqual(waiting.map((p) => [p.id, p.untrusted]), [['tools', 'new'], ['worktree-setup', 'new']]);
-  assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
-  assert.equal(trust.trust(setting(main), waiting[0].hash!), false, "not with another file's card");
-
-  assert.equal(trust.trust(waiting[0].file!, waiting[0].hash!), true);
-  const [tools, still] = (await load(main, root, trust)).patches;
-  assert.deepEqual([tools.untrusted, still.untrusted, still.changes], [undefined, 'new', undefined]);
-  assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
-  assert.equal(trust.trust(setting(main), still.hash!), true);
-  const found = await findWorktreePatch(main, root, new Map(), undefined, trust);
+  const [waiting] = (await load(main, root, trust)).patches;
+  assert.deepEqual([waiting.id, waiting.untrusted, waiting.changes], ['worktree-setup', 'new', undefined]);
+  assert.equal(await find(main, root, trust), undefined);
+  const other = repoWith({ setup: './setup.sh', check: 'true' });
+  assert.equal(trust.trust(setting(main), (await load(other.main, other.root, trust)).patches[0].hash!), false, "not with another repo's card");
+  assert.equal(trust.trust(setting(main), waiting.hash!), true);
+  const found = await find(main, root, trust);
   assert.ok(found?.setupRun?.endsWith(`'${path.join(main, 'setup.sh')}'`), 'the script that was approved, by its whole path');
 
   // A pull that changes the script asks again.
   write(main, { 'setup.sh': '#!/bin/sh\ntouch .other-ran\n' });
   const after = (await load(main, root, trust)).patches.find((p) => p.id === 'worktree-setup');
   assert.equal(after?.untrusted, 'changed');
-  assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
+  assert.equal(await find(main, root, trust), undefined);
   assert.equal(trust.trust(setting(main), after!.hash!), true);
-  assert.ok(await findWorktreePatch(main, root, new Map(), undefined, trust));
+  assert.ok(await find(main, root, trust));
 });
 
 test('a trusted repo that gains one naming a script nobody approved waits', async () => {
   const { root, main } = repoWith({ check: 'true' });
   const trust = new PatchTrust();
-  trust.trustCurrent([setting(main)]);
-  assert.ok(await findWorktreePatch(main, root, new Map(), undefined, trust));
+  trustNow(trust, setting(main));
+  assert.ok(await find(main, root, trust));
   write(main, { [JSON_AT]: '{ "setup": "./new.sh" }', 'new.sh': '#!/bin/sh\necho hi\n' });
   assert.equal((await load(main, root, trust)).patches[0].untrusted, 'changed');
-  assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
+  assert.equal(await find(main, root, trust), undefined);
 });
 
-test('a repo trusted for its patches is asked once about one it gains, even one with nothing outside .threadbear', async () => {
+test('a yes from when a repo was trusted for its patch files is not one to its worktree.json; that yes lasts', async () => {
   const { root, main } = repoWith({}, { '.threadbear/setup.sh': '#!/bin/sh\ntrue\n' });
-  write(main, { '.threadbear/patches/tools.ts': 'export default { actions: [] };' });
   const file = path.join(fs.realpathSync(tmpDir()), 'patch-trust.json');
+  // As a runner from before 29 Dec 2026 kept a repo trusted for a patch file.
+  fs.writeFileSync(file.replace('.json', '-repos.json'), JSON.stringify({ version: 1, repos: { [main]: { at: 1, scripts: {}, dirs: {} } } }));
   const trust = new PatchTrust({ file });
-  trust.trustCurrent([path.join(main, '.threadbear/patches/tools.ts')]);
   for (const text of ['{}', '{ "setup": "./.threadbear/setup.sh" }']) {
     write(main, { [JSON_AT]: text });
-    assert.deepEqual((await load(main, root, trust)).patches.map((p) => p.untrusted), [undefined, 'new'], text);
-    assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
+    assert.deepEqual((await load(main, root, trust)).patches.map((p) => p.untrusted), ['new'], text);
+    assert.equal(await find(main, root, trust), undefined);
   }
-  assert.equal(trust.trust(setting(main), (await load(main, root, trust)).patches[1].hash!), true);
-  // Kept for the next runner, and for later versions, as a patch's is.
+  assert.equal(trust.trust(setting(main), (await load(main, root, trust)).patches[0].hash!), true);
+  // Kept for the next runner, and for later versions.
   write(main, { [JSON_AT]: '{ "setup": "./.threadbear/setup.sh", "keep": ["target"] }' });
-  assert.deepEqual((await findWorktreePatch(main, root, new Map(), undefined, new PatchTrust({ file })))?.keep, ['target']);
+  assert.deepEqual((await find(main, root, new PatchTrust({ file })))?.keep, ['target']);
+});
+
+test("a script approved for a repo's patch files is asked about once its worktree.json runs it", async () => {
+  const { root, main } = repoWith({}, { 'deploy.sh': '#!/bin/sh\necho out it goes\n' });
+  const file = path.join(fs.realpathSync(tmpDir()), 'patch-trust.json');
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(main, 'deploy.sh'))).digest('hex');
+  fs.writeFileSync(file.replace('.json', '-repos.json'), JSON.stringify({ version: 1, repos: { [main]: { at: 1, scripts: { 'deploy.sh': [sha] }, dirs: {} } } }));
+  const trust = new PatchTrust({ file });
+  // Nor may another repo's setup run it by that.
+  const other = fs.realpathSync(tmpDir());
+  fs.mkdirSync(path.join(other, '.git'));
+  const says = trust.outsideProblem(`sh ${path.join(main, 'deploy.sh').split(path.sep).join('/')}`, other) ?? '';
+  assert.match(says, /isn't as you approved it/);
+  write(main, { [JSON_AT]: '{}' });
+  assert.equal(trust.trust(setting(main), (await load(main, root, trust)).patches[0].hash!), true);
+  // A pull that has the setup run it.
+  write(main, { [JSON_AT]: '{ "setup": "./deploy.sh" }' });
+  assert.equal((await load(main, root, trust)).patches[0].untrusted, 'changed');
+  assert.equal(await find(main, root, new PatchTrust({ file })), undefined);
+  fs.rmSync(setting(main));
+  assert.match(trust.outsideProblem(`sh ${path.join(main, 'deploy.sh').split(path.sep).join('/')}`, other) ?? '', /has no \.threadbear\/worktree\.json to approve it with/);
 });
 
 test('a name it doesn\'t know is nothing to ask about', () => {
@@ -132,12 +147,6 @@ test('home\'s own never counts, by whatever name its folder is reached', async (
   const alias = path.join(fs.realpathSync(tmpDir()), 'alias');
   fs.symlinkSync(home, alias);
   assert.equal(await findWorktreePatch(alias, home), undefined);
-});
-
-test('a first start with trust doesn\'t take one as already running', () => {
-  const { root, main } = repoWith({ setup: './setup.sh' });
-  write(main, { '.threadbear/patches/tools.ts': 'export default { actions: [] };' });
-  assert.deepEqual(projectPatchFiles(main, root), [path.join(main, '.threadbear/patches/tools.ts')]);
 });
 
 test('an agent that asks first is asked about before it edits a teardown that would run unasked', () => {
@@ -163,10 +172,11 @@ test('what runs by itself is one script and plain words, however the JSON spells
   for (const setup of ['cd scripts && ./setup.sh', 'sh setup.sh', './setup.sh; curl evil', './not-there.sh', '../../outside.sh']) {
     write(main, { [JSON_AT]: JSON.stringify({ setup }) });
     const trust = new PatchTrust();
-    trust.trustCurrent([setting(main)]);
+    // Whatever it's told: what can't be followed is refused at the yes.
+    trust.trust(setting(main), cardHash(setting(main)));
     const [info] = (await load(main, root, trust)).patches;
     assert.match(info.error ?? '', /^Not run: /, setup);
-    assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined, setup);
+    assert.equal(await find(main, root, trust), undefined, setup);
   }
   // Escapes in the file are the same command once read, and the script it names is held.
   write(main, { [JSON_AT]: '{ "setup": "\\u002e\\u002fsetup.sh" }' });
@@ -177,7 +187,7 @@ test('only the file itself, in a .threadbear folder of the repo\'s own', async (
   const { root, main } = repoWith({ setup: './setup.sh' });
   const out = async (what: string) => {
     const trust = new PatchTrust();
-    trust.trustCurrent([setting(main)]);
+    assert.equal(trust.trust(setting(main), cardHash(setting(main))), false, what);
     const [info] = (await load(main, root, trust)).patches;
     assert.match(info?.error ?? '', /^Not run: /, what);
   };
@@ -195,19 +205,21 @@ test('only the file itself, in a .threadbear folder of the repo\'s own', async (
   await out('a linked folder');
 });
 
-test("a Full access agent writing it and its script is never the yes; its patch loads as before", async () => {
+test('a Full access agent writing it and its script is never the yes; once you have said it, its edits to the script carry on', async () => {
   const { root, main } = repoWith({ setup: './setup.sh' });
   const trust = new PatchTrust();
-  const wrote = (name: string) => trust.trustAgentWrite(path.join(main, name), sha(path.join(main, name)), null, main);
-  assert.deepEqual(['setup.sh', JSON_AT].map(wrote), [[], []]);
-  assert.equal((await load(main, root, trust)).patches[0].untrusted, 'new');
-  write(main, { '.threadbear/patches/tools.ts': 'export default { actions: [] };' });
-  assert.deepEqual(wrote('.threadbear/patches/tools.ts'), [path.join(main, '.threadbear/patches/tools.ts')]);
-  const after = (await load(main, root, trust)).patches;
-  assert.deepEqual(after.map((p) => p.untrusted), [undefined, 'new']);
-  assert.equal(trust.trust(setting(main), after[1].hash!), true);
-  assert.ok(await findWorktreePatch(main, root, new Map(), undefined, trust));
+  const wrote = (name: string, base: string | null = null) => trust.trustAgentWrite(path.join(main, name), sha(path.join(main, name)), base, main);
+  for (const name of ['setup.sh', JSON_AT]) wrote(name);
+  const [waiting] = (await load(main, root, trust)).patches;
+  assert.equal(waiting.untrusted, 'new');
+  assert.equal(trust.trust(setting(main), waiting.hash!), true);
+  assert.ok(await find(main, root, trust));
   assert.equal(folderKey(setting(main)), main);
+  const base = sha(path.join(main, 'setup.sh'));
+  write(main, { 'setup.sh': '#!/bin/sh\ntouch .other-ran\n' });
+  assert.equal(await find(main, root, trust), undefined);
+  wrote('setup.sh', base);
+  assert.ok(await find(main, root, trust));
 });
 
 test('runner: nothing until you trust it, then each new thread gets a worktree, set up and torn down from it', async () => {
@@ -251,7 +263,7 @@ test('a repo trusted before repos were: one put in its folder since waits for a 
   fs.writeFileSync(file, JSON.stringify({ version: 3, folders: { [main]: ['a'.repeat(64)] } }));
   const trust = new PatchTrust({ file });
   assert.equal((await load(main, root, trust)).patches[0].untrusted, 'new');
-  assert.equal(await findWorktreePatch(main, root, new Map(), undefined, trust), undefined);
+  assert.equal(await find(main, root, trust), undefined);
 });
 
 test('read as a plain file of a sensible size, never waited on', { skip: process.platform === 'win32' }, () => {

@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
+import { patiently } from '../helpers/patience.ts';
+import { pluginsFor } from '../helpers/plugins.ts';
 import { checkSummary } from '../helpers/protocol-check.ts';
+import { engineProblem, PluginEngine } from '../../src/plugin-engine.ts';
+import { PLUGIN_NAMESPACE } from '../../src/plugin-ui.ts';
 import { Projects, drainProjectMethods, projectMethods, applyNoteEdits, BRIEF_MAX, NOTES_LONG, type ProjectHost } from '../../src/projects.ts';
 import { projectRouter, type PrimaryLink } from '../../src/handover.ts';
 import { Librarian, librarianMethods, saysNoFit, disclaims, mainCheckout, PICK_CHECKS_PER_LOOK, WAKE_RETRIES, WAKE_HAPPENED_SYSTEM, WAKE_TALK_SYSTEM, WAIT_MET_SYSTEM, SETTLE_MS, CATCH_UP_MS, CATCH_UP_MIN_CHARS, FIRST_MESSAGE_MS, SWEEP_MS, KEYWORDS_SYSTEM, QUESTIONS_SYSTEM, TASKS_FIRST_MS, TASKS_SWEEP_MS, STALE_MS, type LibrarianTasks } from '../../src/librarian.ts';
@@ -513,9 +517,10 @@ test('the brief stays short however many projects there are', () => {
   assert.equal((brief.match(/^## /gm) ?? []).length, 4);
 });
 
-test("a thread in a project gets its folders' patches, and their actions run in that folder", async () => {
+test("a thread in a project gets the plugins that work in its folders, and their buttons run there", { skip: process.platform === 'win32' }, async () => {
   const { h, repo, projects, create } = setup();
-  const app = repo('dev/app', { '.threadbear/patches/tools.ts': `export default { actions: [{ title: "Where", run: "pwd" }] };` });
+  const app = repo('dev/app', { 'tools.md': '' });
+  const id = pluginsFor(h).turnOn('tools', { contributions: [{ id: 'where', kind: 'button', title: 'Where', run: ['pwd'], where: { files: ['tools.md'] } }] });
   const { thread } = create();
   await tick();
   await h.runner.patchesIdle();
@@ -527,35 +532,38 @@ test("a thread in a project gets its folders' patches, and their actions run in 
   await h.runner.patchesIdle();
   const s = h.runner.get(thread.id);
   assert.deepEqual(checkSummary(s), []);
-  assert.deepEqual(s.actions?.map((a) => [a.id, a.folder]), [['tools.where', app]]);
-  const r = await h.runner.runAction(thread.id, 'tools.where');
+  assert.deepEqual(s.actions?.map((a) => [a.id, a.folder]), [[`plugin.${id}.where`, app]]);
+  const r = await h.runner.runAction(thread.id, `plugin.${id}.where`);
   assert.equal(r.ok, true);
   const run = h.events(thread.id).find((e) => e.type === 'action.run');
   assert.equal(run.text.trim(), fs.realpathSync(app));
 });
 
-test("a patch's when sees the thread's projects and title: joining a project with no folders, or a rename, reads it again", async () => {
-  const { h, misc, projects, create } = setup();
-  fs.mkdirSync(path.join(misc, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(misc, '.threadbear/patches/at.ts'), `export default { panels: [
-    { title: "AT runs", url: "http://127.0.0.1:1/", when: ({ thread }) => thread.projects.some((p) => p.title === "Acceptance testing") },
-    { title: "Draft", url: "http://127.0.0.1:2/", when: ({ thread }) => thread.title.startsWith("Draft") },
-  ] };`);
+test("a plugin told the thread's title and projects: joining a project with no folders, or a rename, reads it again", { skip: process.platform === 'win32' || engineProblem() }, async (t) => {
+  const { h, projects, create } = setup();
+  const engine = new PluginEngine();
+  t.after(() => engine.stop());
+  const button = (id: string, title: string) => ({ id, kind: 'button', title, prompt: title, read: { script: `${PLUGIN_NAMESPACE}/at.js` }, needs: ['button.read'] });
+  pluginsFor(h, engine).turnOn('at', { reach: { thread: ['title', 'projects'] }, contributions: [button('at', 'AT runs'), button('draft', 'Draft')] }, {
+    'at.js': `export async function read({ panel, thread }) { return { show: panel === 'at' ? thread.projects.includes('Acceptance testing') : thread.title.startsWith('Draft') }; }`,
+  });
   const { thread } = create();
-  await tick();
-  await h.runner.patchesIdle();
-  const panels = () => (h.runner.get(thread.id).panels ?? []).map((p) => p.title).filter((t) => t === 'AT runs' || t === 'Draft');
-  assert.deepEqual(panels(), []);
+  const buttons = () => (h.runner.get(thread.id).actions ?? []).map((a) => a.title);
+  const settle = async () => {
+    for (let i = 0; i < 40; i++) {
+      buttons();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await h.runner.patchesIdle();
+    }
+  };
+  await settle();
+  assert.deepEqual(buttons(), []);
   projects.create({ title: 'Acceptance testing', threadIds: [thread.id], by: 'mike' });
-  h.runner.get(thread.id);
-  await tick(6);
-  await h.runner.patchesIdle();
-  assert.deepEqual(panels(), ['AT runs']);
+  await patiently(() => buttons().includes('AT runs'));
+  assert.deepEqual(buttons(), ['AT runs']);
   h.runner.update({ threadId: thread.id, title: 'Draft notes' });
-  h.runner.get(thread.id);
-  await tick(6);
-  await h.runner.patchesIdle();
-  assert.deepEqual(panels(), ['AT runs', 'Draft']);
+  await patiently(() => buttons().length === 2);
+  assert.deepEqual(buttons(), ['AT runs', 'Draft']);
 });
 
 // ----------------------------------------------------------- the librarian

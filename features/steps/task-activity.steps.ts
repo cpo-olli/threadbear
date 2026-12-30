@@ -61,3 +61,12 @@ Then('the task drawer has {int} timeline entries linking to their thread', async
     return labels.filter((item) => item.label === 'View the source thread').length === count;
   });
 });
+
+Then('the complete button sits within {int} points below the task close button', async function (this: ThreadbearWorld, distance: number) {
+  await this.until('the first action below a short turn label', async () => {
+    const labels = JSON.parse(await this.app.do({ cmd: 'labels' })) as (Label & { y: number })[];
+    const close = labels.find(item => item.label === 'Close task details (Esc)');
+    const complete = labels.find(item => item.label === 'Mark this task complete');
+    return close && complete && complete.y > close.y && complete.y - close.y <= distance;
+  });
+});

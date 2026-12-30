@@ -457,6 +457,15 @@ class PhoneBackend(
         )
     }
 
+    /** Whose Threadbear it is (backend API 193), live: the name and picture the Inbox shows. */
+    fun profile(): Flow<PhoneProfile> = live("phone:profile", args()) { PhoneProfile.read(it as JsonObject) }
+
+    /** A photo this phone uploaded as the picture, or null to take it away (backend API 193). */
+    suspend fun setProfilePicture(storageId: String?): PhoneProfile {
+        val a = if (storageId == null) args() else args("storageId" to JsonPrimitive(storageId))
+        return PhoneProfile.read(parseJson(write("phone:setProfilePicture", a)) as? JsonObject ?: throw TransportError.Server("Couldn't read the server's answer"))
+    }
+
     /** Every page with a web copy, newest first (API 188). Read once, not live. */
     suspend fun livePages(): List<PhoneLivePage> =
         parseJson(transport.query("phone:livePages", args())).lossyList(PhoneLivePage::read)

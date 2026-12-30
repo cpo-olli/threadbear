@@ -296,7 +296,7 @@ export async function unpackGit(worktree: string, meta: GitMeta, bundleFile?: st
     if (meta.wip) {
       // What the uncommitted work brings under a node_modules folder would
       // be untracked here, which trust reads as installed packages and
-      // doesn't hash, so a trusted patch could import them unchecked. The
+      // doesn't hash, so a trusted setup's script could import them unchecked. The
       // old runner's `add -A` leaves ignored files behind, so an honest
       // move never has any (Codex's review, 10 Nov 2026).
       const brought = await run(worktree, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', meta.head, meta.wip]);

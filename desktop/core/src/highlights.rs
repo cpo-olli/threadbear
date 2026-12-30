@@ -1,8 +1,8 @@
 // The Highlights pane's logic with no UI in it: ports of the Swift app's
 // Highlights, HighlightSections, HighlightFold, HighlightProjects, PreviewRules,
 // FileIcon, HighlightText, PanelIcon, PanelItem.headings, ScheduleRows,
-// StartedThreadRows and PatchGroups, with the protocol types they read
-// (docs/protocol/panels.md, "Highlights" and "Patches"). `desktop/gpui/src/highlights.rs`
+// StartedThreadRows and PatchGroups (now Setup and hooks), with the protocol
+// types they read (docs/protocol/panels.md, "Highlights"). `desktop/gpui/src/highlights.rs`
 // draws from these, and the tests are the Swift ones (HighlightsTests,
 // StartedThreadRowsTests).
 use crate::inbox::{parse_ms, Project, ThreadSummary};
@@ -970,13 +970,18 @@ pub fn panel_symbol(panel: &Panel) -> &str {
 pub enum PanelOrigin {
     /// One of the thread's projects' folders: the badge is that project's icon.
     Project(String),
-    /// A tool patch (`appliesTo`), here for these paths.
-    Tool(Vec<String>),
-    /// `~/.threadbear/patches`.
-    Home,
-    /// A `.threadbear/patches` in the thread's folder or one above it.
+    /// A plugin you turned on, wherever it's kept: there's no badge, as it's
+    /// there in every thread it works in, not this one's folder's.
+    Plugin,
+    /// The thread's own folder, like a worktree's Land.
     Folder,
     Builtin,
+}
+
+/// The name in a panel's or a chip's `patch` when a plugin gave it:
+/// "plugin:deploys" is deploys. A plugin's name is its folder's text.
+pub fn plugin_name(patch: &str) -> Option<String> {
+    patch.strip_prefix("plugin:").map(setup_hooks::plain)
 }
 
 impl PanelOrigin {
@@ -989,61 +994,40 @@ impl PanelOrigin {
     }
 
     /// A project's folder wins over the rest, as that's what Mike would least
-    /// expect to see in another folder's thread; then a tool patch, which is
-    /// there because of one file.
+    /// expect to see in another folder's thread.
     fn of(patch: &str, project_id: Option<&str>, patches: &[PatchInfo]) -> PanelOrigin {
         let info = patches.iter().find(|p| p.id == patch);
         if let Some(id) = project_id.or_else(|| info.and_then(|p| p.project_id.as_deref())) {
-            return PanelOrigin::Project(id.to_owned());
-        }
-        if let Some(matched) = info
-            .and_then(|p| p.matched.as_ref())
-            .filter(|m| !m.is_empty())
-        {
-            return PanelOrigin::Tool(matched.clone());
-        }
-        match info.map(|p| p.source.as_str()) {
-            Some("home") => PanelOrigin::Home,
-            Some("builtin") => PanelOrigin::Builtin,
-            _ => PanelOrigin::Folder,
+            PanelOrigin::Project(id.to_owned())
+        } else if plugin_name(patch).is_some() {
+            PanelOrigin::Plugin
+        } else if info.is_some_and(|p| p.source == "builtin") {
+            PanelOrigin::Builtin
+        } else {
+            PanelOrigin::Folder
         }
     }
 
-    /// The badge's symbol; None for a project, whose own icon is drawn.
+    /// The badge's symbol; None for a project, whose own icon is drawn, and
+    /// for a plugin, which has none.
     pub fn symbol(&self) -> Option<&'static str> {
         match self {
-            PanelOrigin::Project(_) => None,
-            PanelOrigin::Tool(_) => Some("wrench.and.screwdriver.fill"),
-            PanelOrigin::Home => Some("house.fill"),
+            PanelOrigin::Project(_) | PanelOrigin::Plugin => None,
             PanelOrigin::Folder => Some("folder.fill"),
             PanelOrigin::Builtin => Some("shippingbox.fill"),
         }
     }
 
-    /// The tooltip: "Convex, from the Threadbear project".
-    pub fn tip(&self, title: &str, project_title: Option<&str>) -> String {
-        match self {
-            PanelOrigin::Project(_) => format!(
-                "{title}, {}",
-                project_title.map_or("from a project".to_owned(), |t| format!(
-                    "from the {t} project"
-                ))
-            ),
-            PanelOrigin::Tool(matched) => {
-                let names: Vec<&str> = matched
-                    .iter()
-                    .map(|m| {
-                        m.trim_end_matches(['/', '\\'])
-                            .rsplit(['/', '\\'])
-                            .next()
-                            .unwrap_or(m)
-                    })
-                    .collect();
-                format!("{title}, for {}", names.join(", "))
-            }
-            PanelOrigin::Home => format!("{title}, from ~/.threadbear"),
-            PanelOrigin::Folder => format!("{title}, from this folder's .threadbear"),
-            PanelOrigin::Builtin => format!("{title}, built in"),
+    /// The tooltip: "Convex, from the Threadbear project". `named` is the
+    /// project's title or the plugin's name, when there's one to say.
+    pub fn tip(&self, title: &str, named: Option<&str>) -> String {
+        match (self, named) {
+            (PanelOrigin::Project(_), Some(t)) => format!("{title}, from the {t} project"),
+            (PanelOrigin::Project(_), None) => format!("{title}, from a project"),
+            (PanelOrigin::Plugin, Some(name)) => format!("{title}, from the {name} plugin"),
+            (PanelOrigin::Plugin, None) => format!("{title}, from plugins"),
+            (PanelOrigin::Folder, _) => format!("{title}, from this folder"),
+            (PanelOrigin::Builtin, _) => format!("{title}, built in"),
         }
     }
 }
@@ -1051,12 +1035,12 @@ impl PanelOrigin {
 /// A thread's action chips as shelves over its composer, one for each place
 /// they came from (`ActionShelf`), so a project's buttons read as the
 /// project's rather than as part of writing a message (Mike, 30 Oct). Each
-/// shelf holds its chips by patch, so a hairline can sit between two patches
-/// from the same place. Shelves and patches keep the order their first chip had.
+/// shelf holds its chips by what gave them, so a hairline can sit between two
+/// plugins' chips. Shelves and groups keep the order their first chip had.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionShelf {
     pub origin: PanelOrigin,
-    pub patches: Vec<Vec<Action>>,
+    pub groups: Vec<Vec<Action>>,
 }
 
 impl ActionShelf {
@@ -1069,19 +1053,19 @@ impl ActionShelf {
                 None => {
                     shelves.push(ActionShelf {
                         origin,
-                        patches: Vec::new(),
+                        groups: Vec::new(),
                     });
                     shelves.len() - 1
                 }
             };
             let shelf = &mut shelves[index];
             match shelf
-                .patches
+                .groups
                 .iter_mut()
                 .find(|g| g.first().is_some_and(|a| a.patch == action.patch))
             {
                 Some(group) => group.push(action.clone()),
-                None => shelf.patches.push(vec![action.clone()]),
+                None => shelf.groups.push(vec![action.clone()]),
             }
         }
         shelves
@@ -1089,7 +1073,7 @@ impl ActionShelf {
 }
 
 /// An action chip's glyph when it has no icon of its own (`ActionChip.glyph`):
-/// a bubble for a message, an arrow out for a page, the patch mark for a command.
+/// a bubble for a message, an arrow out for a page, a dashed square for a command.
 pub fn action_glyph(action: &Action) -> &str {
     if let Some(icon) = action.icon.as_deref().filter(|i| !i.is_empty()) {
         return icon;
@@ -1494,9 +1478,10 @@ pub fn schedule_rows(
         .collect()
 }
 
-// ---------------------------------------------------------------- patches and panels
+// ---------------------------------------------------------------- panels, chips, setup and hooks
 
-/// A panel a patch gives a thread (`Panel`), kept as far as the pane uses it.
+/// A panel a plugin or Threadbear gives a thread (`Panel`), kept as far as
+/// the pane uses it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Panel {
@@ -1517,9 +1502,10 @@ pub struct Panel {
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub note: Option<String>,
     #[serde(default, deserialize_with = "crate::wire::field")]
-    pub summary: Option<String>,
-    #[serde(default, deserialize_with = "crate::wire::field")]
     pub badge: Option<i64>,
+    /// What its plugin's script last said of it, in a line or two.
+    #[serde(default, deserialize_with = "crate::wire::field")]
+    pub summary: Option<String>,
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub project_id: Option<String>,
     /// The built-in Convex panel's deployment: shown as Convex's embedded
@@ -1537,6 +1523,14 @@ impl Panel {
             panel.kind = "url".into();
         }
         Some(panel)
+    }
+
+    /// Its tooltip: `name`, which says where it came from, over what's in it.
+    pub fn tip(&self, name: String) -> String {
+        match self.summary.as_deref().or(self.note.as_deref()) {
+            Some(said) if !said.trim().is_empty() => format!("{name}\n{said}"),
+            _ => name,
+        }
     }
 }
 
@@ -1572,7 +1566,9 @@ pub struct Action {
     pub icon_file: Option<String>,
 }
 
-/// A patch that applies to a thread (`PatchInfo`).
+/// One of a thread's `patches` (`PatchInfo`): its repo's setup for new
+/// threads, its folder's Claude Code settings, or a built-in like Convex. The
+/// first two run code of the folder's, so they wait to be trusted.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PatchInfo {
@@ -1588,24 +1584,12 @@ pub struct PatchInfo {
     pub folder: Option<String>,
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub project_id: Option<String>,
-    #[serde(default, deserialize_with = "crate::wire::optional_list")]
-    pub matched: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub live_error: Option<String>,
-    /// A home patch runs something Threadbear can't follow, so threads that
-    /// ask first ask before every file edit: what, where, and what to change.
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub edits_ask: Option<String>,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub icon: Option<String>,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub icon_file: Option<String>,
     #[serde(default)]
     pub untrusted: Option<String>,
     #[serde(default)]
     pub hash: Option<String>,
     // The Trust prompt must show the complete set of helpers and grants.
-    // An unreadable disclosure fails the patch row closed.
+    // An unreadable disclosure fails the row closed.
     #[serde(default)]
     pub helpers: Option<Vec<String>>,
     #[serde(default)]
@@ -1616,7 +1600,7 @@ pub struct PatchInfo {
     pub changes: Option<PatchChanges>,
 }
 
-/// `PatchChanges`: what changed in a waiting patch since it was last trusted.
+/// `PatchChanges`: what changed in a waiting one since it was last trusted.
 /// Read strictly inside: anything malformed drops all of it (`changes` is
 /// read with `wire::field`), never part, so a list can't come out shorter
 /// than the runner sent or lose its "not committed" (Gemini's review).
@@ -1624,8 +1608,7 @@ pub struct PatchInfo {
 #[serde(rename_all = "camelCase", default)]
 pub struct PatchChanges {
     pub since: Option<String>,
-    pub recheck: Option<bool>,
-    /// Why a trusted repo's patch folder waits for you again, in words.
+    /// Why a trusted repo's setup waits for you again, in words.
     pub note: Option<String>,
     pub files: Option<Vec<ChangedFile>>,
 }
@@ -1654,7 +1637,7 @@ pub struct ChangedCommit {
 
 impl PatchInfo {
     /// A repo's `.threadbear/worktree.json`: how each new thread's own copy of
-    /// the code is set up, which is trusted as a patch is.
+    /// the code is set up.
     pub fn is_setup(&self) -> bool {
         // By either slash: a Windows runner's path, read on a Mac.
         self.file
@@ -1662,27 +1645,25 @@ impl PatchInfo {
             .is_some_and(|f| f.replace('\\', "/").ends_with("/.threadbear/worktree.json"))
     }
 
+    /// The folder's Claude Code settings: its hooks, commands and environment.
+    pub fn is_claude(&self) -> bool {
+        self.source == "claude"
+    }
+
+    /// One Setup and hooks lists. A built-in isn't, and nor is anything this
+    /// app doesn't know, so it never offers to run it.
+    pub fn is_setup_or_hooks(&self) -> bool {
+        self.is_setup() || self.is_claude()
+    }
+
     /// A Trust button needs complete, understood disclosures and an actual
-    /// target. Unknown sources remain readable without offering to run code.
+    /// target.
     pub fn can_trust(&self) -> bool {
         self.untrusted.is_some()
-            && matches!(
-                self.source.as_str(),
-                "builtin" | "home" | "project" | "claude"
-            )
+            && self.is_setup_or_hooks()
             && self.file.as_deref().is_some_and(|s| !s.is_empty())
             && self.hash.as_deref().is_some_and(|s| !s.is_empty())
     }
-}
-
-/// A hook (`HookInfo`); only its patch and title are shown ("gives").
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct HookInfo {
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub patch: String,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub title: String,
 }
 
 /// One row of a `list` panel (`PanelItem`).
@@ -1707,74 +1688,9 @@ pub struct PanelItem {
     pub section: Option<String>,
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub trailing: Option<String>,
-    /// A switch at the end of the title's line; a press sends `panels.toggle`.
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub toggle: Option<PanelToggle>,
-}
-
-/// A list row's switch (`PanelItem.toggle`, docs/protocol/patches.md "Row toggles").
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct PanelToggle {
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub id: String,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub on: bool,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub icon: Option<String>,
-    #[serde(default, deserialize_with = "crate::wire::field")]
-    pub title: Option<String>,
-}
-
-impl PanelToggle {
-    /// Its icon, "power" when the patch gave none.
-    pub fn symbol(&self) -> &str {
-        self.icon
-            .as_deref()
-            .filter(|i| !i.is_empty())
-            .unwrap_or("power")
-    }
-
-    /// Its tooltip: the patch's words and what a press does, or that one is
-    /// on its way while `pending`.
-    pub fn tip(&self, pending: bool) -> String {
-        let what = self
-            .title
-            .as_deref()
-            .filter(|t| !t.is_empty())
-            .unwrap_or("Switch");
-        if pending {
-            return format!("{what}: switching {}…", if self.on { "on" } else { "off" });
-        }
-        format!(
-            "{what}: {}",
-            if self.on {
-                "on. Click to turn off."
-            } else {
-                "off. Click to turn on."
-            }
-        )
-    }
 }
 
 impl PanelItem {
-    /// Its switch, when it has one with an id to send back.
-    pub fn switch(&self) -> Option<&PanelToggle> {
-        self.toggle.as_ref().filter(|t| !t.id.is_empty())
-    }
-
-    /// Every row's switch whose id is `id` set to `on`: what a press shows
-    /// at once, before the runner answers, and what a failure puts back.
-    pub fn set_switch(items: &mut [PanelItem], id: &str, on: bool) {
-        for t in items
-            .iter_mut()
-            .filter_map(|i| i.toggle.as_mut())
-            .filter(|t| t.id == id)
-        {
-            t.on = on;
-        }
-    }
-
     pub fn tone_kind(&self) -> Option<&str> {
         self.tone
             .as_deref()
@@ -1813,7 +1729,7 @@ impl PanelItem {
     }
 
     /// The heading over each row: its section where it differs from the row
-    /// before's, so a patch's groups come out in its own order (`headings`).
+    /// before's, so a panel's groups come out in its own order (`headings`).
     pub fn headings(items: &[PanelItem]) -> Vec<Option<String>> {
         let mut last: Option<&str> = None;
         items
@@ -1837,6 +1753,8 @@ pub struct PanelRender {
     pub image: Option<crate::reducer::ImageRef>,
     pub items: Option<Vec<PanelItem>>,
     pub note: Option<String>,
+    /// The accounts a plugin's read wanted and couldn't have.
+    pub sign_in: Vec<crate::plugin_sign_ins::SignIn>,
 }
 
 impl PanelRender {
@@ -1849,51 +1767,46 @@ impl PanelRender {
                     .collect()
             }),
             note: v.get("note").and_then(Value::as_str).map(str::to_owned),
+            sign_in: crate::plugin_sign_ins::SignIn::decode_list(v, "signIn"),
         }
     }
 }
 
-/// The Patches section's words (`PatchesList`).
-pub mod patches {
+/// The words of Setup and hooks: what a folder would run of its own, for you
+/// to read and trust.
+pub mod setup_hooks {
     use super::*;
 
-    pub fn source_name(source: &str) -> &'static str {
-        match source {
-            "builtin" => "built in",
-            "home" => "~/.threadbear",
-            "claude" => "Claude Code settings",
-            _ => "project",
+    /// The section, on its rail button, its tab and its heading.
+    pub const TITLE: &str = "Setup and hooks";
+
+    /// What a repo's setup does, once it's trusted.
+    pub const SETS_UP: &str = "Sets up each new thread's own copy of the code";
+
+    /// What each row is.
+    pub fn name(patch: &PatchInfo) -> &'static str {
+        if patch.is_setup() {
+            "Setup for new threads"
+        } else {
+            "Claude Code settings"
         }
     }
 
     /// The orange line on a waiting row. The folder's Claude Code settings say
     /// what was held back: the rest of them still apply.
     pub fn waiting_text(patch: &PatchInfo) -> &'static str {
-        let changed = patch.untrusted.as_deref() == Some("changed");
-        if patch.source == "claude" {
-            if changed {
-                "Changed since you trusted them, so they're skipped"
-            } else {
-                "Hooks, commands and environment settings skipped until you trust them"
-            }
-        } else if patch.is_setup() {
-            if changed {
-                "Changed since you trusted this repo's setup"
-            } else {
-                "Not used until you trust this repo's setup"
-            }
-        } else if changed {
-            "Changed since you trusted this repo's patches"
-        } else {
-            "Not run until you trust this repo's patches"
+        match (patch.is_setup(), patch.untrusted.as_deref()) {
+            (true, Some("changed")) => "Changed since you trusted this repo's setup",
+            (true, _) => "Not used until you trust this repo's setup",
+            (false, Some("changed")) => "Changed since you trusted them, so they're skipped",
+            (false, _) => "Hooks, commands and environment settings skipped until you trust them",
         }
     }
 
-    /// One line per file a waiting patch changed in since it was last
-    /// trusted, saying where the change came from: "package.json changed, in
-    /// 2952b9c Lint with mikecann-lint (#66)", "go.sh changed, not committed".
-    /// The 6 Nov recheck says it's that, not a change. Empty when the runner
-    /// has nothing on record (or is too old to say).
+    /// One line per file a waiting one changed in since it was last trusted,
+    /// saying where the change came from: "package.json changed, in 2952b9c
+    /// Lint with mikecann-lint (#66)", "go.sh changed, not committed". Empty
+    /// when the runner has nothing on record.
     pub fn change_lines(patch: &PatchInfo) -> Vec<String> {
         if patch.untrusted.as_deref() != Some("changed") {
             return vec![];
@@ -1901,9 +1814,6 @@ pub mod patches {
         let Some(changes) = &patch.changes else {
             return vec![];
         };
-        if changes.recheck == Some(true) {
-            return vec!["This folder's trust is from before Threadbear changed how it checks patches on 6 Nov, so it can't say whether this patch was trusted before or what changed. Read the file before you trust it.".to_owned()];
-        }
         let note = changes
             .note
             .as_deref()
@@ -1953,23 +1863,20 @@ pub mod patches {
             .collect()
     }
 
-    /// The chip's tooltip for a single waiting patch that changed: which
-    /// patch, in which folder, and which files, so a re-ask after your own
-    /// merge reads differently from new code. None for anything else.
+    /// The chip's tooltip for a repo's setup that changed: which folder's, and
+    /// which files, so a re-ask after your own merge reads differently from
+    /// new code. None for anything else.
     pub fn changed_tip(patch: &PatchInfo) -> Option<String> {
-        if patch.untrusted.as_deref() != Some("changed") || patch.source == "claude" {
+        if patch.untrusted.as_deref() != Some("changed") || !patch.is_setup() {
             return None;
         }
         let changes = patch.changes.as_ref()?;
-        // A file's name is the repo's text: one plain line.
-        let id = plain(&patch.id);
         let folder = patch
             .folder
             .clone()
             .or_else(|| {
                 let file = patch.file.as_deref()?.replace('\\', "/");
-                let up = if patch.is_setup() { 2 } else { 3 };
-                let folder = std::path::Path::new(&file).ancestors().nth(up)?;
+                let folder = std::path::Path::new(&file).ancestors().nth(2)?;
                 Some(folder.to_string_lossy().into_owned())
             })
             .map(|f| plain(&crate::inbox::folder_name(&f)))
@@ -1979,31 +1886,48 @@ pub mod patches {
         } else {
             format!(" in {folder}")
         };
-        if changes.recheck == Some(true) {
-            return Some(format!("The {id} patch{place} is waiting. Its folder's trust is from before Threadbear changed how it checks patches on 6 Nov, so it can't say whether this patch was trusted before or what changed. A patch is code that runs on your Mac. Open Patches to read and trust it"));
-        }
-        if let (Some(note), true) = (changes.note.as_deref(), patch.is_setup()) {
-            return Some(format!("How new threads are set up{place} is waiting: {}. It can run a script on your Mac. Open Patches to read it and trust the repo again", plain(note)));
-        }
         if let Some(note) = changes.note.as_deref() {
-            return Some(format!("The {id} patch{place} is waiting: {}. A patch is code that runs on your Mac. Open Patches to read it and trust the repo again", plain(note)));
+            return Some(format!("How new threads are set up{place} is waiting: {}. It can run a script on your Mac. Open {TITLE} to read it and trust the repo again", plain(note)));
         }
         let files = changes.files.as_deref().unwrap_or_default();
         if files.is_empty() {
             return None;
         }
-        let what = if patch.is_setup() {
-            format!("Something that sets up new threads{place}")
-        } else {
-            format!("A file the {id} patch{place} runs")
-        };
+        // A file's name is the repo's text: one plain line.
         let names: Vec<String> = files.iter().take(3).map(|f| plain(&f.path)).collect();
         let more = if files.len() > 3 {
             format!(" and {} more", files.len() - 3)
         } else {
             String::new()
         };
-        Some(format!("{what} changed since you trusted it: {}{more}. It runs as you, so it waits for you. Open Patches to see what changed and trust it", names.join(", ")))
+        Some(format!("Something that sets up new threads{place} changed since you trusted it: {}{more}. It runs as you, so it waits for you. Open {TITLE} to see what changed and trust it", names.join(", ")))
+    }
+
+    /// The chip over the message box while something waits.
+    pub fn trust_label(waiting: &[PatchInfo]) -> String {
+        let setups = waiting.iter().filter(|p| p.is_setup()).count();
+        if setups == 0 {
+            "Hooks to trust".to_owned()
+        } else if setups == waiting.len() {
+            "Setup script to trust".to_owned()
+        } else {
+            format!("{} to trust", waiting.len())
+        }
+    }
+
+    pub fn trust_tip(waiting: &[PatchInfo]) -> String {
+        if let [one] = waiting {
+            if let Some(tip) = changed_tip(one) {
+                return tip;
+            }
+        }
+        if waiting.iter().all(PatchInfo::is_setup) {
+            format!("This repo says how to set up each new thread's own copy of the code, and can name a script that does it on your Mac. None of it is used until you trust it. Open {TITLE} to read it first")
+        } else if waiting.iter().any(PatchInfo::is_setup) {
+            format!("This folder has a setup script for new threads, and Claude Code hooks or environment settings, that haven't been used because you haven't trusted them yet. Each can run code on your Mac. Open {TITLE} to read and trust them")
+        } else {
+            format!("This folder has Claude Code hooks or environment settings that haven't been used, because you haven't trusted them yet. They can run code on your Mac. Open {TITLE} to read and trust them")
+        }
     }
 
     /// Repo text as one plain line: control, line-breaking and
@@ -2023,97 +1947,35 @@ pub mod patches {
             .collect()
     }
 
-    /// "actions Typecheck, Reseed · panel Storybook · hook Typecheck".
-    pub fn gives(
-        patch_id: &str,
-        actions: &[Action],
-        panels: &[Panel],
-        hooks: &[HookInfo],
-    ) -> String {
-        let mut parts = Vec::new();
-        let titles: Vec<&str> = actions
-            .iter()
-            .filter(|a| a.patch == patch_id)
-            .map(|a| a.title.as_str())
-            .collect();
-        if !titles.is_empty() {
-            parts.push(format!(
-                "{} {}",
-                if titles.len() == 1 {
-                    "action"
-                } else {
-                    "actions"
-                },
-                titles.join(", ")
-            ));
-        }
-        let titles: Vec<&str> = panels
-            .iter()
-            .filter(|p| p.patch == patch_id)
-            .map(|p| p.title.as_str())
-            .collect();
-        if !titles.is_empty() {
-            parts.push(format!(
-                "{} {}",
-                if titles.len() == 1 { "panel" } else { "panels" },
-                titles.join(", ")
-            ));
-        }
-        let titles: Vec<&str> = hooks
-            .iter()
-            .filter(|h| h.patch == patch_id)
-            .map(|h| h.title.as_str())
-            .collect();
-        if !titles.is_empty() {
-            parts.push(format!(
-                "{} {}",
-                if titles.len() == 1 { "hook" } else { "hooks" },
-                titles.join(", ")
-            ));
-        }
-        parts.join(" · ")
-    }
-
-    /// A group of patches under its project (`PatchGroup`).
+    /// The rows of the thread's own folder, or of one of its projects'.
     #[derive(Clone, Debug)]
-    pub struct PatchGroup {
+    pub struct Group {
         pub project_id: Option<String>,
         pub title: Option<String>,
-        pub patches: Vec<PatchInfo>,
+        pub rows: Vec<PatchInfo>,
     }
 
-    /// One group with no title when nothing came from a project
-    /// (`PatchGroups.group`). `project_title` is `projects.list`'s title for an
+    /// One group with no title when nothing came from a project.
+    /// `project_title` is `projects.list`'s title for an
     /// id the thread isn't in any more.
     pub fn group(
         thread: &ThreadSummary,
-        patches: &[PatchInfo],
+        rows: &[PatchInfo],
         project_title: impl Fn(&str) -> Option<String>,
-    ) -> Vec<PatchGroup> {
-        let own: Vec<PatchInfo> = patches
+    ) -> Vec<Group> {
+        let own: Vec<PatchInfo> = rows
             .iter()
             .filter(|p| p.project_id.is_none())
             .cloned()
             .collect();
         let from_projects: Vec<&PatchInfo> =
-            patches.iter().filter(|p| p.project_id.is_some()).collect();
-        if from_projects.is_empty() {
-            return if own.is_empty() {
-                vec![]
-            } else {
-                vec![PatchGroup {
-                    project_id: None,
-                    title: None,
-                    patches: own,
-                }]
-            };
-        }
+            rows.iter().filter(|p| p.project_id.is_some()).collect();
         let mut groups = Vec::new();
         if !own.is_empty() {
-            groups.push(PatchGroup {
+            groups.push(Group {
                 project_id: None,
                 title: None,
-                patches: own,
+                rows: own,
             });
         }
         // The thread's projects in its order, then any it isn't in any more
@@ -2142,10 +2004,10 @@ pub mod patches {
                 .filter(|t| !t.is_empty())
                 .or_else(|| project_title(&id))
                 .unwrap_or_else(|| "A project".into());
-            groups.push(PatchGroup {
+            groups.push(Group {
                 project_id: Some(id),
                 title: Some(title),
-                patches: list,
+                rows: list,
             });
         }
         groups
@@ -2157,20 +2019,31 @@ mod tests {
     /// A re-ask says which files changed and where from, so his own merge
     /// reads differently from new code (nightly retro, 20 Nov 2026).
     #[test]
-    fn a_changed_patch_says_what_changed_and_where_from() {
-        use super::{patches as words, PatchInfo};
-        let patch: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "cannvas", "source": "project", "untrusted": "changed", "hash": "h",
-            "file": "/Users/m/dev/cannvas/.threadbear/patches/cannvas.ts",
-            "changes": { "since": "2026-11-18T01:33:17Z", "files": [
+    fn a_changed_setup_says_what_changed_and_where_from() {
+        use super::{setup_hooks as words, PatchInfo};
+        let read = |v: serde_json::Value| serde_json::from_value::<PatchInfo>(v).unwrap();
+        let setup = |file: &str, changes: serde_json::Value| {
+            read(serde_json::json!({
+                "id": "worktree-setup", "source": "project", "untrusted": "changed", "hash": "h",
+                "file": file, "changes": changes
+            }))
+        };
+        let mac = "/Users/m/dev/cannvas/.threadbear/worktree.json";
+        let changed = setup(
+            mac,
+            serde_json::json!({ "since": "2026-11-18T01:33:17Z", "files": [
                 { "path": "package.json", "was": "changed", "commits": [{ "sha": "2952b9c", "subject": "Lint with mikecann-lint 0.1.1 (#66)" }], "diff": "- a\n+ b" },
                 { "path": "go.sh", "was": "added", "uncommitted": true },
                 { "path": "old.sh", "was": "removed" }
-            ] }
-        }))
-        .unwrap();
+            ] }),
+        );
+        assert!(changed.is_setup() && changed.can_trust());
         assert_eq!(
-            words::change_lines(&patch),
+            words::waiting_text(&changed),
+            "Changed since you trusted this repo's setup"
+        );
+        assert_eq!(
+            words::change_lines(&changed),
             vec![
                 "package.json changed, in a commit: 2952b9c Lint with mikecann-lint 0.1.1 (#66)",
                 "go.sh now runs too, not committed",
@@ -2178,68 +2051,72 @@ mod tests {
             ]
         );
         assert_eq!(
-            words::changed_tip(&patch).unwrap(),
-            "A file the cannvas patch in cannvas runs changed since you trusted it: package.json, go.sh, old.sh. It runs as you, so it waits for you. Open Patches to see what changed and trust it"
+            words::changed_tip(&changed).unwrap(),
+            "Something that sets up new threads in cannvas changed since you trusted it: package.json, go.sh, old.sh. It runs as you, so it waits for you. Open Setup and hooks to see what changed and trust it"
         );
-        let held: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "pool", "source": "project", "untrusted": "changed", "hash": "h",
-            "file": "/Users/m/dev/pool/.threadbear/patches/pool.ts",
-            "changes": { "note": "Changed while a thread without Full access could have written it (patches/pool.ts)" }
-        }))
-        .unwrap();
+        // A Windows runner's path, read on a Mac.
+        let held = setup(
+            "C:\\dev\\cannvas\\.threadbear\\worktree.json",
+            serde_json::json!({ "note": "Changed while a thread without Full access could have written it (setup.sh)" }),
+        );
         assert_eq!(
             words::change_lines(&held),
-            vec!["Changed while a thread without Full access could have written it (patches/pool.ts). Read its files before you trust it again."]
-        );
-        assert!(words::changed_tip(&held)
-            .unwrap()
-            .starts_with("The pool patch in pool is waiting: Changed while"));
-        let recheck: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "pool", "source": "project", "untrusted": "changed", "hash": "h",
-            "file": "/Users/m/dev/pool/.threadbear/patches/pool.ts", "changes": { "recheck": true }
-        }))
-        .unwrap();
-        assert!(words::change_lines(&recheck)[0]
-            .contains("can't say whether this patch was trusted before"));
-        // A repo's setup script, one folder nearer the repo than a patch.
-        let setup: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "worktree-setup", "source": "project", "untrusted": "changed", "hash": "h",
-            "file": "/Users/m/dev/cannvas/.threadbear/worktree.json", "changes": { "files": [{ "path": "setup.sh", "was": "changed" }] }
-        }))
-        .unwrap();
-        assert!(setup.is_setup() && !patch.is_setup());
-        let on_windows: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "worktree-setup", "source": "project", "untrusted": "changed", "hash": "h",
-            "file": "C:\\dev\\cannvas\\.threadbear\\worktree.json", "changes": { "note": "Changed while a thread could have written it" }
-        }))
-        .unwrap();
-        assert_eq!(
-            words::changed_tip(&on_windows).unwrap(),
-            "How new threads are set up in cannvas is waiting: Changed while a thread could have written it. It can run a script on your Mac. Open Patches to read it and trust the repo again"
+            vec!["Changed while a thread without Full access could have written it (setup.sh). Read its files before you trust it again."]
         );
         assert_eq!(
-            words::waiting_text(&on_windows),
-            "Changed since you trusted this repo's setup"
-        );
-        assert_eq!(
-            words::changed_tip(&setup).unwrap(),
-            "Something that sets up new threads in cannvas changed since you trusted it: setup.sh. It runs as you, so it waits for you. Open Patches to see what changed and trust it"
+            words::changed_tip(&held).unwrap(),
+            "How new threads are set up in cannvas is waiting: Changed while a thread without Full access could have written it (setup.sh). It can run a script on your Mac. Open Setup and hooks to read it and trust the repo again"
         );
         // Malformed inside: none of it, never part.
-        let partial: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "p", "source": "project", "untrusted": "changed", "hash": "h", "file": "/x/.threadbear/patches/p.ts",
-            "changes": { "files": [{ "path": "a.sh", "was": "changed" }, { "path": 5, "was": "changed" }] }
-        }))
-        .unwrap();
+        let partial = setup(
+            mac,
+            serde_json::json!({ "files": [{ "path": "a.sh", "was": "changed" }, { "path": 5, "was": "changed" }] }),
+        );
         assert!(partial.changes.is_none());
-        // A runner too old to say, or a change it can't read: as before.
-        let bare: PatchInfo = serde_json::from_value(serde_json::json!({
-            "id": "p", "source": "project", "untrusted": "changed", "hash": "h", "file": "/x/.threadbear/patches/p.ts", "changes": 7
-        }))
-        .unwrap();
+        // A runner with nothing on record, or a change it can't read.
+        let bare = setup(mac, serde_json::json!(7));
         assert!(words::change_lines(&bare).is_empty());
         assert!(words::changed_tip(&bare).is_none());
         assert!(bare.can_trust());
+    }
+
+    #[test]
+    fn only_a_setup_and_claude_settings_are_listed_and_trusted() {
+        use super::{setup_hooks as words, PatchInfo};
+        let read = |v: serde_json::Value| serde_json::from_value::<PatchInfo>(v).unwrap();
+        let setup = read(serde_json::json!({
+            "id": "worktree-setup", "source": "project", "untrusted": "new", "hash": "h",
+            "file": "/Users/m/dev/cannvas/.threadbear/worktree.json"
+        }));
+        let hooks = read(serde_json::json!({
+            "id": "claude-settings", "source": "claude", "untrusted": "changed", "hash": "h",
+            "file": "/Users/m/dev/cannvas/.claude/settings.json"
+        }));
+        let thread = ThreadSummary {
+            patches: Some(vec![
+                serde_json::json!({ "id": "convex", "source": "builtin" }),
+                // A file of the kind Threadbear used to run, from a runner
+                // that still does: not offered.
+                serde_json::json!({ "id": "tools", "source": "project", "untrusted": "new", "hash": "h", "file": "/Users/m/dev/cannvas/.threadbear/patches/tools.ts" }),
+                serde_json::json!({ "id": "worktree-setup", "source": "project", "untrusted": "new", "hash": "h", "file": "/Users/m/dev/cannvas/.threadbear/worktree.json" }),
+                serde_json::json!({ "id": "claude-settings", "source": "claude", "untrusted": "changed", "hash": "h", "file": "/Users/m/dev/cannvas/.claude/settings.json" }),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(thread.setup_and_hooks(), vec![setup.clone(), hooks.clone()]);
+        assert!(!thread.patches()[1].can_trust());
+        assert_eq!(
+            words::waiting_text(&setup),
+            "Not used until you trust this repo's setup"
+        );
+        assert_eq!(
+            words::waiting_text(&hooks),
+            "Changed since you trusted them, so they're skipped"
+        );
+        let label = |waiting: &[PatchInfo]| words::trust_label(waiting);
+        assert_eq!(label(std::slice::from_ref(&setup)), "Setup script to trust");
+        assert_eq!(label(std::slice::from_ref(&hooks)), "Hooks to trust");
+        assert_eq!(label(&[setup, hooks]), "2 to trust");
     }
 
     #[test]
@@ -2265,24 +2142,12 @@ mod tests {
     }
 
     #[test]
-    fn chips_sit_on_a_shelf_for_each_place_they_came_from_grouped_by_patch() {
-        let patch = |id: &str, extra: serde_json::Value| {
-            let mut v = serde_json::json!({ "id": id, "source": "folder" });
-            v.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            serde_json::from_value::<PatchInfo>(v).unwrap()
-        };
-        let patches = vec![
-            patch("app-store", serde_json::json!({})),
-            patch("checks", serde_json::json!({})),
-            patch("convex", serde_json::json!({ "projectId": "p1" })),
-            patch(
-                "tandem",
-                serde_json::json!({ "matched": ["/Users/alex/v/cut.tandem"] }),
-            ),
-            patch("mine", serde_json::json!({ "source": "home" })),
-        ];
+    fn chips_sit_on_a_shelf_for_each_place_they_came_from_grouped_by_plugin() {
+        let patches: Vec<PatchInfo> = serde_json::from_value(serde_json::json!([
+            { "id": "convex", "source": "builtin", "projectId": "p1" },
+            { "id": "xcode", "source": "builtin" },
+        ]))
+        .unwrap();
         let action = |id: &str, patch: &str| Action {
             id: id.into(),
             title: id.into(),
@@ -2291,12 +2156,12 @@ mod tests {
             ..Default::default()
         };
         let actions = vec![
-            action("site", "app-store"),
+            action("site", "plugin:app-store"),
             action("dash", "convex"),
-            action("land", "checks"),
-            action("sentry", "app-store"),
-            action("cut", "tandem"),
-            action("note", "mine"),
+            action("test", "plugin:checks"),
+            action("sentry", "plugin:app-store"),
+            action("land", "worktree"),
+            action("sim", "xcode"),
         ];
         let shelves = ActionShelf::shelves(&actions, &patches);
         let shape: Vec<(PanelOrigin, Vec<Vec<&str>>)> = shelves
@@ -2304,7 +2169,7 @@ mod tests {
             .map(|s| {
                 (
                     s.origin.clone(),
-                    s.patches
+                    s.groups
                         .iter()
                         .map(|g| g.iter().map(|a| a.id.as_str()).collect())
                         .collect(),
@@ -2315,27 +2180,29 @@ mod tests {
             shape,
             vec![
                 (
-                    PanelOrigin::Folder,
-                    vec![vec!["site", "sentry"], vec!["land"]]
+                    PanelOrigin::Plugin,
+                    vec![vec!["site", "sentry"], vec!["test"]]
                 ),
                 (PanelOrigin::Project("p1".into()), vec![vec!["dash"]]),
-                (
-                    PanelOrigin::Tool(vec!["/Users/alex/v/cut.tandem".into()]),
-                    vec![vec!["cut"]]
-                ),
-                (PanelOrigin::Home, vec![vec!["note"]]),
+                (PanelOrigin::Folder, vec![vec!["land"]]),
+                (PanelOrigin::Builtin, vec![vec!["sim"]]),
             ]
         );
         assert_eq!(
-            PanelOrigin::Tool(vec!["/Users/alex/v/cut.tandem".into()]).tip("Cut", None),
-            "Cut, for cut.tandem"
+            PanelOrigin::Plugin.tip("Cut", plugin_name("plugin:tandem").as_deref()),
+            "Cut, from the tandem plugin"
         );
+        assert_eq!(
+            PanelOrigin::Plugin.tip("These buttons", None),
+            "These buttons, from plugins"
+        );
+        assert_eq!(PanelOrigin::Plugin.symbol(), None);
         assert_eq!(
             PanelOrigin::Project("p1".into()).tip("Convex", Some("Threadbear")),
             "Convex, from the Threadbear project"
         );
         assert_eq!(
-            action_glyph(&action("x", "app-store")),
+            action_glyph(&action("x", "plugin:app-store")),
             "arrow.up.right.square"
         );
     }
@@ -2785,32 +2652,6 @@ mod tests {
     }
 
     #[test]
-    fn a_list_rows_switch_reads_and_flips() {
-        let v = json!({ "items": [
-            { "title": "#1", "toggle": { "id": "o/r#1", "on": true, "icon": "wand.and.stars", "title": "Auto-fix #1" } },
-            { "title": "#2", "toggle": { "id": "o/r#2", "on": false } },
-            { "title": "bad", "toggle": { "id": "", "on": "yes" } },
-            { "title": "odd", "toggle": "on" },
-        ] });
-        let mut items = PanelRender::decode(&v).items.expect("items");
-        assert_eq!(items.len(), 4, "a broken switch doesn't lose its row");
-        let first = items[0].switch().expect("a switch");
-        assert_eq!((first.symbol(), first.on), ("wand.and.stars", true));
-        assert_eq!(first.tip(false), "Auto-fix #1: on. Click to turn off.");
-        assert_eq!(first.tip(true), "Auto-fix #1: switching on…");
-        assert!(items[2].switch().is_none());
-        assert!(items[3].switch().is_none());
-        PanelItem::set_switch(&mut items, "o/r#2", true);
-        let second = items[1].switch().expect("a switch");
-        assert_eq!((second.symbol(), second.on), ("power", true));
-        assert_eq!(second.tip(false), "Switch: on. Click to turn off.");
-        assert!(
-            items[0].switch().expect("a switch").on,
-            "only the row whose id it is"
-        );
-    }
-
-    #[test]
     fn panel_render_decodes_items_skipping_broken_ones() {
         let render = PanelRender::decode(&json!({"items": [
             {"title": "main", "detail": "/w/site abc1234 [main]", "icon": "arrow.triangle.branch"},
@@ -2852,6 +2693,29 @@ mod tests {
     }
 
     #[test]
+    fn a_panels_tip_says_what_its_plugin_last_said_of_it() {
+        let tip = |more: Value| {
+            let mut v = json!({ "id": "plugin.trees.trees", "title": "Worktrees", "kind": "list", "patch": "plugin:trees" });
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            Panel::from_value(&v)
+                .unwrap()
+                .tip("Worktrees, from the trees plugin".to_owned())
+        };
+        let name = "Worktrees, from the trees plugin";
+        assert_eq!(tip(json!({})), name);
+        assert_eq!(
+            tip(json!({ "note": "What's not on main" })),
+            format!("{name}\nWhat's not on main")
+        );
+        assert_eq!(
+            tip(json!({ "note": "What's not on main", "summary": "2 with work not on main" })),
+            format!("{name}\n2 with work not on main")
+        );
+    }
+
+    #[test]
     fn panels_with_unknown_kinds_stay_pages() {
         let panel = Panel::from_value(&json!({"id": "future.thing", "title": "Later", "kind": "hologram", "url": "https://example.com", "patch": "future"})).unwrap();
         assert_eq!(panel.kind, "url");
@@ -2862,58 +2726,7 @@ mod tests {
     }
 
     #[test]
-    fn patches_say_what_they_give() {
-        let actions = vec![
-            Action {
-                title: "Typecheck".into(),
-                patch: "tools".into(),
-                ..Default::default()
-            },
-            Action {
-                title: "Reseed".into(),
-                patch: "tools".into(),
-                ..Default::default()
-            },
-        ];
-        let panels = vec![Panel {
-            title: "Storybook".into(),
-            patch: "tools".into(),
-            ..Default::default()
-        }];
-        let hooks = vec![HookInfo {
-            patch: "tools".into(),
-            title: "Typecheck".into(),
-        }];
-        assert_eq!(
-            patches::gives("tools", &actions, &panels, &hooks),
-            "actions Typecheck, Reseed · panel Storybook · hook Typecheck"
-        );
-        assert_eq!(patches::gives("other", &actions, &panels, &hooks), "");
-        assert_eq!(patches::source_name("builtin"), "built in");
-        assert_eq!(patches::source_name("home"), "~/.threadbear");
-        assert_eq!(patches::source_name("project"), "project");
-        let waiting = PatchInfo {
-            source: "project".into(),
-            untrusted: Some("new".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            patches::waiting_text(&waiting),
-            "Not run until you trust this repo's patches"
-        );
-        let changed = PatchInfo {
-            source: "claude".into(),
-            untrusted: Some("changed".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            patches::waiting_text(&changed),
-            "Changed since you trusted them, so they're skipped"
-        );
-    }
-
-    #[test]
-    fn patch_groups_put_own_folder_first_then_projects_in_order() {
+    fn setup_and_hooks_put_own_folder_first_then_projects_in_order() {
         let thread = ThreadSummary {
             id: "t".into(),
             projects: Some(vec![
@@ -2930,18 +2743,18 @@ mod tests {
             ]),
             ..Default::default()
         };
-        let patch = |id: &str, project: Option<&str>| PatchInfo {
+        let row = |id: &str, project: Option<&str>| PatchInfo {
             id: id.into(),
             project_id: project.map(str::to_owned),
             ..Default::default()
         };
         let list = vec![
-            patch("own", None),
-            patch("a", Some("p1")),
-            patch("b", Some("p2")),
-            patch("gone", Some("p9")),
+            row("own", None),
+            row("a", Some("p1")),
+            row("b", Some("p2")),
+            row("gone", Some("p9")),
         ];
-        let groups = patches::group(&thread, &list, |id| {
+        let groups = setup_hooks::group(&thread, &list, |id| {
             (id == "p9").then(|| "Old project".to_owned())
         });
         assert_eq!(
@@ -2954,11 +2767,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            patches::group(&thread, &[patch("own", None)], |_| None).len(),
+            setup_hooks::group(&thread, &[row("own", None)], |_| None).len(),
             1,
             "one group, no title, when nothing came from a project"
         );
-        assert!(patches::group(&thread, &[], |_| None).is_empty());
+        assert!(setup_hooks::group(&thread, &[], |_| None).is_empty());
     }
 
     #[test]

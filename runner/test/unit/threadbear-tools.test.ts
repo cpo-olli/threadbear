@@ -3082,29 +3082,17 @@ test('the guide line names the guide and the repo, and is left out when the guid
   assert.equal(guideLine('/nowhere/docs/guide.md', () => false), '');
 });
 
-test('the patches line sends button and panel asks to a patch file, by the protocol beside the guide', async () => {
-  const { patchesLine } = await import('../../src/threadbear-mcp.ts');
-  const line = patchesLine('/Users/someone/threadbear/docs/guide.md', () => true);
-  assert.match(line, /\.threadbear\/patches\/<name>\.ts/);
-  assert.ok(line.includes(path.join('/Users/someone/threadbear', 'docs', 'protocol', 'patches.md')), line);
-  assert.match(line, /Edit or Write/);
-  assert.match(line, /not a pin/);
-  assert.equal(patchesLine('/nowhere/docs/guide.md', () => false), '');
-});
-
-test('with the plugins experiment on, those asks go to a plugin instead, in no more words', async () => {
-  const { patchesLine, pluginsLine, serverInstructions } = await import('../../src/threadbear-mcp.ts');
-  const guide = '/Users/someone/threadbear/docs/guide.md';
-  const line = pluginsLine(guide, () => true);
+test('the plugins line sends button, panel and check asks to a plugin, by the guide to writing one', async () => {
+  const { pluginsLine, serverInstructions } = await import('../../src/threadbear-mcp.ts');
+  const line = pluginsLine('/Users/someone/threadbear/docs/guide.md', () => true);
   assert.ok(line.includes(path.join('/Users/someone/threadbear', 'docs', 'writing-plugins.md')), line);
   assert.match(line, /Only the user can turn it on/);
-  assert.ok(line.length <= patchesLine(guide, () => true).length, String(line.length));
+  assert.match(line, /Not a Claude Code plugin, .* or pin\./);
   assert.equal(pluginsLine('/nowhere/docs/guide.md', () => false), '');
-  const said = (plugins: boolean) => serverInstructions('self', { one: true, bulletReplies: true, projects: true, plugins });
-  assert.match(said(true), /tb plugin new/);
-  assert.doesNotMatch(said(true), /Threadbear patch:/);
-  assert.match(said(false), /Threadbear patch:/);
-  assert.doesNotMatch(said(false), /tb plugin/);
+  // Every thread is told it: nothing has to be switched on first.
+  const said = serverInstructions('self', { one: true, bulletReplies: true, projects: true });
+  assert.match(said, /tb plugin new/);
+  assert.doesNotMatch(said, /\.threadbear\/patches|Threadbear patch/);
 });
 
 test("a Claude or Codex thread's instructions point at the guide", async () => {

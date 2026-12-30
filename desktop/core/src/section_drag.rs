@@ -5,6 +5,7 @@
 // without a jump when tall sections above fold shut on pickup.
 // The GPUI view and pointer handling live in desktop/gpui/src/section_drag.rs.
 use crate::inbox::Section;
+use crate::plugin_sections::plugin_key;
 
 /// Default sidebar section order: Starred stays at the very top, above
 /// Inbox, Running, Hibernating and Archived.
@@ -19,9 +20,13 @@ pub const DRAG_THRESHOLD: f32 = 5.;
 /// started below its compact slot after tall sections above fold shut.
 pub const DOWNWARD_ENGAGE: f32 = 16.;
 
-/// Canonical section key for a stored key string.
+/// Canonical section key for a stored key string: Threadbear's own, or a
+/// plugin's section, whether or not that's on now.
 pub fn section_key(raw: &str) -> Option<&'static str> {
-    DEFAULT_SECTION_ORDER.into_iter().find(|key| *key == raw)
+    DEFAULT_SECTION_ORDER
+        .into_iter()
+        .find(|key| *key == raw)
+        .or_else(|| plugin_key(raw))
 }
 
 /// Canonical section key for either a key ("inbox") or display title ("Inbox").
@@ -32,9 +37,16 @@ pub fn section_key_by_name(name: &str) -> Option<&'static str> {
 
 /// Normalises a saved section order: keeps each known key once in its saved
 /// order, ignores unknown keys, and appends any missing defaults at the end
-/// in their default order.
+/// in their default order. A plugin's section keeps its place while it's off.
 pub fn normalize_section_order(saved: Option<&[String]>) -> Vec<&'static str> {
-    normalize_order(saved, &DEFAULT_SECTION_ORDER)
+    let mut known: Vec<&'static str> = saved
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|raw| plugin_key(raw))
+        .collect();
+    // Each of these is in the saved order, so none is added at the end.
+    known.splice(0..0, DEFAULT_SECTION_ORDER);
+    normalize_order(saved, &known)
 }
 
 /// `normalize_section_order` for any list of known keys.
@@ -222,6 +234,30 @@ mod tests {
             normalize_section_order(Some(&saved)),
             vec!["running", "inbox", "starred", "hibernating", "archived"]
         );
+    }
+
+    #[test]
+    fn a_plugins_section_keeps_its_place_whether_or_not_its_on() {
+        let saved = s(&[
+            "inbox",
+            "plugin.acme.reviews.waiting",
+            "plugin.a b",
+            "running",
+        ]);
+        assert_eq!(
+            normalize_section_order(Some(&saved)),
+            [
+                "inbox",
+                "plugin.acme.reviews.waiting",
+                "running",
+                "starred",
+                "hibernating",
+                "archived"
+            ]
+        );
+        assert_eq!(section_key("plugin.a.b"), Some("plugin.a.b"));
+        assert_eq!(section_key("plugin."), None);
+        assert_eq!(section_key("coordinators"), None);
     }
 
     #[test]

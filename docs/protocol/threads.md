@@ -324,6 +324,10 @@ Claude, Codex and Gemini are working on it alone, ..."), then
   waits, one of them finishing wakes nobody: the runner reads the
   replies itself. No note opens each stage (until 20 Dec 2026 one did):
   the summary's `council` says where it is (below).
+- **A runner handover holds it.** While the old runner still has the
+  asking thread, no stage begins and the clock stops; if one was due, a
+  `system.note` ("Council · waiting: Threadbear is updating, ...") says
+  so once. The next runner carries on with the time that was left.
 - **A message from the user meanwhile is a fact.** Until the chair is
   deciding, `threads.send` to the asking thread is answered by the
   runner: `user.message`, `turn.started`, a `system.note` ("Council ·

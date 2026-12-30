@@ -52,6 +52,22 @@ function splitsPair(text: string, at: number): boolean {
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
 }
 
+const CHARACTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+// More than one emoji is ever made of: a family of four is 11.
+const CHARACTER = 64;
+
+// `text` cut to at most `max` UTF-16 units, never inside what's drawn as one
+// character: an emoji of several (a family, a skin tone, a flag), or a letter
+// and its accent. For words that hold no secret, or that stay on this computer:
+// cutSafely is for the rest.
+export function cutWhole(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const at = CHARACTERS.segment(text.slice(0, max + CHARACTER)).containing(max)?.index ?? max;
+  // Accents without end aren't a character anyone writes, and something is better than nothing.
+  if (at > 0 && max - at < CHARACTER) return text.slice(0, at);
+  return text.slice(0, splitsPair(text, max) ? max - 1 : max);
+}
+
 // The furthest place at or before `end` to cut `text` without leaving part of
 // a secret (or of an emoji) before it.
 export function safeEnd(text: string, end: number): number {

@@ -716,7 +716,7 @@ fi
 # tests went with app/ and dock/, 2 Dec 2026.)
 linux_ok=0
 if [ "$QUICK" = 1 ] && [ "$ALL" = 0 ] && [ -s "$changed" ] \
-  && ! grep -qE '^ios/|^check\.sh$|^runner/(scripts/[^/]*\.(mjs|sh)$|launch\.mjs$|launcher/|test/deploy/|src/(convex-admin|platform|rpc-auth|safe-git|secure-url|startup-env|system-tools|trusted-fs)\.ts$)' "$changed"; then linux_ok=1; fi
+  && ! grep -qE '^ios/|^check\.sh$|^runner/(scripts/[^/]*\.(mjs|sh)$|launch\.mjs$|launcher/|test/deploy/|src/(convex-admin|platform|rpc-auth|safe-git|secure-url|system-tools|trusted-fs)\.ts$)' "$changed"; then linux_ok=1; fi
 # --runner is only Node, whatever changed: the runner's self-update sends
 # it from a clone on main, where nothing has, and with Tinker Desk away a
 # Linux host should still take it rather than this Mac (Codex, 9 Nov).

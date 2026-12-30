@@ -10,7 +10,7 @@ import { claimMove } from '../helpers/move-claim.ts';
 import { call } from '../helpers/convex-memory.ts';
 import { ARCHIVE_FORMAT, packFiles } from '../../src/archive-format.ts';
 import { OLDER_LIMITS } from '../../src/archive-texts.ts';
-import { OWNER, LAPTOP, STUDIO, MINI, MINI_KEY, T, U, MIB, T0, ASKER, moves, archive, setup, type S, type Doc, segment, thread, fine, report, where, events, simple } from '../helpers/archive-memory.ts';
+import { OWNER, LAPTOP, STUDIO, MINI, MINI_KEY, T, U, MIB, T0, ASKER, moves, archive, setup, type S, type Doc, segment, thread, fine, report, where, events, simple, letSend } from '../helpers/archive-memory.ts';
 
 const keyOf = (runnerId: string) => (runnerId === MINI ? MINI_KEY : OWNER);
 const markOf = (s: S, id = T) => s.b.rows('archiveMarks').find((m) => m.threadId === id)!;
@@ -144,7 +144,7 @@ test('a hole the new computer has later, in its own text, says nothing of what w
 test('on to a third computer, and back to the first: all of it from before the last move is found', async (t) => {
   const s = await moved(t);
   await send(s, STUDIO, [note(3, 'apple moved from the Laptop')]);
-  await call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(s.b, MINI, true);
   assert.ok('at' in (await call(s.b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report: fine() })));
   await move(s, MINI, { from: STUDIO });
   await send(s, MINI, [note(4, 'apple moved from the Studio')]);

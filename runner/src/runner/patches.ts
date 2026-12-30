@@ -1,4 +1,4 @@
-// Patches: reading a folder's patch set, trusting it, running its hooks, actions and live commands, and rendering its panels (patches.ts has the files).
+// What a thread's folder and its plugins give it (patches.ts, plugin-panels.ts), trusting its worktree.json and Claude Code settings, running actions and plugins' checks, and rendering panels.
 // Part of the Runner (runner.ts), split out on 4 Nov 2026 as a plain move so a
 // fork's change to one area doesn't clash with another's. Each method's `this`
 // is the Runner; runner.ts puts them on its prototype.
@@ -8,41 +8,36 @@ import { convexFolderFor, type ConvexKey, type ConvexDeployments, type ConvexLog
 import type { Action, EventBody, Panel } from '../protocol.ts';
 import { borrowedPanelId } from './buttons.ts';
 import { ErrorCode, RpcError } from '../protocol.ts';
-import { Projects } from '../projects.ts';
 import { threadEnv } from '../restart.ts';
 import { paths } from '../config.ts';
 import { isDirectory } from '../fsutil.ts';
 import { inProtectedOutside, offDataVolume } from '../secrets-guard.ts';
-import { checkReach, commandFiles, isPatchFile, type ClaudeVerdict } from '../patch-trust.ts';
+import { checkReach, commandFiles, type ClaudeVerdict } from '../patch-trust.ts';
 import type { AgentWrite } from '../adapters/types.ts';
 import { CLAUDE_PATCH_ID, claudeCommands, claudeOptions, settingsCommands, settingsNamedPaths, type ClaudeOptions } from '../claude-trust.ts';
 import { canonicalPath, inPatchFolder, runsAsCodeByName, type CodeWrite } from '../code-writes.ts';
 import type { PatchInfo } from '../protocol.ts';
 import { plainLine, waitingWhy } from '../patch-changes.ts';
-import { automaticTrust, isInside, EMPTY_PATCH_SET, PATCH_EXTENSIONS, patchDirs, projectRoots, hookApplies, loadPatchSet, applyLive, hasLive, projectPanels, renderListPanel, renderPanel, toggleListPanel, NoSwitches, runCommand, PATCH_SH_MAX_BYTES, type CommandOutcome, type LiveRunOptions, type PanelRender, type PatchSet, type PatchThread, type ProjectFolder, projectPatchFiles, worktreePatchFiles } from '../patches.ts';
+import { isInside, EMPTY_PATCH_SET, projectRoots, loadPatchSet, projectPanels, renderPanel, runCommand, type CommandOutcome, type PanelRender, type PatchSet, type ProjectFolder, worktreePatchFiles } from '../patches.ts';
 import { realpath, repoTop } from '../module-scan.ts';
 import { trustBoundEnv } from '../script-trust.ts';
 import { plainShell } from '../system-tools.ts';
 import type { RunningServer } from '../plugin-servers.ts';
 import { clicksOnly } from '../platform.ts';
-import { folderHolding, isWorktreeJson, parseWorktreeJson, readWorktreeJsonBytes } from '../worktree-json.ts';
-import { withoutReplaced, type PluginCheck, type PluginThread } from '../plugin-panels.ts';
-import { liveCommandEnv } from '../shell-allowlist.ts';
-import { SCAN_SHOWN_MS, codeOfUnhashedPatch, commandShown, type CodeScan, type UnsureWhy } from '../unhashed-scan.ts';
-import type { EditsAsk } from '../trust-off-thread.ts';
+import { folderHolding, parseWorktreeJson, readWorktreeJsonBytes } from '../worktree-json.ts';
+import type { PluginCheck, PluginThread } from '../plugin-panels.ts';
 import fs from '../trusted-fs.ts';
 import os from 'node:os';
 import path from 'node:path';
 import type { ThreadState, Turn } from '../runner.ts';
 import type { ThreadRecord } from '../store.ts';
-import { FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, PATCHES_TTL_MS } from './timings.ts';
+import { FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, PATCHES_TTL_MS } from './timings.ts';
 import { runningSession } from '../cli-session.ts';
 import { safeStart } from '../safe-cut.ts';
 
-// One command after a turn, from a patch's hook or a plugin's check. `problem`
-// is asked just before it runs: why it mustn't (empty: nothing to say).
-type AfterTurn = Pick<PluginCheck, 'id' | 'title' | 'patch' | 'command' | 'tell' | 'cwd'> & {
-  from: string;
+// A plugin's check after a turn. `problem` is asked just before it runs: why it
+// mustn't (empty: nothing to say).
+type AfterTurn = PluginCheck & {
   problem: () => string | undefined;
   how: () => { command: string; env: NodeJS.ProcessEnv; shell: string[] | undefined };
 };
@@ -59,38 +54,41 @@ function redact(text: string): string {
     .replace(/(?<![\w/.-])[A-Za-z0-9_+-]{32,}(?![\w/.-])/g, '...');
 }
 
-// What's said in the thread and Patches when a patch makes every edit ask.
-function editsAskText(patch: string, why: UnsureWhy | undefined): string {
-  return redact(editsAskWords(patch, why));
+// A command shown in a note: its first words, with what could be a secret left out.
+function commandShown(command: string): string {
+  const words = command
+    // A URL's user and password.
+    .replace(/:\/\/[^\s/@]*@/g, '://...@')
+    .split(/\s+/)
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const [i, w] of words.entries()) {
+    if (out.length >= 4) {
+      out.push('...');
+      break;
+    }
+    const secretish =
+      (i > 0 && /token|key|secret|pass|auth|bearer|cookie/i.test(words[i - 1])) ||
+      /(token|key|secret|pass|auth)[^=]*=/i.test(w) ||
+      /^[A-Za-z0-9_+=-]{24,}$/.test(w.replace(/^['"]|['"]$/g, ''));
+    out.push(secretish ? '...' : w.length > 80 ? `${w.slice(0, 80)}...` : w);
+  }
+  return out.join(' ');
 }
 
-function editsAskWords(patch: string, why: UnsureWhy | undefined): string {
+// What's said in the thread when a worktree.json's teardown makes every edit ask.
+function editsAskText(file: string, command: string, problem: string): string {
   const home = os.homedir();
-  const name = patch.startsWith(home + path.sep) ? `~${patch.slice(home.length)}` : patch;
-  const head = `Ask and Auto threads ask before every file edit while ${name} is loaded`;
-  if (!why) return `${head}, as Threadbear can't tell what it runs.`;
-  const real = (f: string) => canonicalPath(f).toLowerCase();
-  const where = real(why.file) !== real(patch) ? ` in ${path.basename(why.file)}` : '';
-  const line = why.line ? ` (line ${why.line}${where})` : where ? ` (${where.slice(1)})` : '';
-  const problem = why.problem
+  const name = file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file;
+  const why = problem
     .trim()
     .replace(/^the command (line \d+ )?/, '')
-    .replace(/,? which patch trust can't follow\.?$/, '')
+    .replace(/,? which Threadbear can't follow\.?$/, '')
     .replace(/\.$/, '');
-  if (!why.command) return `${head}: ${problem}${line}.${why.fix ? ` ${why.fix}` : ''}`;
-  const shown = commandShown(why.command);
-  return `${head}: Threadbear can't follow \`${shown}\`${line}, as it ${problem}. ${EDITS_ASK_FIX}`;
+  return redact(`Ask and Auto threads ask before every file edit here: Threadbear can't follow \`${commandShown(command)}\`, the teardown in ${name}, as it ${why}. Put its steps in one script that runs only plain programs, and it can.`);
 }
 
-
-const EDITS_ASK_FIX = "Write the command as plain text, or build it only from constants in the file (like `node ${join(import.meta.dirname, 'x.mjs')}`), so Threadbear can see what it runs.";
-
 export const patchesPart = {
-  // The thread as a patch's functions see it (PatchThread).
-  patchThread(this: Runner, rec: ThreadRecord): PatchThread {
-    return this.projects?.patchThread(rec) ?? { title: rec.title, projects: [] };
-  },
-
   // What the thread's folder gives it (see Runtime.patches): the last set
   // read, with a fresh read started when it's stale.
   patchSet(this: Runner, st: ThreadState): PatchSet {
@@ -98,9 +96,9 @@ export const patchesPart = {
     const now = this.clock.now();
     const folders = this.projects?.foldersFor(rec) ?? [];
     // A mode change can change what the folder's Claude settings wait on.
-    // The title and projects too, which a patch's `when` can look at
-    // (PatchThread): a rename or joining a project reads them again.
-    const key = JSON.stringify([rec.cwd, folders, rec.provider === 'claude' && claudeOptions(rec).grants, this.patchThread(rec)]);
+    // The title and projects too, which a plugin may be told: a rename or
+    // joining a project reads them again.
+    const key = JSON.stringify([rec.cwd, folders, rec.provider === 'claude' && claudeOptions(rec).grants, rec.title, this.projects?.titlesFor(rec)]);
     if (rt.patches && rt.patches.cwd === rec.cwd && rt.patches.key !== key) {
       // Same folder, different projects: keep showing what there is while
       // the new set loads, rather than flashing the panels away.
@@ -127,7 +125,7 @@ export const patchesPart = {
     return rt.patches.set;
   },
 
-  // Loads patches on demand when a client opens a thread whose patches were
+  // Reads them on demand when a client opens a thread whose folder's reads were
   // deferred (archived threads skipped by list()). Pushes a fresh summary right
   // away if synchronous built-in panels appear before refreshPatches finishes.
   warmPatches(this: Runner, st: ThreadState): void {
@@ -136,9 +134,9 @@ export const patchesPart = {
     if (!had && (set.panels.length || set.actions.length || set.patches.length)) this.markSummaryDirty(st);
   },
 
-  // Reads the folder's patches again; a change sends a new summary, and a
-  // patch file that has appeared or broken since the last read is said in
-  // the transcript (not on the first read, which would say it at startup).
+  // Reads the folder again; a change sends a new summary, and a worktree.json
+  // that has come to wait or broken since the last read is said in the
+  // transcript (not on the first read, which would say it at startup).
   refreshPatches(this: Runner, st: ThreadState): Promise<void> {
     // Only a call that starts the read keeps it: one made while a read runs
     // (a live poll) gets back a finished promise, which would leave
@@ -147,20 +145,20 @@ export const patchesPart = {
     const started = st.rt.patches && !st.rt.patches.refreshing ? st.rt.patches : undefined;
     // Every caller leaves it to run, so a failure after its loads (an event
     // append on a full disk) is a warning here, not an unhandled rejection.
-    const read = this.readPatches(st).catch((e: unknown) => this.log.warn('could not finish reading the patches', { threadId: st.rec.id, error: String(e) }));
+    const read = this.readPatches(st).catch((e: unknown) => this.log.warn('could not finish reading the folder', { threadId: st.rec.id, error: String(e) }));
     if (started?.refreshing) started.read = read;
     this.patchReads.add(read);
     void read.finally(() => this.patchReads.delete(read));
     return read;
   },
 
-  // Resolves once no thread's patches are being read. For tests: the
+  // Resolves once no thread's folder is being read. For tests: the
   // reads go to the disk asynchronously, so a tick or two isn't enough.
   async patchesIdle(this: Runner): Promise<void> {
     while (this.patchReads.size) await Promise.allSettled([...this.patchReads]);
   },
 
-  // Resolves once this thread's patches are read, including a read asked
+  // Resolves once this thread's folder is read, including a read asked
   // for again while one ran. What patches.trust and a panel button wait on:
   // patchesIdle waits for every thread's, and with many threads polling
   // live state or slow to read there may never be a moment with none
@@ -186,13 +184,11 @@ export const patchesPart = {
     let set: PatchSet;
     let pluginsLive = false;
     try {
-      base = await this.loadSharedPatchSet(cwd, this.projects?.foldersFor(rec) ?? [], this.projects?.allFolders() ?? []);
+      base = await this.loadSharedPatchSet(cwd, this.projects?.foldersFor(rec) ?? []);
       // Claude threads only: a Codex thread doesn't read them.
       const claude = rec.provider === 'claude' ? await this.claudePatchInfo(cwd, claudeOptions(rec)) : undefined;
       if (claude) base = { ...base, patches: [...base.patches, claude] };
-      base = await this.withEditsAsk(base, cwd);
-      // `base` keeps what a plugin takes over: the patch still gives it.
-      set = await applyLive(this.withoutPluginParts(st, base), { cwd, threadId: rec.id, thread: this.patchThread(rec), run: (command, dir, opts) => this.runLiveCommand(rec.id, command, dir, opts), verify: (file, hash) => this.patchTrust.verify(file, hash), outside: (command, dir, all) => this.patchTrust.outsideProblem?.(command, dir, all) });
+      set = base;
       const plugins = this.pluginsFor(st);
       if (plugins?.panels.length || plugins?.actions.length) set = { ...set, panels: [...set.panels, ...plugins.panels], actions: [...set.actions, ...plugins.actions] };
       pluginsLive = plugins?.live ?? false;
@@ -210,7 +206,7 @@ export const patchesPart = {
         set = { ...set, panels };
       }
     } catch (e) {
-      this.log.warn('could not read the folder for patches', { threadId: rec.id, cwd, error: String(e) });
+      this.log.warn('could not read the folder', { threadId: rec.id, cwd, error: String(e) });
       base = entry.base;
       set = entry.set;
     }
@@ -230,20 +226,20 @@ export const patchesPart = {
       this.markSummaryDirty(st);
       return;
     }
-    // What the files give is said in the transcript; live state (a chip
-    // coming and going) only moves the summary, never thread.json.
+    // What the folder itself says is said in the transcript; a plugin's chip
+    // coming and going only moves the summary, never thread.json.
     if (entry.loaded && JSON.stringify(entry.base) !== JSON.stringify(base)) this.notePatchChanges(st, entry.base, base);
     const changed = JSON.stringify(entry.set) !== JSON.stringify(set);
     entry.base = base;
     entry.set = set;
-    entry.live = hasLive(base) || pluginsLive;
+    entry.live = pluginsLive;
     entry.loaded = true;
     if (changed) this.markSummaryDirty(st);
     if (entry.live) this.armLivePoll();
   },
 
   // What plugins on for this folder's project add (plugin-panels.ts). Never
-  // takes the folder's patches down with it.
+  // takes the rest of what the folder gives down with it.
   pluginsFor(this: Runner, st: ThreadState): { panels: Panel[]; actions: Action[]; live: boolean } | undefined {
     if (!this.pluginPanels) return undefined;
     try {
@@ -254,18 +250,8 @@ export const patchesPart = {
     }
   },
 
-  withoutPluginParts(this: Runner, st: ThreadState, base: PatchSet): PatchSet {
-    if (!this.pluginPanels) return base;
-    try {
-      return withoutReplaced(base, this.pluginPanels.replaced(this.pluginThread(st)));
-    } catch (e) {
-      this.log.warn('could not read what plugins take over', { threadId: st.rec.id, error: String(e) });
-      return base;
-    }
-  },
-
-  // Whose repos may suggest plugins. A project's too: a repo you're between
-  // threads in is still one of yours.
+  // Whose repos may suggest plugins, or hold old patches. A project's too: a
+  // repo you're between threads in is still one of yours.
   suggestingFolders(this: Runner): string[] {
     const open = [...this.threads.values()].filter((st) => !st.rt.deleted && !st.rec.archivedAt);
     return [...open.map((st) => st.rec.cwd), ...(this.projects?.allFolders() ?? [])];
@@ -273,19 +259,20 @@ export const patchesPart = {
 
   // The thread as a plugin may be told of it.
   pluginThreadNow(this: Runner, st: ThreadState): PluginThread {
-    return { ...this.pluginThread(st), live: this.bucket(st.rec) === 'inbox', full: () => this.modeOf(st.rec) === 'full' };
+    return { ...this.pluginThread(st), live: this.bucket(st.rec) === 'inbox', full: () => this.reach(st.rec) === 'full' };
   },
 
   pluginThread(this: Runner, { rec, rt }: ThreadState): Omit<PluginThread, 'live' | 'full'> {
-    return { id: rec.id, cwd: rec.cwd, title: rec.title, projects: this.patchThread(rec).projects.map((p) => p.title), folders: (this.projects?.foldersFor(rec) ?? []).map((f) => f.folder), ...(rt.waitingChecks ? { waiting: rt.waitingChecks } : {}) };
+    return { id: rec.id, cwd: rec.cwd, title: rec.title, projects: this.projects?.titlesFor(rec) ?? [], folders: (this.projects?.foldersFor(rec) ?? []).map((f) => f.folder), ...(rt.waitingChecks ? { waiting: rt.waitingChecks } : {}) };
   },
 
   // A plugin's live panel says something new: the folder's threads read it,
-  // and the inbox's that have the folder through a project.
+  // the inbox's that have the folder through a project, and those with one of
+  // its panels from a panel button.
   rereadPluginPanels(this: Runner, folder: string): void {
     for (const st of this.threads.values()) {
       if (st.rt.deleted || !st.rt.patches) continue;
-      if (st.rec.cwd === folder || (this.bucket(st.rec) === 'inbox' && this.pluginPanels?.places(this.pluginThread(st)).includes(folder))) this.rereadPatches(st);
+      if (st.rec.cwd === folder || st.rec.buttons?.some((b) => b.pressed && b.panel?.cwd === folder) || (this.bucket(st.rec) === 'inbox' && this.pluginPanels?.places(this.pluginThread(st)).includes(folder))) this.rereadPatches(st);
     }
   },
 
@@ -308,49 +295,42 @@ export const patchesPart = {
   },
 
   // Panel buttons' panels (docs/protocol/events.md, "Reply buttons"): each pressed
-  // one's panel as a thread in its folder has it, its badge and summary run
-  // there (a patch's server starts from them), under an id of its own and
-  // with `{threadId}` left empty: the thread beside it isn't one of that
-  // folder's, so the page shouldn't take it for one (the YouTube page then
-  // offers its own threads to ask in). One that has gone is left out.
+  // one's panel as its own folder has it, under an id of its own. One that has
+  // gone is left out.
   async borrowedPanelSet(this: Runner, st: ThreadState): Promise<Panel[]> {
     const out: Panel[] = [];
     for (const { cwd, panelId } of this.borrowedPanels(st)) {
-      const panel = await this.borrowedPanel(st, cwd, panelId);
+      const panel = await this.borrowedPanel(st, cwd, panelId, false);
       if (panel) out.push(panel);
     }
     return out;
   },
 
   // One of them, as borrowedPanelSet has it: on its own, a press shows it
-  // without waiting for the rest of the thread's patches (showPanelButton).
-  async borrowedPanel(this: Runner, st: ThreadState, cwd: string, panelId: string): Promise<Panel | undefined> {
-    const shown = await this.folderPanelLive(st, cwd, panelId);
-    return shown && { ...shown, id: borrowedPanelId(cwd, panelId), from: cwd, ...(shown.url ? { url: shown.url.replaceAll('{threadId}', '') } : {}) };
+  // without waiting for the rest of what the thread's folder gives
+  // (showPanelButton).
+  async borrowedPanel(this: Runner, st: ThreadState, cwd: string, panelId: string, pressed: boolean): Promise<Panel | undefined> {
+    const shown = await this.folderPanelLive(st, cwd, panelId, pressed);
+    return shown && { ...shown, id: borrowedPanelId(cwd, panelId), from: cwd };
   },
 
-  // A folder's web panel as add_button found it (folderPanel), with its
-  // live state run in that folder for this thread: its badge and summary,
-  // and its `when`, which can hide it (undefined then, or when it's gone).
-  async folderPanelLive(this: Runner, st: ThreadState, cwd: string, panelId: string): Promise<Panel | undefined> {
-    const { rec } = st;
+  // A folder's web panel by its id, for this thread to show: a plugin's as it
+  // is now (PluginPanels.lend), or a built-in one. Undefined when it has gone,
+  // or isn't one to show just now.
+  async folderPanelLive(this: Runner, st: ThreadState, cwd: string, panelId: string, pressed: boolean): Promise<Panel | undefined> {
     try {
       if (!isDirectory(cwd)) return undefined;
-      const theirs = await this.loadSharedPatchSet(cwd, [], this.projects?.allFolders() ?? []);
-      const panel = theirs.panels.find((p) => p.id === panelId && p.kind === 'url');
-      if (!panel) return undefined;
-      const one = { ...EMPTY_PATCH_SET, panels: [panel], patches: theirs.patches.filter((p) => p.id === panel.patch) };
-      const live = await applyLive(one, { cwd, threadId: rec.id, thread: this.patchThread(rec), run: (command, dir, opts) => this.runLiveCommand(rec.id, command, dir, opts), verify: (file, hash) => this.patchTrust.verify(file, hash), outside: (command, dir, all) => this.patchTrust.outsideProblem?.(command, dir, all) });
-      return live.panels[0];
+      const builtin = projectPanels(cwd, this.panelsRoot, [], this.folderCache).find((p) => p.id === panelId && p.kind === 'url');
+      return builtin ?? (await this.pluginPanels?.lend(this.pluginThreadNow(st), cwd, panelId, pressed));
     } catch (e) {
-      this.log.warn('could not read a panel button\'s panel', { threadId: rec.id, cwd, error: String(e) });
+      this.log.warn('could not read a panel button\'s panel', { threadId: st.rec.id, cwd, error: String(e) });
       return undefined;
     }
   },
 
-  // Puts a pressed panel button's panel among the thread's own now, with
-  // the badge and summary it was just read with, until the next read of
-  // the thread's patches brings it (with whatever else changed).
+  // Puts a pressed panel button's panel among the thread's own now, as it was
+  // just read, until the next read of the thread's folder brings it (with
+  // whatever else changed).
   addBorrowedPanel(this: Runner, st: ThreadState, panel: Panel): void {
     const entry = st.rt.patches;
     if (!entry) return;
@@ -366,14 +346,13 @@ export const patchesPart = {
   // it's read once per FOLDER_CACHE_MS for all of them: a couple of hundred
   // threads share a few dozen folders, and each reading its own set again
   // every 15 seconds kept the runner busy for seconds on a loaded Mac.
-  // Sets aren't changed once made (applyLive makes new ones), so sharing
-  // one is safe, as sharing a patch file's module already was.
-  loadSharedPatchSet(this: Runner, cwd: string, folders: ProjectFolder[], allFolders: string[]): Promise<PatchSet> {
-    const key = JSON.stringify([cwd, folders, allFolders]);
+  // Sets aren't changed once made, so sharing one is safe.
+  loadSharedPatchSet(this: Runner, cwd: string, folders: ProjectFolder[]): Promise<PatchSet> {
+    const key = JSON.stringify([cwd, folders]);
     const now = this.clock.now();
     const hit = this.sharedPatchSets.get(key);
     if (hit && now - hit.at < FOLDER_CACHE_MS) return hit.set;
-    const set = loadPatchSet(cwd, this.panelsRoot, this.patchCache, folders, allFolders, this.folderCache, this.patchTrust);
+    const set = loadPatchSet(cwd, this.panelsRoot, folders, this.folderCache, this.patchTrust);
     const entry = { at: now, set };
     this.sharedPatchSets.set(key, entry);
     set.catch(() => {
@@ -383,7 +362,7 @@ export const patchesPart = {
   },
 
   // Forgets what was read from the folders, after something that may have
-  // changed them: the next patch reads go to the disk.
+  // changed them: the next reads go to the disk.
   forgetFolders(this: Runner): void {
     this.folderCache.clear();
     this.claudeChecks.clear();
@@ -391,55 +370,9 @@ export const patchesPart = {
     // And a look already under way isn't shared with the reads after this.
     this.offThread?.forget();
     this.sharedPatchSets.clear();
-    // A turn may have changed what they read (comments resolved, a handback).
-    // One still running is kept, so it isn't started again beside itself.
-    this.dropFinishedLiveRuns();
   },
 
-  // A live state command (when, badge), shared by every thread that runs
-  // the same one in the same folder: Tandem's patch runs tandem status and
-  // tandem comments for each thread in a video folder every LIVE_POLL_MS.
-  // On a loaded Mac each took longer than that, so they piled up, nine at a
-  // time, and every spawn blocked the event loop for a second or so. Now
-  // one run serves them all for LIVE_SHARE_MS, and a poll that comes round
-  // while it's still going joins it. Live state is about the folder (what
-  // a tool says about the files there), not about one thread.
-  runLiveCommand(this: Runner, threadId: string, command: string, cwd: string, opts?: LiveRunOptions): Promise<CommandOutcome> {
-    const key = `${cwd}\u0000${opts?.sanitizePath ? 's' : ''}\u0000${command}`;
-    const hit = this.liveRuns.get(key);
-    if (hit && (hit.doneAt === undefined || this.clock.now() - hit.doneAt < LIVE_SHARE_MS)) return hit.out;
-    // Finished runs past their share go now, not at the next turn's end: a
-    // command whose text changes each poll (a timestamp in it) would
-    // otherwise keep every output, each up to PATCH_SH_MAX_BYTES (Codex's
-    // review, 13 Nov).
-    const now = this.clock.now();
-    for (const [k, run] of this.liveRuns) if (run.doneAt !== undefined && now - run.doneAt >= LIVE_SHARE_MS) this.liveRuns.delete(k);
-    const entry: { doneAt?: number; out: Promise<CommandOutcome> } = { out: this.runPatchCommand(threadId, command, cwd, opts) };
-    this.liveRuns.set(key, entry);
-    void entry.out.then(
-      () => (entry.doneAt = this.clock.now()),
-      () => {
-        if (this.liveRuns.get(key) === entry) this.liveRuns.delete(key);
-      },
-    );
-    return entry.out;
-  },
-
-  // A command a patch's function runs (list panels, live state): in its
-  // folder, with the thread's variables, like an action.
-  // Each with liveCommandEnv's git settings, which turn off what a repo's
-  // own .git/config could make git run (shell-allowlist.ts).
-  // Trust-bound project patches (opts.sanitizePath) avoid login-shell PATH
-  // modification and run with a sanitized PATH (Daybreak 209).
-  runPatchCommand(this: Runner, threadId: string, command: string, cwd: string, opts?: LiveRunOptions) {
-    const env = opts?.sanitizePath
-      ? trustBoundEnv((runnerPath) => threadEnv(threadId, this.cfg.home, runnerPath), { home: os.homedir(), top: opts.top ?? repoTop(realpath(cwd)) })
-      : { ...process.env, ...threadEnv(threadId, this.cfg.home) };
-    const shell = opts?.sanitizePath ? (this.actionShell ?? plainShell()) : this.actionShell;
-    return runCommand(command, { cwd, env: { ...env, ...liveCommandEnv(env) }, shell, timeoutMs: this.actionTimeoutMs, killGroup: true, maxBytes: PATCH_SH_MAX_BYTES });
-  },
-
-  // Reads live state again for the inbox's threads that have any, every
+  // Reads plugins' live panels again for the inbox's threads that have any, every
   // LIVE_POLL_MS while there are some. Hibernating and Den threads wait
   // until they're back (patchSet reads again on the next summary). Kept
   // threads on a draining runner keep polling their live state via
@@ -461,39 +394,26 @@ export const patchesPart = {
   },
 
   notePatchChanges(this: Runner, st: ThreadState, before: PatchSet, after: PatchSet): void {
-    const was = new Map(before.patches.map((p) => [p.id + '@' + p.source, p]));
+    const was = new Map(before.patches.map((p) => [p.id, p]));
     for (const p of after.patches) {
       // Claude's settings are said when a session starts without them
       // (noteClaudeSkipped), which is when it matters.
-      if (p.source === 'builtin' || p.source === 'claude') continue;
-      const old = was.get(p.id + '@' + p.source);
+      if (p.source !== 'project') continue;
+      const old = was.get(p.id);
+      const name = `${path.basename(folderHolding(p.file!))}/.threadbear/worktree.json`;
       if (p.error) {
-        if (old?.error !== p.error) this.emit(st, { type: 'system.note', text: `Patch ${p.id} couldn't load: ${p.error}` });
-        continue;
+        if (old?.error !== p.error) this.emit(st, { type: 'system.note', text: `Couldn't use the worktree setup: ${plainLine(name, 80)}: ${p.error}` });
+      } else if (p.untrusted && (old?.untrusted !== p.untrusted || old?.hash !== p.hash)) {
+        this.emit(st, { type: 'system.note', text: `Not using the worktree setup yet: ${waitingWhy(p)}. Trust ${plainLine(name, 80)} in Setup and hooks to use it.` });
       }
-      if (p.untrusted) {
-        if (old?.untrusted !== p.untrusted || old?.hash !== p.hash) {
-          this.emit(st, { type: 'system.note', text: `Patch ${plainLine(p.id, 80)} isn't loaded: ${waitingWhy(p)}. Trust it in Patches to load it.` });
-        }
-        continue;
-      }
-      if (old && !old.error && !old.untrusted) continue;
-      const gives: string[] = [];
-      const actions = after.actions.filter((a) => a.patch === p.id).map((a) => a.title);
-      const panels = after.panels.filter((x) => x.patch === p.id).map((x) => x.title);
-      const hooks = after.hooks.filter((x) => x.patch === p.id).map((x) => x.title);
-      if (actions.length) gives.push(`${actions.length === 1 ? 'action' : 'actions'} ${actions.join(', ')}`);
-      if (panels.length) gives.push(`${panels.length === 1 ? 'panel' : 'panels'} ${panels.join(', ')}`);
-      if (hooks.length) gives.push(`${hooks.length === 1 ? 'hook' : 'hooks'} ${hooks.join(', ')}`);
-      this.emit(st, { type: 'system.note', text: `Patch ${p.id} ${old ? 'loads again' : 'added'}: ${gives.join(', ') || 'nothing yet'}.` });
     }
   },
 
-  // patches.trust: trusts the versions of a thread's untrusted patch files
-  // that the app showed (by hash), then reads every thread's patches again.
+  // patches.trust: trusts the versions of what waits in a thread's Setup and
+  // hooks that the app showed (by hash), then reads every thread's folder again.
   // Only files the thread lists as untrusted: this isn't a way to trust
-  // any path. One it lists that already loads is skipped: trusting a patch
-  // trusts its repo, so the row beside it can show Trust a moment too long.
+  // any path. One it lists that's already trusted is skipped: its row can show
+  // Trust a moment too long.
   async trustPatches(this: Runner, threadId: string, files: { file: string; hash: string }[]): Promise<{ trusted: string[] }> {
     const st = this.mustGet(threadId);
     const listed = this.patchSet(st).patches.filter((p) => p.file);
@@ -501,52 +421,48 @@ export const patchesPart = {
     const wanted = files.filter(({ file }) => waiting.some((w) => w.file === file) || !listed.some((p) => p.file === file && !p.untrusted && !p.error));
     for (const { file, hash } of wanted) {
       const p = waiting.find((w) => w.file === file);
-      if (!p) throw new RpcError(ErrorCode.badParams, `${file} isn't one of this thread's patches waiting to be trusted`);
+      if (!p) throw new RpcError(ErrorCode.badParams, `${file} isn't waiting to be trusted in this thread`);
       if (p.hash !== hash) throw new RpcError(ErrorCode.badParams, `${path.basename(file)} has changed since it was shown; look again`);
     }
     if (!wanted.length) return { trusted: [] };
     const trusted = wanted
       .filter(({ file, hash }) => (waiting.find((w) => w.file === file)?.source === 'claude' ? this.patchTrust.trustClaude(st.rec.cwd, hash) : this.patchTrust.trust(file, hash)))
       .map((f) => f.file);
-    this.log.info('patches trusted', { threadId, files: trusted });
+    this.log.info('setup or settings trusted', { threadId, files: trusted });
     this.rereadAllPatches();
     await this.threadPatchesIdle(st);
     return { trusted };
   },
 
-  // patches.untrust: stops trusting the repo one of the thread's project
-  // patches is in (loaded or waiting), then reads every thread's patches
-  // again: its patches wait for a yes in Patches.
+  // patches.untrust: stops trusting the worktree.json of a repo the thread is
+  // in (waiting or not), then reads every thread's folder again: it waits for
+  // a yes in Setup and hooks.
   async untrustPatches(this: Runner, threadId: string, file: string): Promise<{ untrusted: boolean }> {
     const st = this.mustGet(threadId);
     const mine = this.patchSet(st).patches.find((p) => p.file === file && p.source === 'project');
-    if (!mine) throw new RpcError(ErrorCode.badParams, `${file} isn't one of this thread's project patches`);
+    if (!mine) throw new RpcError(ErrorCode.badParams, `${file} isn't the worktree setup of a repo this thread is in`);
     const untrusted = this.patchTrust.untrust(file);
-    this.log.info('patches untrusted', { threadId, file, untrusted });
+    this.log.info('worktree setup untrusted', { threadId, file, untrusted });
     this.rereadAllPatches();
     await this.threadPatchesIdle(st);
     return { untrusted };
   },
 
-  // Trusts patch files a Full access thread's verified edit wrote (an
-  // adapter's 'wrote' on 'full', never a preview: the caller checks), as
-  // that edit left them: each only while it still hashes to `sha256`,
-  // checked in the same read the trust hash is made from, only inside
-  // `folder` (the thread's), only an Edit of trusted bytes or a whole
-  // Write, and only when every other file in the patch is bytes trusted
-  // before or another verified edit's (patch-trust.ts). A helper the agent
-  // edited carries on the patches importing it the same way. With
-  // `claude`, the folder's Claude Code settings and the scripts they name
+  // Approves what a Full access thread's verified edit wrote (an adapter's
+  // 'wrote' on 'full', never a preview: the caller checks), as that edit left
+  // it: each file only while it still hashes to `sha256`, only inside `folder`
+  // (the thread's), and only an Edit of approved bytes or a whole Write
+  // (patch-trust.ts). A script a trusted worktree.json runs goes on running.
+  // With `claude`, the folder's Claude Code settings and the scripts they name
   // count too (claude-trust.ts).
   trustAgentPatches(this: Runner, files: AgentWrite[], folder: string, claude = false): void {
-    const done: string[] = [];
+    let trusted = false;
     for (const { path: file, sha256, base } of files) {
-      done.push(...this.patchTrust.trustAgentWrite(file, sha256, base, folder));
-      if (claude && !isPatchFile(file) && this.patchTrust.trustClaudeEdit(folder, file, sha256, base)) done.push(file);
+      this.patchTrust.trustAgentWrite(file, sha256, base, folder);
+      if (claude && this.patchTrust.trustClaudeEdit(folder, file, sha256, base)) trusted = true;
     }
-    // A patch file written in a repo already trusted loads as it is: read
-    // it now, so the agent sees what it wrote.
-    if (done.length || files.some(({ path: f }) => inPatchFolder(f))) this.rereadAllPatches();
+    // Read a worktree.json it wrote now, so the thread says it waits.
+    if (trusted || files.some(({ path: f }) => inPatchFolder(f))) this.rereadAllPatches();
   },
 
   // Whether an edit of `file` (absolute) by the thread `rec` changes code
@@ -562,15 +478,11 @@ export const patchesPart = {
   //   not, from the login's folder, the thread's or absolute: they run in
   //   every session on that login. The same for the thread folder's
   //   settings.
-  // - Patches that load without a hash (home's, Threadbear's own
-  //   checkout's): what one is a link to, imports and names, a missing
-  //   one included, absolute or `~/` paths in it, and its `./` paths from
-  //   where its commands run: the thread's folder, or for a patch from a
-  //   project's folder, that folder. One that can run something it can't
-  //   follow asks for every edit (Codex review), and answers 'unsure', so
-  //   the card doesn't say this file runs. What such a hook runs by name
-  //   (`npm test`, a tool on PATH) is the folder's own code, run as its
-  //   owner set it up, and isn't followed.
+  // - A worktree.json that's trusted whatever it holds (Threadbear's own
+  //   checkout's), and the scripts it names. A teardown it can't follow asks
+  //   for every edit (Codex review), and answers 'unsure', so the card doesn't
+  //   say this file runs. What it runs by name (`npm test`, a tool on PATH)
+  //   is the folder's own code, run as its owner set it up, and isn't followed.
   writeRunsAsCode(this: Runner, rec: ThreadRecord, file: string): CodeWrite {
     const cwd = rec.cwd;
     const home = this.panelsRoot ?? os.homedir();
@@ -617,8 +529,8 @@ export const patchesPart = {
         // Each command as a shell runs it, from where hooks run (the
         // thread's folder) and the login's: the script it names, quoted
         // names with spaces too, and what that imports or runs in turn.
-        // What it can't follow doesn't make every edit ask, unlike an
-        // unhashed patch's: these are the user's own hooks, and on 6 Nov
+        // What it can't follow doesn't make every edit ask: these are the
+        // user's own hooks, and on 6 Nov
         // eight of Mike's thirty didn't follow all the way (a decision
         // for him, in the fix's report).
         for (const command of settingsCommands(s.file)) {
@@ -662,40 +574,16 @@ export const patchesPart = {
         if (reach.files.some(same)) return true;
         if (reach.problem && isInside(real, canonicalPath(reach.top).toLowerCase())) checkUnsure = true;
       }
-      // Every patch folder the thread reads, as loadPatchSet does, its
-      // projects' too, as their hooks run at the end of its turns: the ones
-      // that load without a hash.
-      const dirs = new Map<string, { source: 'home' | 'project'; from: string }>();
-      for (const d of patchDirs(cwd, home)) dirs.set(d.dir, { source: d.source, from: cwd });
-      for (const root of projectRoots(cwd, this.projects?.foldersFor(rec) ?? [])) {
-        for (const d of patchDirs(root.folder, home)) if (!dirs.has(d.dir)) dirs.set(d.dir, { source: d.source, from: root.folder });
-      }
-      // Files one is sure of win over another's "can't tell", for the card.
-      let unsure: { patch: string; why?: UnsureWhy } | undefined;
-      for (const [dir, { source, from }] of dirs) {
-        if (source === 'project' && !this.patchTrust.loadsUnhashed(dir)) continue;
-        for (const name of fs.readdirSync(dir)) {
-          if (!PATCH_EXTENSIONS.includes(path.extname(name)) || name.endsWith('.d.ts') || name.startsWith('.')) continue;
-          const p = path.join(dir, name);
-          if (same(p)) return true;
-          let scan: CodeScan;
-          try {
-            scan = codeOfUnhashedPatch(p, from, this.clock.now());
-          } catch {
-            continue; // can't be read, so can't be loaded either
-          }
-          if (scan.files.has(real)) return true;
-          if (scan.all) unsure ??= { patch: p, ...(scan.why ? { why: scan.why } : {}) };
-        }
-      }
-      // A worktree.json's teardown, the same way: it runs in the worktree as
-      // the agent left it. Its setup and check run what's committed, and
+      // A worktree.json's teardown: it runs in the worktree as the agent left
+      // it. Its setup and check run what's committed, and
       // elsewhere only as you approved them; here no version is ever asked
       // about again, so the file and the scripts all three name count. One
       // of those two that can't be followed doesn't make every edit ask.
+      // Files one is sure of win over another's "can't tell", for the card.
+      let unsure: Parameters<typeof editsAskText> | undefined;
       const folders = new Set([cwd, ...projectRoots(cwd, this.projects?.foldersFor(rec) ?? []).map((r) => r.folder)]);
       for (const file of new Set([...folders].flatMap((f) => worktreePatchFiles(f, home)))) {
-        if (!isWorktreeJson(file) || !this.patchTrust.loadsUnhashed(file)) continue;
+        if (!this.patchTrust.loadsUnhashed(file)) continue;
         if (same(file)) return true;
         const parsed = parseWorktreeJson(readWorktreeJsonBytes(file));
         for (const part of ['teardown', 'setup', 'check'] as const) {
@@ -704,59 +592,30 @@ export const patchesPart = {
           // From the worktree's root, where one loaded without a hash runs.
           const reach = commandFiles(command, repoTop(folderHolding(file)));
           if (reach.files.some(same)) return true;
-          if (reach.problem && part === 'teardown') unsure ??= { patch: file, why: { file, command, problem: reach.problem } };
+          if (reach.problem && part === 'teardown') unsure ??= [file, command, reach.problem];
         }
       }
       if (!unsure) return checkUnsure ? 'unsure' : false;
-      this.noteEditsAsk(rec.id, unsure.patch, unsure.why);
+      this.noteEditsAsk(rec.id, editsAskText(...unsure));
       return 'unsure';
     } catch {
       return 'unsure';
     }
   },
 
-  // Says in the thread, once per patch and command, which patch makes every
-  // edit ask and what to change, the first time an edit asks for it: on 11
-  // Nov Ville's Auto threads asked about every edit and nothing said why.
-  noteEditsAsk(this: Runner, threadId: string, patch: string, why: UnsureWhy | undefined): void {
+  // Says in the thread, once, which teardown makes every edit ask and what to
+  // change, the first time an edit asks for it: on 11 Nov Ville's Auto threads
+  // asked about every edit and nothing said why.
+  noteEditsAsk(this: Runner, threadId: string, text: string): void {
     const st = this.threads.get(threadId);
-    if (!st) return;
-    const key = JSON.stringify([patch, why?.file, why?.line, why?.command]);
-    if (st.rt.editsAskNoted === key) return;
-    st.rt.editsAskNoted = key;
-    this.emit(st, { type: 'system.note', text: `${editsAskText(patch, why)} Patches shows this too.` }, st.rt.turn?.turnId);
+    if (!st || st.rt.editsAskNoted === text) return;
+    st.rt.editsAskNoted = text;
+    this.emit(st, { type: 'system.note', text }, st.rt.turn?.turnId);
   },
 
-  // The patch list with `editsAsk` on each patch that loads without a hash
-  // and runs something it can't follow from where it runs (writeRunsAsCode).
-  // The scan runs on the trust worker (trust-off-thread.ts): it follows
-  // every command from each thread's folder, and held the main thread for
-  // seconds at a time (19 Nov).
-  async withEditsAsk(this: Runner, set: PatchSet, cwd: string): Promise<PatchSet> {
-    let changed = false;
-    const patches = await Promise.all(
-      set.patches.map(async (info) => {
-        if (!info.file || info.error || info.untrusted || isWorktreeJson(info.file)) return info;
-        const unhashed = info.source === 'home' || (info.source === 'project' && this.patchTrust.loadsUnhashed(path.dirname(info.file)));
-        if (!unhashed) return info;
-        let scan: EditsAsk;
-        const from = info.source === 'home' ? cwd : (info.folder ?? cwd);
-        try {
-          scan = this.offThread ? await this.offThread.editsAsk(info.file, from, this.clock.now(), SCAN_SHOWN_MS) : codeOfUnhashedPatch(info.file, from, this.clock.now(), SCAN_SHOWN_MS);
-        } catch {
-          return info;
-        }
-        if (!scan.all) return info;
-        changed = true;
-        return { ...info, editsAsk: editsAskText(info.file, scan.why) };
-      }),
-    );
-    return changed ? { ...set, patches } : set;
-  },
-
-  // The thread folder's Claude Code settings, as an entry in its patch
-  // list while they run commands that aren't trusted, so Patches shows
-  // them with a Trust button as it does a waiting patch file.
+  // The thread folder's Claude Code settings, as an entry in its `patches`
+  // while they run commands that aren't trusted, so Setup and hooks shows
+  // them with a Trust button as it does a waiting worktree.json.
   // A thread that asks before tools run also waits on what would let them
   // run unasked (`grants`, listed for the app to show), so the check is
   // kept per folder and kind of thread. One that can't be checked shows
@@ -802,18 +661,10 @@ export const patchesPart = {
       return;
     }
     const why = v.reason === 'changed' ? 'they changed since you trusted them' : "you haven't trusted them yet";
-    this.emit(st, { type: 'system.note', text: `Skipped this folder's Claude Code hooks, commands, permissions and environment settings (${what}): ${why}. Its other settings and CLAUDE.md still apply. Trust them in Patches to run them from your next message.` }, rt.turn?.turnId);
+    this.emit(st, { type: 'system.note', text: `Skipped this folder's Claude Code hooks, commands, permissions and environment settings (${what}): ${why}. Its other settings and CLAUDE.md still apply. Trust them in Setup and hooks to run them from your next message.` }, rt.turn?.turnId);
   },
 
-  // Every thread whose patches have been read reads them again now: a
-  // trusted file can matter to threads in other folders (a project's).
-  // Forgets the live commands' finished output (it may be out of date),
-  // keeping any still running for the reads that join them.
-  dropFinishedLiveRuns(this: Runner): void {
-    for (const [key, run] of this.liveRuns) if (run.doneAt !== undefined) this.liveRuns.delete(key);
-  },
-
-  // Reads one thread's patches again now. A read already under way may have
+  // Reads one thread's folder and plugins again now. A read already under way may have
   // started before whatever asked for this, so it goes again once it ends.
   rereadPatches(this: Runner, st: ThreadState): void {
     const entry = st.rt.patches;
@@ -823,9 +674,10 @@ export const patchesPart = {
     else void this.refreshPatches(st);
   },
 
-  // Through rereadPatches, so a thread whose read is already going reads
+  // Every thread's, as a repo's trust is every thread's in it. Through
+  // rereadPatches, so a thread whose read is already going reads
   // again once it ends: that read may have looked before the change (Trust
-  // pressed on a second patch while the first was still loading stayed
+  // pressed on a second one while the first was still loading stayed
   // "changed since you trusted it" until the next poll).
   rereadAllPatches(this: Runner): void {
     this.forgetFolders();
@@ -834,66 +686,13 @@ export const patchesPart = {
     }
   },
 
-  // A first start with patch trust (no patch-trust.json yet): the patch
-  // files of every thread's folder and every project's are trusted as they
-  // are, since this runner was already running them. Anything new after
-  // this asks.
-  seedPatchTrust(this: Runner, threadFolders: string[]): void {
-    if (this.patchTrust.existed) return;
-    const home = this.panelsRoot ?? os.homedir();
-    const folders = new Set<string>(threadFolders);
-    for (const f of Projects.savedFolders(this.cfg.home)) folders.add(f);
-    const files = new Set<string>();
-    for (const folder of folders) {
-      try {
-        for (const f of projectPatchFiles(folder, home)) files.add(f);
-      } catch {
-        // a folder that's gone
-      }
-    }
-    // Not a worktree another runner's move brought work into: those wait
-    // for trust like any folder's (settleUnvouched has run by now).
-    const done = this.patchTrust.trustCurrent([...files].filter((f) => !this.patchTrust.isUnvouched?.(f)));
-    this.patchTrust.save();
-    this.log.info('patch trust seeded', { files: done.length });
-  },
-
   // Draws an image panel (the Simulator's screenshot) for `panels.render`.
   async renderPanel(this: Runner, threadId: string, panelId: string): Promise<PanelRender> {
     const st = this.mustGet(threadId);
     const panel = this.patchSet(st).panels.find((p) => p.id === panelId);
     if (!panel) throw new RpcError(ErrorCode.badParams, `This thread has no panel called ${panelId}`);
     if (this.pluginPanels?.has(panel.id)) return (await this.pluginPanels.render(this.pluginThread(st), panel.id)) ?? { note: 'This panel has nothing to show.' };
-    if (panel.kind === 'list') return renderListPanel(panel, this.patchSet(st), this.listPanelContext(threadId));
     return renderPanel(panel, paths.panels(this.cfg.home, threadId), this.screenshot);
-  },
-
-  // A list row's switch pressed (`panels.toggle`): the patch's toggle
-  // function, then the panel's rows again.
-  async togglePanel(this: Runner, threadId: string, panelId: string, toggleId: string, on: boolean): Promise<PanelRender> {
-    const st = this.mustGet(threadId);
-    const panel = this.patchSet(st).panels.find((p) => p.id === panelId);
-    if (!panel || panel.kind !== 'list') throw new RpcError(ErrorCode.badParams, `This thread has no list panel called ${panelId}`);
-    try {
-      return await toggleListPanel(panel, this.patchSet(st), this.listPanelContext(threadId), toggleId, on);
-    } catch (e) {
-      if (e instanceof NoSwitches) throw new RpcError(ErrorCode.badParams, e.message);
-      throw new RpcError(ErrorCode.other, String((e as Error)?.message ?? e));
-    }
-  },
-
-  // What a list panel's functions run with: the thread's folder and its
-  // patch commands, checked against what trusting the patch covers.
-  listPanelContext(this: Runner, threadId: string) {
-    const st = this.mustGet(threadId);
-    return {
-      cwd: st.rec.cwd,
-      threadId,
-      thread: this.patchThread(st.rec),
-      run: (command: string, cwd: string, opts?: LiveRunOptions) => this.runPatchCommand(threadId, command, cwd, opts),
-      verify: (file: string, hash: string) => this.patchTrust.verify(file, hash),
-      outside: (command: string, dir: string, all?: boolean) => this.patchTrust.outsideProblem?.(command, dir, all),
-    };
   },
 
   // The Convex panel's deployments: its own, and the project's cloud ones through its CLI.
@@ -938,16 +737,15 @@ export const patchesPart = {
     return { convex: panel.convex, folder };
   },
 
-  // Runs the folder's turn.end hooks for a turn that just completed: each
-  // command's output goes into the transcript as an action.run, and when
-  // the hook's `tell` says so (failures by default), to the agent as a
-  // message from the runner, which starts a turn. A hook whose turn fails
-  // the same way again is told HOOK_TELL_LIMIT times, then only posted.
+  // Runs plugins' checks for a turn that just completed: each command's output
+  // goes into the transcript as an action.run, and when its `tell` says so
+  // (failures by default), to the agent as a message from the runner, which
+  // starts a turn. One whose turn fails the same way again is told
+  // HOOK_TELL_LIMIT times, then only posted.
   async runHooks(this: Runner, st: ThreadState, turn: Turn): Promise<void> {
-    // Asked again: a plugin may have taken one over since the folder was read.
-    const hooks: AfterTurn[] = this.withoutPluginParts(st, this.patchSet(st)).hooks.filter((h) => h.on === 'turn.end' && hookApplies(h, turn.edited, st.rec.cwd)).map((h) => this.patchJob(st, h));
-    hooks.push(...this.pluginChecks(st, turn).map((c) => this.pluginJob(st, c)));
+    const hooks = this.pluginChecks(st, turn).map((c) => this.pluginJob(st, c));
     if (!hooks.length) return;
+    for (const h of hooks) this.workIn(st, h.cwd);
     st.rt.hooksRunning = (st.rt.hooksRunning ?? 0) + 1;
     try {
       await this.runHookList(st, hooks);
@@ -963,12 +761,12 @@ export const patchesPart = {
     }
   },
 
-  // The threads a turn-end hook is running for, which a restart waits for.
+  // The threads a plugin's check is running for, which a restart waits for.
   threadsWithHooksRunning(this: Runner): string[] {
     return [...this.threads.values()].filter((st) => st.rt.hooksRunning && !st.rt.deleted).map((st) => st.rec.id);
   },
 
-  // The threads running a card's Run command or a patch action, or tearing
+  // The threads running a card's Run command or an action, or tearing
   // down a worktree after archiving. A release restart doesn't wait for
   // these (it hands over); a LaunchAgent reinstall (reinstall.ts) does, as
   // it stops every runner at once, and shutting down doesn't wait for a
@@ -990,8 +788,9 @@ export const patchesPart = {
   // The plugins' checks a turn sets off (docs/protocol/plugins.md, "After a
   // turn"). One runs what the project's files say, as you, by itself, and the
   // turn has just changed those files. So it does that only where the agent
-  // had Full access and could have run it anyway. In any other thread, and on
-  // Windows for now, it waits as a button above the message box: there too,
+  // had Full access and could have run it anyway. In any other thread, on
+  // Windows for now, and in a project where a plugin with one that runs after
+  // every turn hasn't been started, it waits as a button above the message box: there too,
   // nothing runs unless you say so.
   pluginChecks(this: Runner, st: ThreadState, turn: Turn): PluginCheck[] {
     let checks: PluginCheck[] = [];
@@ -1001,11 +800,12 @@ export const patchesPart = {
       this.log.warn("could not read plugins' checks", { threadId: st.rec.id, error: String(e) });
     }
     if (!checks.length) return [];
-    const itself = this.modeOf(st.rec) === 'full' && !clicksOnly();
+    const itself = this.reach(st.rec) === 'full' && !clicksOnly();
     const waiting = new Map(st.rt.waitingChecks);
-    for (const c of checks) if (itself) waiting.delete(c.id); else waiting.set(c.id, c);
+    const run = itself ? checks.filter((c) => this.pluginPanels!.checksItself(c)) : [];
+    for (const c of checks) if (run.includes(c)) waiting.delete(c.id); else waiting.set(c.id, c);
     this.setWaitingChecks(st, waiting);
-    return itself ? checks : [];
+    return run;
   },
 
   setWaitingChecks(this: Runner, st: ThreadState, waiting: ReadonlyMap<string, PluginCheck>): void {
@@ -1019,53 +819,19 @@ export const patchesPart = {
     const { rewinds } = st.rt;
     return {
       ...check,
-      from: `plugin ${check.plugin}`,
       // Turned off, updated or its folder moved on since the turn ended: that's
       // no longer what you allowed, or it's for the next turn to say.
       problem: () => {
         // Its turn may have been taken back meanwhile, too.
         if (st.rt.rewinds !== rewinds || !this.pluginPanels?.stands(this.pluginThread(st), check)) return '';
-        if (this.modeOf(st.rec) === 'full') return undefined;
-        // Taken off Full access while the ones before it ran.
+        if (this.reach(st.rec) === 'full' && this.pluginPanels.checksItself(check)) return undefined;
+        // Taken off Full access, or turned off and on again, while the ones before it ran.
         this.setWaitingChecks(st, new Map(st.rt.waitingChecks).set(check.id, check));
         return '';
       },
       // As a plugin's button runs (runAction): not the thread's agent, and its
       // first word a program.
       how: () => ({ command: `exec ${check.command}`, env: trustBoundEnv(() => ({}), { home: os.homedir(), top: check.cwd }), shell: this.actionShell ?? plainShell() }),
-    };
-  },
-
-  patchJob(this: Runner, st: ThreadState, hook: PatchSet['hooks'][number]): AfterTurn {
-    // As it's about to run: the thread may have moved while others ran.
-    const cwd = () => (Object.hasOwn(hook, 'folder') && typeof hook.folder === 'string' ? hook.folder : undefined) ?? st.rec.cwd;
-    return {
-      id: hook.id,
-      title: hook.title,
-      patch: hook.patch,
-      command: hook.command,
-      tell: hook.tell,
-      get cwd() {
-        return cwd();
-      },
-      from: `patch ${hook.patch}`,
-      // A hook bound to a hashed script runs from the folder, so the patch
-      // must still hash to the version that approved it, read afresh now:
-      // a script changed since the last look isn't run.
-      problem: () => {
-        if (!hook.exec) return undefined;
-        const by = automaticTrust(hook.exec);
-        if (by && this.patchTrust.verify(by.file, by.hash) && !this.patchTrust.outsideProblem?.(hook.exec, folderHolding(by.file))) return undefined;
-        this.rereadAllPatches();
-        return `Didn't run the hook "${hook.title}": its patch or a script it runs changed since it was trusted.`;
-      },
-      how: () => ({
-        command: hook.exec ?? hook.command,
-        env: hook.exec
-          ? trustBoundEnv((runnerPath) => threadEnv(st.rec.id, this.cfg.home, runnerPath), { home: os.homedir(), top: repoTop(realpath(cwd())) })
-          : { ...process.env, ...threadEnv(st.rec.id, this.cfg.home) },
-        shell: hook.exec ? (this.actionShell ?? plainShell()) : this.actionShell,
-      }),
     };
   },
 
@@ -1120,7 +886,7 @@ export const patchesPart = {
 
   // What an after-turn command said, to the agent as a message, when its
   // `tell` asks for that.
-  tellHook(this: Runner, st: ThreadState, hook: Pick<AfterTurn, 'id' | 'title' | 'patch' | 'from' | 'tell'>, outcome: CommandOutcome): void {
+  tellHook(this: Runner, st: ThreadState, hook: PluginCheck, outcome: CommandOutcome): void {
     const tell = hook.tell === 'always' || (hook.tell === 'failures' && !outcome.ok);
     if (!tell) return;
     // Telling starts a turn, which brings an archived thread back: worth
@@ -1138,7 +904,7 @@ export const patchesPart = {
     const shown = outcome.text.length > HOOK_TELL_CHARS ? outcome.text.slice(safeStart(outcome.text, outcome.text.length - HOOK_TELL_CHARS)) : outcome.text;
     const verdict = outcome.ok ? 'passed' : `failed${outcome.exitCode !== undefined ? ` (exit ${outcome.exitCode})` : ''}`;
     const text =
-      `[Threadbear hook] ${hook.title} (${hook.from}) ran after your turn and ${verdict}:\n\n` +
+      `[Threadbear hook] ${hook.title} (plugin ${hook.plugin}) ran after your turn and ${verdict}:\n\n` +
       '```\n' + (shown.trim() || '(no output)') + '\n```\n\n' +
       (outcome.ok ? 'Nothing to do unless something above surprises you.' : 'If this is from your change, fix it; if not, say so and carry on.');
     try {
@@ -1190,29 +956,22 @@ export const patchesPart = {
     }
     const running = (st.rt.runningActions ??= new Set());
     if (running.has(actionId)) throw new RpcError(ErrorCode.busy, `${action.title} is already running.`);
-    // A press runs the command as you, as written, from the folder (yours to
-    // press, as running it in a terminal would be), while its repo is still
-    // trusted: one untrusted since, or whose folder waits again, doesn't.
-    const info = set.patches.find((p) => p.id === action.patch);
-    if (info?.untrusted || info?.error) {
-      this.rereadAllPatches();
-      throw new RpcError(ErrorCode.other, `Didn't run ${action.title}: its patch isn't trusted now. Look in Patches.`);
-    }
-    const command = Object.getOwnPropertyDescriptor(action, 'command')?.value;
-    if (typeof command !== 'string') throw new RpcError(ErrorCode.other, `Didn't run ${action.title}: it has no command.`);
+    const command = action.command;
+    if (command === undefined) throw new RpcError(ErrorCode.other, `Didn't run ${action.title}: it has no command.`);
     running.add(actionId);
     try {
       // A plugin's check that waited for this press (pluginChecks).
       const check = plugin && this.pluginPanels?.check(this.pluginThread(st), actionId) ? st.rt.waitingChecks?.get(actionId) : undefined;
       if (check) this.setWaitingChecks(st, new Map([...st.rt.waitingChecks!].filter(([id]) => id !== actionId)));
-      const actionCwd = check?.cwd ?? (Object.hasOwn(action, 'folder') && typeof action.folder === 'string' ? action.folder : undefined) ?? st.rec.cwd;
+      const actionCwd = check?.cwd ?? action.folder ?? st.rec.cwd;
+      this.workIn(st, actionCwd);
       // A plugin's isn't the thread's agent: no thread key, and nothing in the
       // project ahead of your own programs on PATH, as its panels' commands run.
       const env = plugin ? trustBoundEnv(() => ({}), { home: os.homedir(), top: repoTop(realpath(actionCwd)) }) : { ...process.env, ...threadEnv(threadId, this.cfg.home) };
       // `exec`: a plugin's first word is a program, never one of the shell's
       // own commands (`eval`, `.`), which would read the others as more shell.
-      const server = plugin ? this.pluginPanels?.serverPress(this.pluginThread(st), actionId) : undefined;
-      const outcome = server ? await server() : await runCommand(plugin ? `exec ${command}` : command, {
+      const own = plugin ? this.pluginPanels?.press(this.pluginThreadNow(st), actionId) : undefined;
+      const outcome = own ? await own() : await runCommand(plugin ? `exec ${command}` : command, {
         cwd: actionCwd,
         env,
         shell: plugin ? (this.actionShell ?? plainShell()) : this.actionShell,
@@ -1237,23 +996,17 @@ export const patchesPart = {
       const event = this.emit(st, body, st.rt.turn?.turnId);
       st.rec.lastActivityAt = this.isoNow();
       this.markDirty(st);
-      if (check) this.tellHook(st, { ...check, from: `plugin ${check.plugin}` }, outcome);
+      if (check) this.tellHook(st, check, outcome);
       // Land (or any command) may have moved the branch or the files.
       this.recheckLooseEnds(st);
-      // What a command did is often what its chips' `when` and badges ask
-      // (a Run that starts a server swaps for its Stop): read them now,
-      // rather than at the next poll up to LIVE_POLL_MS later. The live
-      // commands' finished output is from before it ran, so it goes too;
-      // one still running is kept, so a slow command shared by many
-      // threads isn't started again beside itself.
-      if (plugin) {
+      // What a button did is often what the plugin's panels read, so they're
+      // read again now, rather than at the next poll up to LIVE_POLL_MS later.
+      if (plugin && !this.pluginPanels?.starts(actionId)) {
         this.pluginPanels?.pressed(action.patch, actionCwd);
+        this.appPanels?.pressed(action.patch, actionCwd);
         this.rereadPluginPanels(actionCwd);
       }
-      if (st.rt.patches) {
-        this.dropFinishedLiveRuns();
-        this.rereadPatches(st);
-      }
+      this.rereadPatches(st);
       return { ok: outcome.ok, exitCode: outcome.exitCode, durationMs: outcome.durationMs, seq: event.seq };
     } finally {
       running.delete(actionId);

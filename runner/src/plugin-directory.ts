@@ -10,7 +10,6 @@ import { atomicWriteFileSync } from './fsutil.ts';
 import type { Logger } from './log.ts';
 import { PluginDownloads, fetchBytes, type FetchBytes } from './plugin-downloads.ts';
 import { listingUrl, readBlocked, readIndex, type Blocked, type Listing } from './plugin-listing.ts';
-import { needsProject } from './plugin-ui.ts';
 import { ErrorCode, RpcError } from './protocol.ts';
 
 const LIST_REPO = 'mikecann/threadbear-plugins/main';
@@ -44,7 +43,6 @@ export type ListedPlugin = {
   version?: string;
   description?: string;
   adds: SuggestedPlugin['adds'];
-  needsProject?: true;
   page?: Listing['page'];
   listedAt: number;
   url: string;
@@ -54,8 +52,6 @@ export type PluginDirectoryDeps = {
   home: string;
   log: Logger;
   store: Pick<AgentPluginsStore, 'describeListed' | 'addListed' | 'offer' | 'fromDirectory' | 'heard'>;
-  /** Whether plugins may add things you see here (the `plugins` experiment). */
-  on: () => boolean;
   /** Where files are fetched from, or nothing while there's no directory. */
   base: string | undefined;
   now: () => number;
@@ -75,7 +71,6 @@ export function listedPlugin(p: Listing): ListedPlugin {
     ...(p.version ? { version: p.version } : {}),
     ...(p.description ? { description: p.description } : {}),
     adds: addsOf(p.ui),
-    ...(needsProject(p.ui) ? { needsProject: true as const } : {}),
     ...(p.page ? { page: p.page } : {}),
     listedAt: p.listedAt,
     url: listingUrl(p),
@@ -139,7 +134,6 @@ export class PluginDirectory {
 
   /** Those you could add, newest first. */
   listings(): Listing[] {
-    if (!this.d.on()) return [];
     const have = new Set(this.d.store.fromDirectory().map((p) => p.from.listing));
     return this.plugins.filter((p) => !p.withdrawn && !this.blocked(p.key, p.ownerId) && !have.has(p.id)).sort((a, b) => b.listedAt - a.listedAt || (a.id < b.id ? -1 : 1));
   }
@@ -158,7 +152,7 @@ export class PluginDirectory {
 
   private async refresh(after: number): Promise<void> {
     const { base } = this.d;
-    if (base === undefined || !this.d.on() || this.over()) return;
+    if (base === undefined || this.over()) return;
     if (!this.asking && this.d.now() - this.askedAt >= (this.problem ? RETRY_MS : after)) this.asking = this.ask(base).finally(() => (this.asking = undefined));
     await this.asking;
     // By itself, as fetching a newer version needn't hold the page up.
@@ -252,7 +246,7 @@ export class PluginDirectory {
 
   private async fetch(id: string, which?: string): Promise<{ p: Listing; dir: string }> {
     const { base } = this.d;
-    if (!this.d.on() || base === undefined) throw new RpcError(ErrorCode.badParams, "There's no list of other people's plugins here.");
+    if (base === undefined) throw new RpcError(ErrorCode.badParams, "There's no list of other people's plugins here.");
     const listed = () => {
       const p = this.listings().find((x) => x.id === id);
       if (!p) throw new RpcError(ErrorCode.badParams, "That plugin isn't on the list any more.");
@@ -277,9 +271,9 @@ export class PluginDirectory {
   }
 
   /** plugins.addListed. */
-  async add(id: string, which: string, digest: string, reach: string[], where: { projects?: string[]; everywhere?: boolean }): Promise<PluginsListResponse> {
+  async add(id: string, which: string, digest: string, reach: string[]): Promise<PluginsListResponse> {
     const { p, dir } = await this.fetch(id, which);
-    return this.d.store.addListed(dir, fromOf(p), digest, reach, where);
+    return this.d.store.addListed(dir, fromOf(p), digest, reach);
   }
 }
 
@@ -305,10 +299,6 @@ export function pluginDirectoryMethods(d: Pick<PluginDirectory, 'list' | 'look' 
   return {
     'plugins.directory': () => d.list(),
     'plugins.look': (p) => d.look(str(p, 'listing')),
-    'plugins.addListed': (p) =>
-      d.add(str(p, 'listing'), str(p, 'which'), str(p, 'digest'), strings(p.reach) ? p.reach : [], {
-        ...(strings(p.projects) ? { projects: p.projects } : {}),
-        ...(typeof p.everywhere === 'boolean' ? { everywhere: p.everywhere } : {}),
-      }),
+    'plugins.addListed': (p) => d.add(str(p, 'listing'), str(p, 'which'), str(p, 'digest'), strings(p.reach) ? p.reach : []),
   };
 }

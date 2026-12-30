@@ -80,6 +80,8 @@ export function wroteInstead(message: string | undefined): boolean {
 // ran dry (docs/protocol/settings.md, "Pools").
 export const CARRY_ON_SIGNED_OUT = 'Your last login was signed out, so this thread has moved to another one. Carry on from where you left off.';
 export const CARRY_ON_MOVED = 'Your last login hit its usage limit partway through that turn, so this thread has moved to another one. Carry on from where you left off.';
+// ...and a thread in a Sprite whose login was tried from Cloud and answers (runner/sprite-logins.ts).
+export const CARRY_ON_NOT_OUT = "Claude Code here stopped that turn, saying your login couldn't be used. It was tried from outside this machine and works. Carry on from where you left off.";
 export const CARRY_ON_RESTART = 'The runner stopped mid-turn and is back. Continue from where you left off. An action may have succeeded even if its result is missing. Before repeating an action that could have an effect twice, check the current state. If the evidence confirms it did not happen, complete the requested work. Never report success without confirming the outcome. If you cannot tell whether it happened and repeating it could matter, ask the user before retrying.';
 // Past this, a cut-off turn is left for Mike: the Mac was off for a while,
 // and he may have moved on.
@@ -91,13 +93,14 @@ export const CARRY_ON_NETWORK = "The connection to the API dropped partway throu
 // overnight travel), it's left to Mike.
 export const NET_PROBE_FIRST_MS = 5_000;
 export const NET_PROBE_MAX_MS = 60_000;
+export const NET_STAY_UP_MS = 30 * 60_000; // Cloud
 export const NET_CARRY_ON_MAX = 5;
 export const NET_WAIT_MAX_MS = 24 * 3_600_000;
 export const CARRY_ON_BACK = 'Your login hit its usage limit partway through that turn and has room again now. Carry on from where you left off.';
 
 // Queued messages and saved events retain the wording from their runner.
 const LEGACY_CARRY_ON_RESTART = 'The runner stopped partway through that turn (Threadbear or the Mac restarted) and is back now. Carry on from where you left off.';
-const plainCarryOns = new Set([CARRY_ON_SIGNED_OUT, CARRY_ON_MOVED, CARRY_ON_RESTART, LEGACY_CARRY_ON_RESTART, CARRY_ON_NETWORK, CARRY_ON_BACK]);
+const plainCarryOns = new Set([CARRY_ON_SIGNED_OUT, CARRY_ON_MOVED, CARRY_ON_RESTART, LEGACY_CARRY_ON_RESTART, CARRY_ON_NETWORK, CARRY_ON_BACK, CARRY_ON_NOT_OUT]);
 
 // Card review must still see any appended text, even on a helper's continuation.
 export function isPlainCarryOn(text: string): boolean {

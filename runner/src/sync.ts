@@ -20,6 +20,8 @@ import { wellFormedJson } from './well-formed-json.ts';
 import { moveInfoFrom, type MoveInfo, type MovePreview, type MoveRow, type MovesBackend } from './moves.ts';
 import { START_CARD } from './cross-runner.ts';
 import { asPushFailing, pushFailingText, type PushFailing } from './push-failing.ts';
+import { asOthersFull, asStorageFull, otherFullText, storageFullText, type OtherStorageFull, type StorageFull } from './storage-full.ts';
+import { inWords } from './in-words.ts';
 import { wakeNote } from './wake-note.ts';
 import type { PoolBackend } from './shared-pools.ts';
 import type { DoneTasks } from './project-tasks-store.ts';
@@ -31,6 +33,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { ConvexClient } from 'convex/browser';
 import { UNREAD_DECLARATION, mayDropTables, parseArtifactTables, type ArtifactTableSpec } from './artifact-tables.ts';
 import { phonePicture } from './project-icons.ts';
@@ -71,9 +74,10 @@ import { cutSafely } from './safe-cut.ts';
 import { isPlaceNote } from './place-notes.ts';
 import { siteOf } from './convex-admin.ts';
 import { markReply, withNetworkCause } from './network-cause.ts';
+import { KEEP_MS } from './sprites-scope.ts';
 import { credentialUrlProblem } from './secure-url.ts';
 import type { FailedRunner, RemoteFailure, UpdateFailure } from './fix-update.ts';
-import { atomicWriteFileSync } from './fsutil.ts';
+import { atomicWriteFileSync, isReallyIn } from './fsutil.ts';
 import { noteCard, type NoteCard } from './note-card.ts';
 import { findTaskViewsProblem, type TaskViewPref } from './task-view-limits.ts';
 // How soon what the backend left out of a closed thread id goes again.
@@ -87,8 +91,10 @@ export const SYNC_COALESCE_MS = 2000;
 export const HEARTBEAT_MS = 60_000;
 // How soon a command for a thread between two runners is looked at again.
 export const ARRIVING_RETRY_MS = 5_000;
-// How many heartbeats a finishCommand that failed is tried again with.
+// How many times a finishCommand that failed is tried again, with each heartbeat.
 const FINISH_TRIES = 60;
+// How soon a Cloud's `update` is (runTaken): twice as long each time, up to the second.
+const KEPT_RETRY_MS = [2_000, 60_000] as const;
 // How often other runners' usage readings are read (followSharedUsage).
 export const SHARED_USAGE_POLL_MS = 5 * 60_000;
 // Threads per upsert mutation, and messages per append.
@@ -171,6 +177,8 @@ const ARCHIVE_SEARCH_TIMEOUT_MS = 40_000;
 const ARCHIVE_AGENT_TIMEOUT_MS = 12_000;
 // How long pictures wait after a runner key's upload allowance said "later".
 const PICTURES_PAUSE_MS = 10 * 60_000;
+// How often the app is told again that a runner's storage in Convex is full.
+const STORAGE_FULL_SAY_MS = 24 * 60 * 60_000;
 const ALL: ('inbox' | 'snoozed' | 'archived')[] = ['inbox', 'snoozed', 'archived'];
 
 type SyncConfig = {
@@ -294,7 +302,18 @@ const SPEND_LIMIT_API_VERSION = 139;
 // API 192: only the archive marks changed since a time (ARCHIVE_MARKS_SINCE_API_VERSION).
 // API 193: the name and picture the phones show (PROFILE_API_VERSION).
 // API 194: how big the owner's cloud runner is (CLOUD_SIZE_API_VERSION).
-export const BACKEND_API_VERSION = 194;
+// API 195: the heartbeat's `sendsThreads` (ARCHIVE_BY_USER_API_VERSION).
+// API 196: the owner's cloud runner keeps itself on a current release
+// (CLOUD_RELEASE_API_VERSION).
+// API 197: a cloud.prepare says which thread it's for (always sent).
+// API 198: Codex's sign-in on the cloud runner (CLOUD_CODEX_API_VERSION).
+// API 199: tidying a Cloud thread shows before Cloud has done it (TIDY_API_VERSION).
+// API 200: the owner's cloud runner can use Sprites, and moves
+// (CLOUD_SPRITES_API_VERSION).
+// API 201: a runner key's storage being full, said (storage-full.ts).
+export const BACKEND_API_VERSION = 201;
+// sync:finishCommand takes `rowsSent`, and a thread's row `newsAt` (convex/cloudTidy.ts).
+export const TIDY_API_VERSION = 199;
 const ARCHIVE_MARKS_SINCE_API_VERSION = 192;
 // The first backend whose phone:respondReview takes None of these and Decide
 // later for one question; before it the phone isn't told it may offer them.
@@ -634,12 +653,15 @@ const PR_STATES_LINE = ':prStates';
 // the phones and the website (an `askTask` command, task-ask.ts).
 export const ASK_TASK_API_VERSION = 177;
 // The heartbeat's `threadSearch`: whether thread search is on here, and
-// whether this computer's threads are shared for it too (archive-share.ts), so
-// the main Mac can tell one that isn't let share from one it isn't turned on
-// at (archive:listRunnerArchives).
+// whether this computer's threads are sent for it too (archive-share.ts), so
+// the main Mac can say why one sends nothing (archive:listRunnerArchives).
 export const THREAD_SEARCH_API_VERSION = 183;
 // archive:liveSegments gives the newest it can when asked, of more than it gives at once.
 const ARCHIVE_NEWEST_API_VERSION = 184;
+// The heartbeat's `sendsThreads`: the user turned on sending this computer's
+// threads here (archive-share.ts), which is what has Convex take them from a
+// key of its own.
+export const ARCHIVE_BY_USER_API_VERSION = 195;
 export type ThreadSearchHere = 'off' | 'here' | 'shared';
 // Not started past this: the box takes one back after 45 seconds unstarted,
 // and a change made after it said nothing was would be a surprise.
@@ -761,6 +783,9 @@ export function validStarredModelKey(key: unknown): key is string {
 }
 const CLOUD_HOST_API_VERSION = 176;
 const CLOUD_SIZE_API_VERSION = 194;
+const CLOUD_RELEASE_API_VERSION = 196;
+const CLOUD_CODEX_API_VERSION = 198;
+const CLOUD_SPRITES_API_VERSION = 200;
 // Moving a thread to another runner (convex/moves.ts).
 const MOVES_API_VERSION = 64;
 // sync:takeCommand takes `attempt`, and relay:decideRequest `claim`, so a take
@@ -925,6 +950,10 @@ export type SyncStatus = {
   // only; convex/pushHealth.ts): the latest "<status> <reason>", since
   // when, how many, and whether they went to Apple or the push relay.
   pushFailing?: PushFailing;
+  // This runner's pictures wait, as what its key may keep in Convex is full
+  // (API 201), and (owner key only) the other runners whose do.
+  storageFull?: StorageFull;
+  othersFull?: OtherStorageFull[];
   // What this runner does about secrets (src/scrub.ts), and whether its
   // backend checks again.
   scrub?: ScrubStatus & { backendChecks?: boolean };
@@ -963,6 +992,7 @@ export type ThreadDoc = {
   snoozedUntilRestart?: boolean;
   wakeNote?: string;
   woke?: { at: string; since?: string };
+  newsAt?: string; // Cloud's (Runner.markUnread)
   startedBy?: { kind: string; label: string; icon?: string; why?: string };
   asked?: string;
   keywords?: string;
@@ -1107,6 +1137,7 @@ type Host = {
   ids?: () => string[];
   listShared?: () => ThreadSummary[];
   peek?: (threadId: string) => ThreadSummary;
+  filesOnlyIn?: (threadId: string) => string | undefined;
   get(threadId: string): ThreadSummary;
   events(threadId: string, opts: { afterSeq?: number; beforeSeq?: number; limit?: number }): { events: PersistedEvent[] };
   // The seq ranges edits cut out of a thread (docs/protocol/threads.md, "Editing a
@@ -1123,6 +1154,10 @@ type Host = {
   buttons?: (threadId: string) => ReplyButton[];
   // Whether its folder is private: then its row doesn't say whom it waits for.
   threadIsPrivate?: (threadId: string) => boolean;
+  // Whether its record is on disk as it is now, saved first if it wasn't.
+  savedNow?: (threadId: string) => boolean;
+  // When something besides a turn last marked it unread.
+  newsAt?: (threadId: string) => string | undefined;
 };
 
 // What the phone's commands are applied through: the runner's own
@@ -1160,8 +1195,8 @@ export type CommandHost = {
   hibernateWhen?(p: { threadId: string; said: string }): unknown;
   // "Not it, keep waiting" (threads.keepWaiting): a `keepWaiting` update from another Mac (API 173).
   keepWaiting?(threadId: string, id: string): unknown;
-  // Seen up to the last event it has.
-  markSeen(threadId: string): unknown;
+  // Seen up to the last event it has, or had `by` then.
+  markSeen(threadId: string, by?: number): unknown;
   create(p: { text: string; images?: ImageRef[]; videos?: PhoneVideoInput[]; cwd?: string; accountId?: string; poolId?: string; provider?: Provider; model?: string; effort?: EffortLevel; permissionMode?: PermissionMode; origin?: 'phone'; fromThread?: true; startedBy?: ThreadStartedBy; detached?: boolean; outside?: string; id?: string; fromMac?: FromMac }): { thread: ThreadSummary } | Promise<{ thread: ThreadSummary }>;
   // The Done card's "Start it in a new thread" (threads.carryOn): a `create` with `carryOn` (API 166).
   startFollowUp?(p: { threadId: string; index: number; text: string; origin?: 'phone' }): Promise<{ thread: ThreadSummary }>;
@@ -1201,10 +1236,11 @@ export type CommandHost = {
   loginsShare?: (logins: { email: unknown; box: unknown }[], sentAt: number) => Promise<unknown>;
   // On the owner's cloud runner only (docs/protocol/cloud-start.md): a repo
   // and login ready for a thread the main Mac starts there, GitHub's sign-in
-  // for a repo that needs one, and each of its messages taken once.
+  // for a repo that needs one, Codex's, and each of its messages taken once.
   cloud?: {
-    prepare(p: { repo?: { origin: string; subfolder: string; baseBranch: string }; logins: { provider: string; email: string }[] }): Promise<unknown>;
+    prepare(p: { id?: unknown; repo?: { origin: string; subfolder: string; baseBranch: string }; logins: { provider: string; email: string }[] }): Promise<unknown>;
     gitHub(action: 'start' | 'check' | 'cancel'): Promise<unknown>;
+    codex(ask: { action: 'start' | 'check' | 'cancel'; attempt?: string; replaces?: string }): Promise<unknown>;
     take(id: string, messageId: string, make: () => Promise<unknown> | unknown, add: () => Promise<unknown> | unknown): Promise<void>;
     thread(id: string, refuse: boolean): Promise<{ had: boolean; refused?: true }>;
     send(threadId: string, text: string, images: ImageRef[], m: FromMac): void;
@@ -1264,7 +1300,7 @@ export type SyncDeps = {
   findProfile?: (missing: { name: boolean; picture: boolean }) => Promise<FoundProfile>;
   taskWorkspace?: () => boolean;
   // How far thread search is on here (threadSearch on the heartbeat).
-  threadSearch?: () => ThreadSearchHere;
+  threadSearch?: { here: () => ThreadSearchHere; byUser: () => boolean };
   // The Tasks badge's count and tone, or nothing pressing (task-badge.ts).
   taskBadge?: () => { count: number; tone: 'amber' | 'red' } | undefined;
   // Each badge colour's pill from the synced saved views (task-badge.ts
@@ -1366,7 +1402,7 @@ export function convexPoster(url: string, fetchFn: typeof fetch = fetch): Post {
       // the phone and the website read these back strictly too (well-formed-json.ts).
       body: wellFormedJson(JSON.stringify({ path: fn, args, format: 'json' })),
       redirect: 'error',
-      signal: AbortSignal.timeout(fn === 'archive:readText' || fn === 'archive:others' ? ARCHIVE_AGENT_TIMEOUT_MS : fn === 'archive:search' ? (args.withinMs === undefined ? ARCHIVE_SEARCH_TIMEOUT_MS : ARCHIVE_AGENT_TIMEOUT_MS) : POST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(fn === 'cloudHost:setUpCloud' || fn === 'cloudHost:renewCloudKeys' ? KEEP_MS : fn === 'archive:readText' || fn === 'archive:others' ? ARCHIVE_AGENT_TIMEOUT_MS : fn === 'archive:search' ? (args.withinMs === undefined ? ARCHIVE_SEARCH_TIMEOUT_MS : ARCHIVE_AGENT_TIMEOUT_MS) : POST_TIMEOUT_MS),
     }).catch((e: unknown) => { throw withNetworkCause(e); });
     // A gateway's 5xx, or a good answer cut short, may come after the write
     // was made. Not a 4xx, which turned it down, or Convex's own 560, which
@@ -1424,8 +1460,14 @@ export function convexUploader(fetchFn: typeof fetch = fetch): Upload {
     // allowance; 413: too big) won't change on a retry: said as a refusal
     // for good, so that picture is left out rather than the flush retried.
     if (res.status === 403 || res.status === 413) throw Object.assign(new Error(`upload refused: HTTP ${res.status}`), { data: { kind: 'tooMany', message: `upload refused: HTTP ${res.status}` } });
-    // 429: over an allowance for now (convex/http.ts): kept, and tried again later.
-    if (res.status === 429) throw Object.assign(new Error('upload over the allowance for now'), { data: { kind: 'retryLater', message: 'upload over the allowance for now' } });
+    // 429: over an allowance for now (convex/uploads.ts): kept, and tried
+    // again later. `full`: no room in what this key may keep, which waiting
+    // alone doesn't change, so it's said (API 201).
+    if (res.status === 429) {
+      const full = asStorageFull((body as { full?: unknown } | undefined)?.full);
+      const message = full ? "this computer's storage in Convex is full, so its pictures can't go up (tb runner pictures on the main Mac gives it more)" : 'upload over the allowance for now';
+      throw Object.assign(new Error(message), { data: { kind: 'retryLater', message, ...(full ? { full } : {}) } });
+    }
     if (!res.ok || typeof body?.storageId !== 'string') throw new Error(`icon upload failed: HTTP ${res.status}`);
     return body.storageId;
   };
@@ -1770,6 +1812,7 @@ export const THREAD_DOC_SHAPE = {
   snoozedUntilRestart: 1,
   wakeNote: 1,
   woke: { at: 1, since: 1 },
+  newsAt: 1,
   startedBy: { kind: 1, label: 1, icon: 1, why: 1 },
   asked: 1,
   keywords: 1,
@@ -1869,6 +1912,7 @@ function threadSchemaFor(v: number, archived: boolean): { sid: string; shape: Fi
   if (v < ASKED_API_VERSION) delete out.asked;
   if (v < KEYWORDS_API_VERSION) delete out.keywords;
   if (v < WAKE_NOTE_API_VERSION) delete out.wakeNote;
+  if (v < TIDY_API_VERSION) delete out.newsAt;
   if (v < WAIT_STATE_API_VERSION) delete out.waitState;
   if (v < TURN_START_API_VERSION) delete out.turnStartedAt;
   if (v < NEXT_PICK_API_VERSION) {
@@ -2010,7 +2054,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
   const asks = d.asks !== undefined || d.asksSeq !== undefined || d.next !== undefined;
   const sections = d.needs !== undefined || d.pendingReviews !== undefined || d.waitingForRoom !== undefined;
   const mobilePicker = d.poolId !== undefined || d.modelInUse !== undefined || d.effort !== undefined || d.effortInUse !== undefined;
-  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= SHARE_PICTURES_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= ASK_RULE_API_VERSION || !d.asks?.some((a) => a.rule)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= DONE_TASKS_API_VERSION || !d.doneTasks) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= COUNCIL_POSE_API_VERSION || !d.council) && (v >= KEEP_WAITING_API_VERSION || (!d.keepWaiting && !d.wakeWhen)) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= TURN_START_API_VERSION || !d.turnStartedAt) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
+  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= SHARE_PICTURES_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= ASK_RULE_API_VERSION || !d.asks?.some((a) => a.rule)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= DONE_TASKS_API_VERSION || !d.doneTasks) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= TIDY_API_VERSION || !d.newsAt) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= COUNCIL_POSE_API_VERSION || !d.council) && (v >= KEEP_WAITING_API_VERSION || (!d.keepWaiting && !d.wakeWhen)) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= TURN_START_API_VERSION || !d.turnStartedAt) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
   const out = { ...d };
   if (v < MOBILE_PICKER_API_VERSION) {
     delete out.poolId;
@@ -2051,6 +2095,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
   if (v < ASKED_API_VERSION) delete out.asked;
   if (v < KEYWORDS_API_VERSION) delete out.keywords;
   if (v < WAKE_NOTE_API_VERSION) delete out.wakeNote;
+  if (v < TIDY_API_VERSION) delete out.newsAt;
   if (v < TURN_START_API_VERSION) delete out.turnStartedAt;
   if (v < WAIT_STATE_API_VERSION && out.waitState) {
     delete out.waitState;
@@ -2421,6 +2466,7 @@ export class ConvexSync {
   private cacheTimer?: TimerHandle;
   private cacheChanged = false;
   private backendHeard = false;
+  private queueRead = false; // what waited for Cloud as it started has been read
   private startupHeartbeatRetryMs = 1000;
   private settling = false;
   private settleTimer?: TimerHandle;
@@ -2488,6 +2534,8 @@ export class ConvexSync {
   // Logins with a copied reading waiting. Its own reading after that goes even
   // if it matches what's up: otherwise the row's old time says the copy's newer.
   private accountCopyHeld = new Set<string>();
+  // Each login's sign-in as this run last sent it (sendAccounts).
+  private accountSignInSent = new Map<string, string>();
   private accountsTimer?: TimerHandle;
   // Project pictures (ICONS_API_VERSION): what the mirror has, projectId ->
   // picture name, read from it once; and whether the list has changed since
@@ -2588,6 +2636,11 @@ export class ConvexSync {
   private keyRejected = false;
   private restartAsked = false;
   private picturesPausedUntil?: number;
+  private storageFull?: StorageFull;
+  private othersFull: OtherStorageFull[] = [];
+  // When each runner's full storage was last said, by id ('' this one's): a small
+  // picture can still fit between two that don't, and that isn't news.
+  private storageFullSaid = new Map<string, number>();
   private ownerKeyRotating = false;
   private pushOff = false;
   private pushFailing: PushFailing | undefined;
@@ -2794,6 +2847,24 @@ export class ConvexSync {
     return { generation: this.commandGeneration, delay: this.cloudIdleMs };
   }
 
+  /** Whether everything that was waiting for Cloud as it started is done. */
+  caughtUp(): boolean {
+    return this.queueRead && !this.intake.size && !this.applying.size;
+  }
+
+  // Read once the backend says Cloud is on the release it's to be on: until
+  // then its subscription is given an empty list (convex/sync.ts pendingCommands).
+  private async readQueue(): Promise<void> {
+    try {
+      const waiting = await this.post('query', 'sync:pendingCommands', { key: this.deps.key, runnerId: this.runnerId });
+      if (!this.running || !Array.isArray(waiting)) return;
+      void this.takeCommands(waiting as Command[]);
+      this.queueRead = true;
+    } catch (e) {
+      this.deps.log.debug('could not read what was waiting for Cloud yet', { error: String(e) });
+    }
+  }
+
   async prepareCloudSleep(): Promise<boolean> {
     await this.flushAll(15_000);
     const pending = await this.post('query', 'sync:pendingCommands', { key: this.deps.key, runnerId: this.runnerId });
@@ -2936,6 +3007,8 @@ export class ConvexSync {
     if (this.ownerKeyRotating) s.ownerKeyRotating = true;
     if (this.pushOff) s.pushOff = true;
     if (this.pushFailing) s.pushFailing = this.pushFailing;
+    if (this.storageFull) s.storageFull = this.storageFull;
+    if (this.othersFull.length) s.othersFull = this.othersFull;
     if (this.keyRejected) {
       s.state = 'error';
       s.lastError = KEY_REJECTED;
@@ -3769,7 +3842,7 @@ export class ConvexSync {
    */
   archiveText(): ArchiveTextBackend | 'tooOld' | undefined {
     const key = this.deps.key;
-    if (this.off || !this.running || !key || this.backendApiVersion === undefined) return undefined;
+    if (this.off || this.keyRejected || !this.running || !key || this.backendApiVersion === undefined) return undefined;
     if (this.backendApiVersion < ARCHIVE_TEXT_API_VERSION) return 'tooOld';
     const runnerId = this.runnerId;
     const post = (kind: 'mutation' | 'query', fn: string, args: Record<string, unknown>) => this.post(kind, fn, { key, runnerId, ...args });
@@ -3793,6 +3866,7 @@ export class ConvexSync {
         await post('mutation', 'archive:discardText', { storageIds });
       },
       runnerId,
+      ...(this.ownerKey() ? {} : { keyId: crypto.createHash('sha256').update(key).digest('hex').slice(0, 16), untaken: !this.deps.threadSearch?.byUser() ? ('notChosen' as const) : this.backendApiVersion < ARCHIVE_BY_USER_API_VERSION ? ('tooOld' as const) : ('soon' as const) }),
       ...(this.backendApiVersion >= ARCHIVE_NUMS_API_VERSION ? { nums: async (threadIds: string[]) => (await post('mutation', 'archive:nums', { threadIds })) as { threadId: string; num: number }[] } : {}),
       // From before 179 only the owner key's.
       ...(this.backendApiVersion >= ARCHIVE_SEGMENTS_API_VERSION && this.backendApiVersion < ARCHIVE_KEYED_SEGMENTS_API_VERSION && !this.ownerKey() ? { segmentsOwnerOnly: true as const } : {}),
@@ -3879,6 +3953,27 @@ export class ConvexSync {
   /** The backend can make a cloud runner of another size than small. */
   cloudSizesReady(): boolean {
     return this.cloudHostReady() && (this.backendApiVersion ?? 0) >= CLOUD_SIZE_API_VERSION;
+  }
+
+  /** The backend can move the cloud runner to another release. */
+  cloudReleasesReady(): boolean {
+    return this.cloudHostReady() && (this.backendApiVersion ?? 0) >= CLOUD_RELEASE_API_VERSION;
+  }
+
+  /** The backend passes on a sign-in to Codex there. */
+  cloudCodexReady(): boolean {
+    return this.cloudHostReady() && (this.backendApiVersion ?? 0) >= CLOUD_CODEX_API_VERSION;
+  }
+
+  /** The backend can keep the cloud runner's Sprites key, and move it. */
+  cloudSpritesReady(): boolean {
+    return this.cloudHostReady() && (this.backendApiVersion ?? 0) >= CLOUD_SPRITES_API_VERSION;
+  }
+
+  /** On the cloud machine: its own Sprites key (sprites-key.ts). Undefined from a backend that has none to give. */
+  spritesKey(): Promise<unknown> | undefined {
+    if (this.backendApiVersion === undefined) return Promise.reject(new Error('not connected yet'));
+    return this.backendApiVersion >= CLOUD_SPRITES_API_VERSION ? this.ownerCall('action', 'cloudHost:spritesKey', {}) : undefined;
   }
 
   /** A call on this runner's own key, its args as given (a secret must reach it whole). */
@@ -4172,7 +4267,8 @@ export class ConvexSync {
   // 403 or 413, a runner key's hourly or stored allowance, a picture it may
   // not attach), it's left out with a log line and the rest go on: false.
   // For now ("later": an allowance), it stays queued and pictures pause
-  // until PICTURES_PAUSE_MS has passed; the rest of the flush goes on.
+  // until PICTURES_PAUSE_MS has passed; the rest of the flush goes on. With
+  // no room left in what its key may keep, that's said too (noteStorageFull).
   // An added picture's answer, for picture() above: later means it wasn't
   // kept, as its thread id's old rows are still going, so it stays queued.
   private pictureKept(r: unknown): void {
@@ -4182,18 +4278,58 @@ export class ConvexSync {
   private async picture(fn: string, what: string, send: () => Promise<void>): Promise<'sent' | 'dropped' | 'later'> {
     try {
       await send();
+      this.noteStorageFull(undefined);
       return 'sent';
     } catch (e) {
       if (retryLater(e)) {
-        if (!this.picturesPausedUntil) this.deps.log.info('pictures wait: over this runner key\'s upload allowance for now', { fn, row: what });
+        // Any other "later" doesn't mean there's room: the hour's allowance is
+        // looked at before the picture's real size is known.
+        const full = asStorageFull((e as { data?: { full?: unknown } }).data?.full);
+        if (full) this.noteStorageFull(full);
+        else if (!this.picturesPausedUntil) this.deps.log.info('pictures wait: over this runner key\'s upload allowance for now', { fn, row: what });
         this.picturesPausedUntil = this.deps.clock.now() + PICTURES_PAUSE_MS;
-        this.deps.clock.setTimeout(() => this.scheduleFlush(), PICTURES_PAUSE_MS + 1_000);
+        this.deps.clock.setTimeout(() => {
+          if (!this.running) return;
+          this.noneWaitForRoom();
+          this.scheduleFlush();
+        }, PICTURES_PAUSE_MS + 1_000);
         return 'later';
       }
       if (!refusedForGood(e)) throw e;
       this.leftOut(fn, what, e);
       return 'dropped';
     }
+  }
+
+  // Said when it fills up, as a warning in the log and a notice for the app,
+  // not at each ten minutes' try.
+  private noteStorageFull(full: StorageFull | undefined): void {
+    const was = this.storageFull;
+    this.storageFull = full;
+    if (full && !was) {
+      this.deps.log.warn("pictures wait: this runner key's storage in Convex is full", full);
+      this.sayStorageFull('', storageFullText(full));
+    } else if (!full && was) this.deps.log.info('no pictures wait for room in Convex any more');
+  }
+
+  // What waited for room went some other way: its thread was deleted, or
+  // isn't shared any more.
+  private noneWaitForRoom(): void {
+    if (this.storageFull && !this.picturesPaused() && !this.picturesDue && !this.pendingImages.length && !this.pendingReplyImages.length) this.noteStorageFull(undefined);
+  }
+
+  // The other runners', from the owner's heartbeat.
+  private noteOthersFull(now: OtherStorageFull[]): void {
+    const was = new Set(this.othersFull.map((r) => r.runnerId));
+    this.othersFull = now;
+    for (const r of now) if (!was.has(r.runnerId)) this.sayStorageFull(r.runnerId, otherFullText(r));
+  }
+
+  private sayStorageFull(id: string, text: string): void {
+    const now = this.deps.clock.now();
+    if (now - (this.storageFullSaid.get(id) ?? -Infinity) < STORAGE_FULL_SAY_MS) return;
+    this.storageFullSaid.set(id, now);
+    this.deps.notice?.('warning', text);
   }
 
   private picturesPaused(): boolean {
@@ -4325,6 +4461,8 @@ export class ConvexSync {
         this.threadLiveMoved(n.params.thread.id, n.params.thread.waitState);
         break;
       case 'settings.updated': {
+        // Convex takes this computer's threads only once told of Thread search: soon, not at the next minute.
+        if (!isDeepStrictEqual(this.searchNow(), this.sentSearch)) this.newsSoon();
         // Tasks switched on or off: every open done card gains or loses its strip.
         const on = this.deps.doneTasks?.on?.();
         if (on === this.doneTasksOn) break;
@@ -4430,7 +4568,7 @@ export class ConvexSync {
     // A thread that's just touched a file of secrets may quote what's in it.
     // Looked at once it's done: a write hasn't happened yet when it's asked for.
     // Any reason, as `printenv > .env` is an environment command first.
-    if (e.type === 'tool.call' && withholdReason(e)) {
+    if (e.type === 'tool.call' && withholdReason(e) && !this.deps.runner.filesOnlyIn?.(threadId)) {
       const file = typeof e.input.file_path === 'string' ? e.input.file_path : undefined;
       const dir = file && path.isAbsolute(file) ? path.dirname(file) : this.cwdOf(threadId);
       this.scrubber.known.lookSoon(dir);
@@ -4713,6 +4851,8 @@ export class ConvexSync {
       );
     let doc = build(archivedCached ? undefined : this.earliestSeq(t));
     if (doc.wakeWhen && this.deps.runner.threadIsPrivate?.(t.id)) delete doc.wakeWhen;
+    const newsAt = this.deps.cloudMachineId ? this.deps.runner.newsAt?.(t.id) : undefined;
+    if (newsAt) doc.newsAt = newsAt;
     if (doc.doneTasks) this.withDoneTasks.add(t.id);
     else this.withDoneTasks.delete(t.id);
     // Against the row as this backend took it: `sent` holds that, without
@@ -5108,16 +5248,23 @@ export class ConvexSync {
   // finishes: the phone opens the thread as soon as it has the id, and a
   // row still waiting for the next flush (SYNC_COALESCE_MS) reads to it as
   // a deleted thread. If this write fails, the next flush tries again.
-  private async writeRowNow(threadId: string): Promise<void> {
+  // 'refused': the backend left it out, or it's another runner's now.
+  private async writeRowNow(threadId: string): Promise<'sent' | 'refused' | 'failed'> {
     const me = Symbol('writeRowNow');
     let failed = false;
+    let refused = false;
     let row: ThreadDoc | undefined;
     const done = await this.rowTurn();
     try {
-      if (this.deps.movedAway?.(threadId)) return;
+      if (this.deps.movedAway?.(threadId)) return 'refused';
       this.mark(this.getThread(threadId), true);
+      const held = this.held.get(threadId);
+      if (held) {
+        this.held.delete(threadId);
+        this.dirty.set(threadId, held.doc);
+      }
       const doc = this.dirty.get(threadId);
-      if (!doc) return;
+      if (!doc) return 'sent';
       const v = this.backendApiVersion ?? 0;
       row = forBackend(doc, v, this.deps.clock.now());
       // As a flush's batch is: a change while it's on its way is weighed
@@ -5134,7 +5281,7 @@ export class ConvexSync {
         this.sent.delete(threadId);
         this.lastWrite.delete(threadId);
         this.noteSent();
-        return;
+        return 'refused';
       }
       this.recordSent(row, v);
       if (this.dirty.get(threadId) === doc) this.dirty.delete(threadId);
@@ -5148,6 +5295,7 @@ export class ConvexSync {
       this.lastWrite.delete(threadId);
       this.linkUnsure(threadId, row);
       failed = true;
+      refused = refusedForGood(e);
       this.deps.log.debug('new thread row not written yet', { threadId, error: String(e) });
     } finally {
       this.doneWriting(threadId, me);
@@ -5165,6 +5313,24 @@ export class ConvexSync {
       }
       this.scheduleFlush();
     }
+    return refused ? 'refused' : failed ? 'failed' : 'sent';
+  }
+
+  // Both of a thread's rows as it is now, for a Cloud that's done an `update`:
+  // each writer has one write going at a time, so nothing older lands after. On
+  // disk first: stopped before that, Cloud wouldn't have done it.
+  // False: the backend won't have one of them, or the thread has gone.
+  private async sendRows(threadId: string): Promise<boolean> {
+    try {
+      this.getThread(threadId);
+    } catch {
+      return false;
+    }
+    if (this.deps.runner.savedNow?.(threadId) === false) throw new Error("the thread isn't saved yet");
+    const went = await this.writeRowNow(threadId);
+    if (went === 'failed') throw new Error("the thread's row didn't go up");
+    const listed = await this.index?.writeNow(() => this.getThread(threadId));
+    return went === 'sent' && listed !== false;
   }
 
   private doneWriting(threadId: string, by: symbol): void {
@@ -5361,6 +5527,7 @@ export class ConvexSync {
       const { readAt: _readAt, source: _source, ...usage } = u;
       return digest(JSON.stringify({ ...d, usage }));
     };
+    const signIn = (d: (typeof docs)[number]) => JSON.stringify([d.signedOut, d.loginEndsAt, d.planEnded, d.yearToken]);
     const sent = this.accountsSent;
     const now = this.deps.clock.now();
     let copyWaits = Infinity;
@@ -5374,13 +5541,15 @@ export class ConvexSync {
             return heldOwn;
           }
           // Blocked goes at once: that's what a phone's picker most needs to know.
-          if (u?.source !== 'shared' || u.blocked) {
+          // So does its sign-in, which no copied reading changes: after a restart
+          // bruce's logins went before they'd been checked, then their "signed
+          // out" waited, and the canary started a thread on one (30 Dec).
+          if (u?.source !== 'shared' || u.blocked || (this.accountSignInSent.has(id) && this.accountSignInSent.get(id) !== signIn(d))) {
             this.accountCopyHeld.delete(id);
             return true;
           }
           const due = (this.accountCopiedAt.get(id) ?? -Infinity) + USAGE_COPY_MS;
           if (now >= due) {
-            this.accountCopiedAt.set(id, now);
             this.accountCopyHeld.delete(id);
             return true;
           }
@@ -5402,6 +5571,18 @@ export class ConvexSync {
     const went = new Set(changed.map((d) => d.id as string));
     if (sent && v >= ACCOUNTS_DIFF_API_VERSION) await this.post('mutation', 'sync:upsertAccounts', { key, runnerId: this.runnerId, accounts: changed, removed });
     else await this.post('mutation', 'sync:setAccounts', { key, runnerId: this.runnerId, accounts: docs });
+    // Only now it went: a failed send starts no wait.
+    for (const d of docs) {
+      const id = d.id as string;
+      if (sent && !went.has(id)) continue;
+      this.accountSignInSent.set(id, signIn(d));
+      const u = d.usage as { source?: string; blocked?: boolean } | undefined;
+      if (sent && u?.source === 'shared' && !u.blocked) this.accountCopiedAt.set(id, now);
+    }
+    for (const id of removed) {
+      this.accountSignInSent.delete(id);
+      this.accountCopiedAt.delete(id);
+    }
     // A copy still waiting stays different from what's remembered, so it goes when due.
     this.accountsSent = new Map(docs.filter((d) => !sent || went.has(d.id as string) || sent.has(d.id as string)).map((d) => [d.id as string, !sent || went.has(d.id as string) ? entry(d) : (sent.get(d.id as string) ?? entry(d))]));
     this.noteSent();
@@ -5409,10 +5590,11 @@ export class ConvexSync {
 
   private scheduleFlush(): void {
     if (!this.running || this.flushTimer || this.holding) return;
-    // Project pictures waiting (picturesDue) count too: one an upload
-    // allowance held back goes once its pause is over, idle or not.
-    const picturesWaiting = this.picturesDue && (this.backendApiVersion ?? 0) >= ICONS_API_VERSION && !this.picturesPaused();
-    if (!picturesWaiting && !this.closedRetryDue && !this.bodies.length && !this.dirty.size && !this.removed.size && !this.messages.length && !this.dirtyLists.size && !this.full && !this.catchUpDue && !this.imagesDue.size && !this.imagesDrop.size && !this.pendingImages.length && !this.replyDue.size && !this.pendingReplyImages.length && !this.historiesDue && !this.sharesCheckDue()) return;
+    // Pictures waiting count too, project ones (picturesDue) included: one an
+    // upload allowance held back goes once its pause is over, idle or not, and
+    // not before, or each flush would read its file again and ask for the next.
+    const picturesWaiting = ((this.picturesDue && (this.backendApiVersion ?? 0) >= ICONS_API_VERSION) || this.pendingImages.length > 0 || this.pendingReplyImages.length > 0) && !this.picturesPaused();
+    if (!picturesWaiting && !this.closedRetryDue && !this.bodies.length && !this.dirty.size && !this.removed.size && !this.messages.length && !this.dirtyLists.size && !this.full && !this.catchUpDue && !this.imagesDue.size && !this.imagesDrop.size && !this.replyDue.size && !this.historiesDue && !this.sharesCheckDue()) return;
     const now = this.deps.clock.now();
     let delay = Math.max(0, this.lastFlushAt + SYNC_COALESCE_MS - now);
     if (this.retryAt !== undefined) delay = Math.max(delay, this.retryAt - now);
@@ -5568,6 +5750,7 @@ export class ConvexSync {
       this.markUnfilled([...notFilled].filter((id) => this.closedIds.has(id)));
       if (v >= SHARE_API_VERSION) await this.sendShareImages();
       if (v >= REPLY_IMAGES_API_VERSION) await this.sendReplyImages();
+      this.noneWaitForRoom();
       await this.sendBodies(v);
       this.lastSyncAt = this.deps.clock.now();
       this.backoffMs = 0;
@@ -5786,7 +5969,8 @@ export class ConvexSync {
       }
       const id = `${seq} ${this.scrubber.safeText(file)}`;
       if (!up.has(id)) {
-        const read = readFrom && within ? (media ? readShareMedia : readShareImage)(readFrom, within) : readReplyImage(file);
+        const only = this.deps.runner.filesOnlyIn?.(threadId);
+        const read = only && !isReallyIn(readFrom ?? file, only) ? { skip: "it isn't in the thread's own folder" } : readFrom && within ? (media ? readShareMedia : readShareImage)(readFrom, within) : readReplyImage(file);
         if ('skip' in read) {
           this.deps.log.debug('reply picture not sent', { threadId, path: file, why: read.skip });
         } else {
@@ -6262,10 +6446,25 @@ export class ConvexSync {
   private badgeTimer?: TimerHandle;
 
   taskBadgeChanged(): void {
-    if (!this.running || this.badgeTimer || (this.backendApiVersion ?? 0) < TASK_BADGE_API_VERSION) return;
+    if ((this.backendApiVersion ?? 0) >= TASK_BADGE_API_VERSION) this.newsSoon();
+  }
+
+  // What the last heartbeat said of thread search.
+  private sentSearch: ReturnType<ConvexSync['searchNow']> = {};
+
+  private searchNow(): { threadSearch?: 'off' | 'here' | 'shared'; sendsThreads?: true } {
+    const search = this.deps.threadSearch;
+    const api = this.backendApiVersion ?? 0;
+    if (!search || api < THREAD_SEARCH_API_VERSION) return {};
+    return { threadSearch: search.here(), ...(api >= ARCHIVE_BY_USER_API_VERSION && search.byUser() ? { sendsThreads: true } : {}) };
+  }
+
+  // A heartbeat in a moment, if what it says has moved by then.
+  private newsSoon(): void {
+    if (!this.running || this.badgeTimer) return;
     this.badgeTimer = this.deps.clock.setTimeout(() => {
       this.badgeTimer = undefined;
-      if (!this.running || this.taskNewsNow() === this.sentBadge) return;
+      if (!this.running || (this.taskNewsNow() === this.sentBadge && isDeepStrictEqual(this.searchNow(), this.sentSearch))) return;
       this.heartbeatTimer?.cancel();
       this.heartbeat();
     }, 2000);
@@ -6351,7 +6550,7 @@ export class ConvexSync {
       ...((this.backendApiVersion ?? 0) >= TASK_WORKSPACE_API_VERSION && this.deps.taskWorkspace?.() ? {taskWorkspace:true} : {}),
       // The website offers saved views in words only to a runner that says so.
       ...((this.backendApiVersion ?? 0) >= PARSE_VIEW_API_VERSION && this.deps.taskWorkspace?.() && this.deps.commands?.parseView ? { parseView: true } : {}),
-      ...((this.backendApiVersion ?? 0) >= THREAD_SEARCH_API_VERSION && this.deps.threadSearch ? { threadSearch: this.deps.threadSearch() } : {}),
+      ...(this.sentSearch = this.searchNow()),
       ...((this.backendApiVersion ?? 0) >= PR_STATES_API_VERSION && this.deps.commands?.prStates ? { prStates: true } : {}),
       ...((this.backendApiVersion ?? 0) >= ASK_TASK_API_VERSION && this.deps.taskWorkspace?.() && this.deps.commands?.askTask ? { askTask: true } : {}),
       ...(() => {
@@ -6368,7 +6567,9 @@ export class ConvexSync {
       (r) => {
         if (!this.backendHeard && this.startupHeartbeatRetryMs > 1000) this.deps.log.info('convex startup heartbeat recovered');
         this.sawBackend(r);
-        this.cloudIdleMs = cloudDelay(this.deps.cloudMachineId, (r as { cloudIdle?: unknown } | null)?.cloudIdle);
+        const cloudIdle = (r as { cloudIdle?: { changing?: unknown } } | null)?.cloudIdle;
+        this.cloudIdleMs = cloudDelay(this.deps.cloudMachineId, cloudIdle);
+        if (this.cloudIdleMs && !cloudIdle?.changing && !this.queueRead) void this.readQueue();
         // A start whose first flush went before a heartbeat said the
         // backend can list the shared rows checks them now.
         if (this.sharesCheckDue()) this.scheduleFlush();
@@ -6376,6 +6577,7 @@ export class ConvexSync {
         this.ownerKeyRotating = (r as { ownerKeyRotating?: unknown } | null)?.ownerKeyRotating === true;
         this.pushOff = (r as { pushOff?: unknown } | null)?.pushOff === true;
         this.notePushFailing(asPushFailing((r as { pushFailing?: unknown } | null)?.pushFailing));
+        this.noteOthersFull(asOthersFull((r as { storageFull?: unknown } | null)?.storageFull));
         this.lookForReplyImages();
         this.retryCommands();
         if ((this.backendApiVersion ?? 0) >= SCHEDULES_API_VERSION && this.running) void this.deps.schedules?.attach(this.scheduleBackend());
@@ -6974,8 +7176,18 @@ export class ConvexSync {
     // that can't be written now goes with the next flush, and the
     // command is finished either way.
     if (resultThreadId) await this.writeRowNow(resultThreadId).catch((e) => this.deps.log.debug('could not write the row of a command thread yet', { threadId: resultThreadId, error: String(e) }));
-    const args = { key: this.deps.key, commandId: c.commandId, ok, ...(note ? { note } : {}), ...(resultThreadId ? { resultThreadId } : {}), ...(result !== undefined ? { result: JSON.stringify(result) } : {}) };
+    // The backend shows an update over Cloud's rows until it hears they have it.
+    const rowsOf = ok && c.kind === 'update' && this.deps.cloudMachineId && (this.backendApiVersion ?? 0) >= TIDY_API_VERSION ? c.threadId : undefined;
+    const args = { key: this.deps.key, commandId: c.commandId, ok, ...(rowsOf ? { rowsOf } : {}), ...(note ? { note } : {}), ...(resultThreadId ? { resultThreadId } : {}), ...(result !== undefined ? { result: JSON.stringify(result) } : {}) };
     await this.finishCommand(c.commandId, args);
+    if (!rowsOf) return;
+    // The backend hands out nothing else for the thread until it hears of this
+    // (convex/cloudTidy.ts tidyingFirst), so what's next in its line waits here.
+    for (let wait: number = KEPT_RETRY_MS[0]; this.running && this.intake.hasUnfinished(c.commandId); wait = Math.min(wait * 2, KEPT_RETRY_MS[1])) {
+      await new Promise<void>((done) => this.deps.clock.setTimeout(done, wait));
+      if (this.running) await this.finishCommand(c.commandId, args, { retry: true });
+    }
+    this.retryTakes();
   }
 
   // A thread's commands run one after another, in the order they were
@@ -6994,13 +7206,15 @@ export class ConvexSync {
   }
 
   // One finish of a command at a time: a retry (a heartbeat's, or flushAll's) waits for one already going, and doesn't send again if it
-  // went. `retry`: sent only while it's still waiting to go.
+  // went. `retry`: sent only while it's still waiting to go. `args.rowsOf`: the thread whose rows go first.
   private finishCommand(commandId: string, args: Record<string, unknown>, opts: { retry?: boolean } = {}): Promise<void> {
     return this.intake.runFinish(
       commandId,
       args,
       async () => {
-        await this.post('mutation', 'sync:finishCommand', args);
+        const { rowsOf, ...said } = args;
+        const rowsSent = typeof rowsOf === 'string' ? { rowsSent: await this.sendRows(rowsOf) } : {};
+        await this.post('mutation', 'sync:finishCommand', { ...said, ...rowsSent });
       },
       {
         retry: opts.retry,
@@ -7264,10 +7478,11 @@ export class ConvexSync {
           return { result: { permissionMode: isPermissionMode(now) ? now : a.permissionMode } };
         }
         if (a.snooze && typeof a.snooze === 'object') {
-          const s = a.snooze as { until?: string; untilRestart?: boolean; said?: string };
-          if (typeof s.said === 'string') {
+          const s = a.snooze as { until?: string; untilRestart?: boolean };
+          const said = inWords(s);
+          if (said) {
             if (!host.hibernateWhen) throw new Error("This runner can't hibernate a thread in words from another Mac.");
-            await host.hibernateWhen({ threadId: id, said: s.said });
+            await host.hibernateWhen({ threadId: id, said });
           } else await host.update({ threadId: id, snoozedUntil: s.untilRestart ? 'restart' : s.until ?? null, ...(a.by === 'agent' ? { byAgent: true } : {}) });
         } else if (typeof a.keepWaiting === 'string') {
           if (!host.keepWaiting) throw new Error("This runner can't put a thread back to waiting from another Mac.");
@@ -7299,9 +7514,12 @@ export class ConvexSync {
         // website or a phone (backend API 156) rides along as the Mac's does.
         else if (a.unarchive) {
           const wrong = a.verdict === 'shouldHaveShown' ? { verdict: 'shouldHaveShown' as const } : {};
+          // It hibernated too, and that ran out while Cloud slept: over in the
+          // archive, with nothing said, before it was brought back (convex/cloudTidy.ts fold).
+          if (this.deps.cloudMachineId && Date.parse(this.getThread(id).snoozedUntil ?? '') <= c.createdAt) await host.update({ threadId: id, snoozedUntil: null });
           await host.update({ threadId: id, archived: false, ...wrong, ...(a.by === 'agent' ? { byAgent: true } : {}), ...noteWhy(a.why) });
         }
-        else if (a.markSeen) await host.markSeen(id);
+        else if (a.markSeen) await (this.deps.cloudMachineId ? host.markSeen(id, c.createdAt) : host.markSeen(id));
         else if (typeof a.star === 'boolean') await host.update({ threadId: id, starred: a.star });
         else if (typeof a.title === 'string') await host.update({ threadId: id, title: a.title });
         else if (typeof a.accountId === 'string' || a.poolId !== undefined || a.model !== undefined || a.effort !== undefined) {
@@ -7468,7 +7686,7 @@ export class ConvexSync {
           return { result: await host.loginsShare(params.logins as { email: unknown; box: unknown }[], c.createdAt) };
         }
         // A thread the main Mac starts on this cloud runner. Never a phone's.
-        if (a.method === 'cloud.prepare' || a.method === 'cloud.thread' || a.method === 'github.signIn') {
+        if (a.method === 'cloud.prepare' || a.method === 'cloud.thread' || a.method === 'github.signIn' || a.method === 'codex.signIn') {
           if (a.from !== 'mac' || !host.cloud) throw new Error("This runner can't get ready for a thread from another Mac.");
           if (a.method === 'cloud.prepare') return { result: await host.cloud.prepare(params as Parameters<typeof host.cloud.prepare>[0]) };
           if (a.method === 'cloud.thread') {
@@ -7476,7 +7694,9 @@ export class ConvexSync {
             return { result: await host.cloud.thread(params.id, params.refuse === true) };
           }
           if (params.action !== 'start' && params.action !== 'check' && params.action !== 'cancel') throw new Error('Start, check or cancel?');
-          return { result: await host.cloud.gitHub(params.action) };
+          const { action, attempt, replaces } = params;
+          if (a.method === 'github.signIn') return { result: await host.cloud.gitHub(action) };
+          return { result: await host.cloud.codex({ action, ...(isUuid(attempt) ? { attempt } : {}), ...(isUuid(replaces) ? { replaces } : {}) }) };
         }
         if (a.method === 'accounts.yearToken') {
           if (!host.yearToken) throw new Error("This runner can't make tokens from another Mac.");

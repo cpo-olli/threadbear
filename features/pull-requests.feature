@@ -304,6 +304,41 @@ Feature: Pull requests open beside the thread
     When I choose "Choose repos…" from the PR's Auto-fix menu
     Then Settings shows "code-review"
 
+  # Mike's pick, 29 Dec 2026 (Seth's PR #174): a PR called only by its
+  # number shows what GitHub calls it. Only drawn, so the link keeps the
+  # name it was given for agents, and no web page is ever read for a title.
+  @pane.prs @pr-row
+  Scenario: A pull request in Highlights has its title, with its number and what holds it up under it
+    Then the "Pull requests" highlight "Fewer approvals when a fork brings in a release" sits in "acme/app#72 · CI failed"
+
+  @pane.prs
+  Scenario: A pull request pinned by its link alone shows its own title
+    When the agent pins the link "https://github.com/acme/app/pull/84"
+    Then the "Pinned" highlight "Uploads resume after a crash" sits in "acme/app#84"
+    And Highlights doesn't list "acme/app#84"
+
+  @pane.prs
+  Scenario: A pull request pinned with a title keeps it
+    When the agent pins the link "https://github.com/acme/app/pull/84" as "Review this first"
+    And the agent pins the link "https://github.com/acme/app/pull/73"
+    Then the "Pinned" highlight "Tidy the imports" is listed
+    And the "Pinned" highlight "Review this first" is listed
+
+  @pane.prs
+  Scenario: A pull request GitHub says nothing about keeps the name its link gives it
+    When the agent pins the link "https://github.com/acme/private/pull/9"
+    And the agent pins the link "https://github.com/acme/app/pull/84"
+    Then the "Pinned" highlight "Uploads resume after a crash" is listed
+    And the "Pinned" highlight "acme/private#9" sits in "github.com/acme/private/pull/9"
+
+  @pane.prs
+  Scenario: A project's link to a pull request with no title shows the pull request's
+    When the project "Photo sync" links to "https://github.com/acme/app/pull/84" as "PR #84"
+    Then the "Photo sync" highlight "Uploads resume after a crash" sits in "github.com/acme/app/pull/84"
+    When the project "Photo sync" links to "https://github.com/acme/app/pull/84" as "The upload fix"
+    Then the "Photo sync" highlight "The upload fix" is listed
+    And Highlights doesn't list "Uploads resume after a crash"
+
   # Without a row for it in the thread's Highlights there'd be nowhere to
   # turn the wand off again once the tab is closed.
   @pane.prs

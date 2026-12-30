@@ -14,6 +14,10 @@ import assert from 'node:assert/strict';
 
 const SHIM_DIR = path.join(import.meta.dirname, '..', '..', '..', 'desktop', 'scripts', 'shared-cargo');
 
+// Beside a full local build even the shim's file copy can take over 30 s.
+// Three of these still fit in the suite's 5 minutes a test.
+const CARGO_TIMEOUT_MS = 90_000;
+
 const FAKE_CARGO = `#!/bin/bash
 # Logs where it ran, then builds desktop/app from desktop/src/main.txt into
 # $CARGO_TARGET_DIR/debug, unless the build there is newer than every source.
@@ -65,7 +69,7 @@ function host(t: TestContext) {
     ...extra,
   });
   const cargo = (key: string, args: string[] = ['build'], extra: Record<string, string> = {}) =>
-    spawnSync('cargo', args, { cwd: path.join(base, `src-${key}`, 'desktop'), env: envFor(key, extra), encoding: 'utf8', timeout: 30_000 });
+    spawnSync('cargo', args, { cwd: path.join(base, `src-${key}`, 'desktop'), env: envFor(key, extra), encoding: 'utf8', timeout: CARGO_TIMEOUT_MS });
   // What the checkout's own target folder hands to whatever runs next.
   const built = (key: string) => spawnSync(path.join(base, `target-${key}`, 'debug', 'app'), { encoding: 'utf8' }).stdout.trim();
   const logLines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
@@ -158,13 +162,13 @@ test('outside a remote run, or outside the copy, it is plain cargo', (t) => {
   assert.equal(fs.existsSync(path.join(h.base, 'shared-1')), false);
 });
 
-function started(file: string) {
-  return new Promise<void>((resolve, reject) => {
-    const until = Date.now() + 15_000;
-    const tick = () => (fs.existsSync(file) ? resolve() : Date.now() > until ? reject(new Error(`never started: ${file}`)) : setTimeout(tick, 50));
-    tick();
-  });
+async function waitFor(ready: () => boolean, what: () => string): Promise<void> {
+  for (const end = Date.now() + CARGO_TIMEOUT_MS; !ready(); ) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what()}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
+const started = (file: string) => waitFor(() => fs.existsSync(file), () => file);
 
 function run(h: ReturnType<typeof host>, key: string, extra: Record<string, string>) {
   const p = spawn('cargo', ['build'], { cwd: path.join(h.base, `src-${key}`, 'desktop'), env: h.envFor(key, extra), detached: true });
@@ -187,8 +191,7 @@ test('builds take turns for a slot, and with two slots two run at once', async (
   await started(`${hold}-b.started`);
   // Both taken: c waits, and says so.
   const third = run(h, 'ccc', { THREADBEAR_REMOTE_SLOTS: '2' });
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.match(third.stderr(), /Waiting for one of this host's 2 shared build folders/);
+  await waitFor(() => third.stderr().includes("Waiting for one of this host's 2 shared build folders"), () => `the third build to say it waits: ${third.stderr()}`);
   // Only a's and b's cargo have started.
   assert.equal(h.logLines().length, 2);
   fs.writeFileSync(`${hold}.go`, '');

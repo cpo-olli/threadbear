@@ -106,6 +106,25 @@ export function parsePrUrl(url: string): PrRef | undefined {
   return number > 0 && Number.isSafeInteger(number) ? { owner: m[1], repo: m[2], number } : undefined;
 }
 
+// GitHub lets a title be this long at most.
+const TITLE_MAX = 256;
+// Line breaks and controls, then the characters that hide or reorder what's
+// round them (zero-width, direction overrides), bar the joiners that emoji
+// and Persian are written with.
+const BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+const HIDDEN = /(?![\u200c\u200d])\p{Cf}/gu;
+
+/** A PR's title as the apps show it: somebody else's words, so one plain
+ *  line with nothing in it that hides or reorders text. '' when nothing of
+ *  it would show. */
+export function titleText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const line = raw.replace(BREAKS, ' ').replace(HIDDEN, '').replace(/\s+/g, ' ').trim();
+  if (!line.replace(/[\p{Default_Ignorable_Code_Point}\s\u2800]/gu, '')) return '';
+  const letters = [...line];
+  return letters.length > TITLE_MAX ? `${letters.slice(0, TITLE_MAX - 1).join('')}…` : line;
+}
+
 const repoArg = (r: { owner: string; repo: string }) => `${r.owner}/${r.repo}`;
 // No gh on this Mac is a stranger's likeliest failure: say what to do about it.
 const failed = (stderr: string) =>
@@ -362,7 +381,7 @@ export async function fetchPr(ref: PrRef, gh: Gh = realGh, opts: { files?: boole
     owner: ref.owner,
     repo: ref.repo,
     number: ref.number,
-    title: String(v.title ?? ''),
+    title: titleText(v.title),
     author: String(v.author?.login ?? 'ghost'),
     state,
     head: String(v.headRefName ?? ''),
@@ -520,13 +539,18 @@ export async function prAct(ref: PrRef, a: PrAction, gh: Gh = realGh, inbox?: st
   return {};
 }
 
-// Each repo's PR states and titles, for the PR pills and marks in replies. One
-// `gh pr list` a repo covers its latest few hundred PRs; one older than
-// that just has no colour. Kept a minute, so a transcript full of links
-// costs one call a repo.
+// Each repo's PR states and titles, for the PR pills and marks in replies,
+// and for a PR link in Highlights or on a project that has no title of its
+// own. One `gh pr list` a repo covers its latest few hundred PRs, and one
+// `prStatus` the older ones asked about, over every repo at once. Kept a
+// minute, so a transcript full of links costs one call a repo. Without gh, or
+// where GitHub says no, a PR is left out and nothing is thrown.
 const STATES_TTL_MS = 60_000;
+const STATES_LISTED = 300;
+// null: asked about by itself, and GitHub has no such PR.
 type PrBrief = { state: PrState; title: string };
-const stateCache = new Map<string, { at: number; prs: Promise<Map<number, PrBrief> | undefined> }>();
+type RepoBriefs = Map<number, PrBrief | null>;
+const stateCache = new Map<string, { at: number; prs: Promise<RepoBriefs | undefined> }>();
 
 export async function prStates(urls: string[], gh: Gh = realGh, now = Date.now()): Promise<{ states: Record<string, PrState>; titles: Record<string, string> }> {
   const byRepo = new Map<string, { url: string; ref: PrRef }[]>();
@@ -536,16 +560,15 @@ export async function prStates(urls: string[], gh: Gh = realGh, now = Date.now()
     const k = repoArg(ref).toLowerCase();
     byRepo.set(k, [...(byRepo.get(k) ?? []), { url, ref }]);
   }
-  const states: Record<string, PrState> = {};
-  const titles: Record<string, string> = {};
+  const found: { url: string; ref: PrRef; prs: RepoBriefs }[] = [];
   await Promise.all(
     [...byRepo.entries()].slice(0, 20).map(async ([k, refs]) => {
       let hit = stateCache.get(k);
       if (!hit || now - hit.at >= STATES_TTL_MS) {
-        const prs = run(gh, ['pr', 'list', '-R', repoArg(refs[0].ref), '--state', 'all', '--limit', '300', '--json', 'number,state,isDraft,title']).then((r) => {
+        const prs = run(gh, ['pr', 'list', '-R', repoArg(refs[0].ref), '--state', 'all', '--limit', String(STATES_LISTED), '--json', 'number,state,isDraft,title']).then((r): RepoBriefs | undefined => {
           if (!r.ok) return undefined;
           try {
-            return new Map<number, PrBrief>((JSON.parse(r.stdout) as any[]).map((p) => [Number(p.number), { state: prState(p), title: String(p.title ?? '') }]));
+            return new Map((JSON.parse(r.stdout) as any[]).map((p) => [Number(p.number), { state: prState(p), title: titleText(p.title) }]));
           } catch {
             return undefined;
           }
@@ -554,15 +577,32 @@ export async function prStates(urls: string[], gh: Gh = realGh, now = Date.now()
         stateCache.set(k, hit);
       }
       const prs = await hit.prs;
-      for (const { url, ref } of refs) {
-        const pr = prs?.get(ref.number);
-        if (!pr) continue;
-        states[url] = pr.state;
-        if (pr.title) titles[url] = pr.title;
-      }
+      if (prs) for (const { url, ref } of refs) found.push({ url, ref, prs });
     }),
   );
+  await readOlder(found.filter(({ ref, prs }) => prs.size >= STATES_LISTED && !prs.has(ref.number)), gh, now);
+  const states: Record<string, PrState> = {};
+  const titles: Record<string, string> = {};
+  for (const { url, ref, prs } of found) {
+    const pr = prs.get(ref.number);
+    if (!pr) continue;
+    states[url] = pr.state;
+    if (pr.title) titles[url] = pr.title;
+  }
   return { states, titles };
+}
+
+// The PRs a full list had no room for, put in it for as long as it's kept,
+// found or not, so none is asked about twice. Past STATUS_MAX they wait for
+// the next ask.
+async function readOlder(older: { url: string; ref: PrRef; prs: RepoBriefs }[], gh: Gh, now: number): Promise<void> {
+  const ask = older.slice(0, STATUS_MAX);
+  if (!ask.length) return;
+  const read = await prStatus(ask.map((o) => o.url), gh, now).catch((): Record<string, PrStatus> => ({}));
+  for (const { url, ref, prs } of ask) {
+    const s = read[url];
+    prs.set(ref.number, s ? { state: s.state, title: s.title } : null);
+  }
 }
 
 /** After a merge or close, the next read of that repo's states asks again. */
@@ -627,7 +667,7 @@ const CI: Record<string, PrCi> = { SUCCESS: 'passed', FAILURE: 'failed', ERROR: 
 function prStatusOf(v: GhGraphPr | null | undefined): PrStatus {
   const threads = Array.isArray(v?.reviewThreads?.nodes) ? v.reviewThreads.nodes : [];
   return {
-    title: String(v?.title ?? ''),
+    title: titleText(v?.title),
     state: prState(v ?? {}),
     ci: CI[String(v?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? '')] ?? '',
     review: (({ APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' }) as Record<string, PrStatus['review']>)[String(v?.reviewDecision ?? '')] ?? '',
@@ -801,7 +841,7 @@ export async function listRepoPrs(
             owner: repo.owner,
             repo: repo.repo,
             number: num,
-            title: String(item.title ?? ''),
+            title: titleText(item.title),
             author: String((item.author as { login?: unknown } | null)?.login ?? 'ghost'),
             state: prState(item as { state?: string; isDraft?: boolean }),
             head: String(item.headRefName ?? ''),

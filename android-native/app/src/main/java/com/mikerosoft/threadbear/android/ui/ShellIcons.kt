@@ -68,9 +68,11 @@ private val linkChain by lazy {
     icon("linkChain", "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71")
 }
 
+private val trash by lazy { icon("trash", "M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6") }
 private val appWindow by lazy { icon("appWindow", "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M10 4v4", "M2 8h20", "M6 4v4") }
 
 val Line.AppWindow: ImageVector get() = appWindow
+val Line.Trash: ImageVector get() = trash
 val Line.Menu: ImageVector get() = menu
 val Line.SquarePen: ImageVector get() = squarePen
 val Line.Settings: ImageVector get() = settings

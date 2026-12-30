@@ -14,7 +14,8 @@ import { nullLogger } from '../../src/log.ts';
 import { PatchTrust } from '../../src/patch-trust.ts';
 import { threadKey } from '../../src/rpc-auth.ts';
 import { spawnSync } from 'node:child_process';
-import { PATCH, capture, commit, holdUntil, makeBranch, makeRepo, runTb, sh, startTb, until, write } from '../helpers/worktrees-harness.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { WORKTREE, capture, commit, holdUntil, makeBranch, makeRepo, runTb, sh, startTb, until, write } from '../helpers/worktrees-harness.ts';
 
 // --------------------------------------------------------------- landing
 
@@ -38,7 +39,7 @@ test("a thread moved out of its worktree still lands it from the Land chip", asy
 });
 
 test('land serializes separate CLIs before rebasing, so each checks the commit it lands once', async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "./check.sh" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "./check.sh" }));
   commit(main, { 'check.sh': `#!/bin/sh
 echo checked >> '${root}/checks'
 if test -f first.txt && ! test -f second.txt; then
@@ -50,7 +51,7 @@ if test -f second.txt; then test -f first.txt && test "$1" = --latest; fi
   sh(main, 'chmod +x check.sh && git add check.sh && git commit -qm executable');
   const a = makeBranch(main, 'first');
   const b = makeBranch(main, 'second');
-  commit(a.path, { 'first.txt': 'first\n', '.threadbear/patches/checks.ts': PATCH(`{ check: "./check.sh --latest" }`) }, 'First');
+  commit(a.path, { 'first.txt': 'first\n', '.threadbear/worktree.json': WORKTREE({ check: "./check.sh --latest" }) }, 'First');
   commit(b.path, { 'second.txt': 'second\n' }, 'Second');
   const env = { THREADBEAR_HOME: path.join(root, 'no-runner'), THREADBEAR_THREAD_ID: undefined };
   const first = runTb(['land'], a.path, env);
@@ -90,7 +91,7 @@ test('land refuses a branch changed by the check instead of merging an unchecked
 // its process group, now leaves the check to finish and land, then the lock
 // goes.
 test('a CLI killed during its check still lands, and the lock goes once it has', async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "touch ../checking; ${holdUntil('../release')}" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: `touch ../checking; ${holdUntil('../release')}` }));
   const t = makeBranch(main);
   commit(t.path, { 'first.txt': 'first\n' }, 'First');
   const env = { THREADBEAR_HOME: path.join(root, 'no-runner'), THREADBEAR_THREAD_ID: undefined };
@@ -179,15 +180,15 @@ test("a branch that drops the repo's worktree.json is still landed through main'
   assert.equal(fs.readFileSync(path.join(root, 'checks'), 'utf8'), 'checked\nchecked\n');
 });
 
-test('tb land refuses a check patch that cannot load after rebasing', async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+test('tb land refuses when the check cannot be read after rebasing', async () => {
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   const t = makeBranch(main);
   commit(t.path, { 'first.txt': 'first\n' }, 'First');
-  commit(main, { '.threadbear/patches/checks.ts': 'export default { worktree: { check: ' }, 'Broken check');
+  commit(main, { '.threadbear/worktree.json': '{ "check": ' }, 'Broken check');
   const before = sh(main, 'git rev-parse main');
   const result = await runTb(['land'], t.path, { THREADBEAR_HOME: path.join(root, 'no-runner'), THREADBEAR_THREAD_ID: undefined });
   assert.equal(result.code, 1, result.out);
-  assert.match(result.out, /Couldn't read the repo's patches for its check/);
+  assert.match(result.out, /Couldn't read the repo's check: /);
   assert.equal(sh(main, 'git rev-parse main'), before);
 });
 
@@ -195,7 +196,7 @@ test('tb land refuses a check patch that cannot load after rebasing', async () =
 // package-lock.json left behind broke typecheck in all of them (8 Dec). A
 // real npm, offline: the new package is a tarball in the repo.
 test("tb land brings the main checkout's node_modules up to a package-lock.json it moved", async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   const empty = { name: 'proj', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'proj', version: '1.0.0' } } };
   commit(main, { 'package.json': JSON.stringify({ name: 'proj', version: '1.0.0' }), 'package-lock.json': JSON.stringify(empty) }, 'npm');
   write(main, { 'node_modules/.package-lock.json': JSON.stringify(empty) });
@@ -598,10 +599,10 @@ test('CallerGate allows threads.land only for the caller thread itself', () => {
   assert.throws(() => gate.check(full.id, 'threads.land', { threadId: auto.id, commit: 'a'.repeat(40) }), /own worktree/i);
 });
 
-test('requestLand refuses untrusted patches without executing them, blocks .threadbear/ changes (including Unicode names), pins against TOCTOU, and lands outside the sandbox', async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "./check.sh --quick" }`));
+test('requestLand refuses a check nobody has trusted, without running it, blocks .threadbear/ changes (including Unicode names), pins against TOCTOU, and lands outside the sandbox', async () => {
+  const { root, main } = makeRepo(WORKTREE({ check: "./check.sh --quick" }));
   const trust = new PatchTrust();
-  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  trustNow(trust, path.join(main, '.threadbear/worktree.json'));
 
   const commands: { command: string; cwd: string; env: Record<string, string | undefined> }[] = [];
   const h = makeHarness(undefined, {}, {
@@ -697,7 +698,7 @@ test('requestLand refuses untrusted patches without executing them, blocks .thre
   assert.match(mainMoveRes.text, /main moved while waiting for approval/i);
   assert.equal(commands.length, 1, 'landRun must not run when main moved during approval');
   // Next card sees main's check.sh edit since merge-base and warns in title + warning.
-  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  trustNow(trust, path.join(main, '.threadbear/worktree.json'));
   const mainCheckReq = h.runner.requestLand(thread.id, { commit: head });
   await until(() => h.events(thread.id).filter((e) => e.type === 'approval.requested').length === 7, 'sixth card');
   const cardMainCheck = h.events(thread.id).filter((e) => e.type === 'approval.requested')[6] as { approvalId: string; title: string; input: Record<string, unknown> };
@@ -708,7 +709,7 @@ test('requestLand refuses untrusted patches without executing them, blocks .thre
   sh(main, `git reset --hard ${mainBeforeOk}`);
 
   // 4. Branch modifying .threadbear/ (including Unicode filename that git quotes without -z, a rename out of .threadbear/, and a shadowing tag named main) is refused before any card.
-  commit(w.path, { '.threadbear/patches/café.ts': 'export default {};\n' }, 'Touch patch folder');
+  commit(w.path, { '.threadbear/café.txt': 'x\n' }, 'Touch .threadbear');
   const patchHead = sh(w.path, 'git rev-parse HEAD');
   sh(w.path, `git tag main ${patchHead}`);
   const patchRes = await h.runner.requestLand(thread.id, { commit: patchHead });
@@ -718,27 +719,24 @@ test('requestLand refuses untrusted patches without executing them, blocks .thre
   sh(w.path, 'git tag -d main');
   sh(w.path, `git reset --hard ${head}`);
 
-  // Renaming a patch out of .threadbear/ with identical bytes is also caught (--no-renames).
-  sh(w.path, 'git mv .threadbear/patches/checks.ts checks.ts && git commit -qm "Rename patch out"');
+  // Renaming a file out of .threadbear/ with identical bytes is also caught (--no-renames).
+  sh(w.path, 'git mv .threadbear/worktree.json worktree.json && git commit -qm "Rename it out"');
   const renameHead = sh(w.path, 'git rev-parse HEAD');
   const renameRes = await h.runner.requestLand(thread.id, { commit: renameHead });
   assert.equal(renameRes.ok, false);
-  assert.match(renameRes.text, /\.threadbear\/patches\/checks\.ts/);
+  assert.match(renameRes.text, /\.threadbear\/worktree\.json/);
   sh(w.path, `git reset --hard ${head}`);
 
-  // 5. Untrusted repo patch refuses WITHOUT importing/executing top-level patch code.
-  const marker = path.join(root, 'untrusted-patch-executed');
-  write(main, {
-    '.threadbear/patches/checks.ts': `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran'); export default { worktree: { check: "true" } };\n`,
-  });
-  trust.untrust(path.join(main, '.threadbear/patches/checks.ts'));
-  h.runner.patchCache.clear();
-  await assert.rejects(() => h.runner.requestLand(thread.id, { commit: head }), /patches aren't trusted/i);
-  assert.equal(fs.existsSync(marker), false, 'untrusted patch module must never be imported before approval');
+  // 5. A repo whose settings aren't trusted now is refused, its check not run.
+  const marker = path.join(root, 'untrusted-check-ran');
+  write(main, { '.threadbear/worktree.json': WORKTREE({ check: `touch ${marker}` }) });
+  trust.untrust(path.join(main, '.threadbear/worktree.json'));
+  await assert.rejects(() => h.runner.requestLand(thread.id, { commit: head }), /worktree\.json isn't trusted or can't be read/);
+  assert.equal(fs.existsSync(marker), false);
 });
 
 test('tb land from a Claude Auto thread prepares read-only and lands through the commit-pinned approval card (even if --expect-commit is passed by the caller)', async (t) => {
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   let ranCommand = '';
   let wtPath = '';
   let wtBranch = '';
@@ -783,11 +781,11 @@ test('tb land from a Claude Auto thread prepares read-only and lands through the
   assert.equal(sh(main, 'git rev-parse main'), expectedHead);
 });
 
-test('nested worktree patch under a subfolder is enforced even when the thread subfolder was deleted on the branch (#1, #14)', async (t) => {
+test('a worktree.json in a subfolder is enforced even when the thread subfolder was deleted on the branch (#1, #14)', async (t) => {
   const { root, main } = makeRepo();
-  commit(main, { 'pkg/.threadbear/patches/checks.ts': PATCH(`{ check: "false" }`), 'pkg/sub/a.txt': 'hello\n' }, 'Add nested patch');
+  commit(main, { 'pkg/.threadbear/worktree.json': WORKTREE({ check: "false" }), 'pkg/sub/a.txt': 'hello\n' }, 'Add nested settings');
   const trust = new PatchTrust();
-  trust.trustCurrent([path.join(main, 'pkg/.threadbear/patches/checks.ts')]);
+  trustNow(trust, path.join(main, 'pkg/.threadbear/worktree.json'));
 
   const seenCheckFrom: (string | undefined)[] = [];
   const h = makeHarness(undefined, {}, {
@@ -824,7 +822,7 @@ test('nested worktree patch under a subfolder is enforced even when the thread s
   const req = h.runner.requestLand(thread.id, { commit: expectedHead });
   await until(() => h.events(thread.id).some((e) => e.type === 'approval.requested'), 'nested card');
   const card = h.events(thread.id).find((e) => e.type === 'approval.requested') as { approvalId: string; input: Record<string, unknown> };
-  assert.equal(card.input.check, 'false', 'card must show nested pkg patch check');
+  assert.equal(card.input.check, 'false', 'card must show the nested check');
   h.runner.respondApproval({ threadId: thread.id, approvalId: card.approvalId, decision: 'allow' });
   const res = await req;
   assert.equal(res.ok, false, 'nested failing check must run and fail the landing even after pkg/sub is deleted');
@@ -834,7 +832,7 @@ test('nested worktree patch under a subfolder is enforced even when the thread s
 
 test('pinned landing handles core.autocrlf=true without losing unrelated main edits (#21), reveals merged --allow-format id (#22), and works on SHA-256 repos (#23)', async () => {
   // Finding #21: core.autocrlf=true in mainCheckout + unrelated tracked edit in mainCheckout.
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   commit(main, {
     'notes.txt': 'original notes\n',
     '.git-blame-ignore-revs': '# format-subject: Format src\n# format-command: true\n# format-paths: src/\n# format-config: fmt.toml\n',
@@ -853,7 +851,7 @@ test('pinned landing handles core.autocrlf=true without losing unrelated main ed
 
   // Finding #22: requestLand reports the merged --allow-format id when called with a branch-only/stale id.
   const trust = new PatchTrust();
-  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  trustNow(trust, path.join(main, '.threadbear/worktree.json'));
   const h = makeHarness(undefined, {}, {
     panelsRoot: root,
     patchTrust: trust,
@@ -893,7 +891,7 @@ test('pinned landing handles core.autocrlf=true without losing unrelated main ed
 });
 
 test('tb land fails fast inside a macOS Seatbelt sandbox without running checks', { skip: process.platform !== 'darwin' || !fs.existsSync('/usr/bin/sandbox-exec') || isInsideMacSandbox() }, () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "touch '${tmpDir()}/should-not-run'" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: `touch '${tmpDir()}/should-not-run'` }));
   const wt = makeBranch(main);
   commit(wt.path, { 'x.txt': '1\n' }, 'Commit');
   const tb = path.join(import.meta.dirname, '..', '..', 'bin', 'tb');

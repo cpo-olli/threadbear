@@ -283,6 +283,8 @@ pub(super) fn sketch(of: &Sketch, tile: &Tile, cx: &App) -> AnyElement {
         .child(
             h_flex().justify_end().child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .px(px(11.))
                     .py(px(7.))
                     .rounded(px(10.))
@@ -332,6 +334,11 @@ pub(super) fn sketch(of: &Sketch, tile: &Tile, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(line),
         );
+    let side = |in_list: bool| {
+        (of.panel.as_ref())
+            .filter(|p| p.in_list == in_list)
+            .map(|p| sketch_panel(p, tile, cx))
+    };
     h_flex()
         .w_full()
         .h(px(SKETCH_HEIGHT))
@@ -340,17 +347,26 @@ pub(super) fn sketch(of: &Sketch, tile: &Tile, cx: &App) -> AnyElement {
         .overflow_hidden()
         .border_1()
         .border_color(line)
+        .children(side(true))
         .child(thread)
-        .children(of.panel.as_ref().map(|p| sketch_panel(p, tile, cx)))
+        .children(side(false))
         .into_any_element()
 }
 
+/// Beside the thread, or left of it for what's in the thread list.
 fn sketch_panel(of: &SketchPanel, tile: &Tile, cx: &App) -> Div {
     panel_inside(of, tile, cx)
         .flex_none()
         .w(relative(0.38))
         .h_full()
-        .border_l_1()
+        .map(|s| {
+            // Its own corners: the sketch's don't clip what's in it.
+            if of.in_list {
+                s.border_r_1().rounded_l(px(11.))
+            } else {
+                s.border_l_1().rounded_r(px(11.))
+            }
+        })
         .border_color(style::card_border(cx))
         .bg(style::card_background(cx))
 }
@@ -474,7 +490,7 @@ fn panel_inside(of: &SketchPanel, tile: &Tile, cx: &App) -> Div {
         })
 }
 
-/// A row as a panel's list draws one (patches.rs, `list_row`), smaller.
+/// A row as a panel's list draws one (panels.rs, `list_row`), smaller.
 fn sketch_row(item: &PanelItem, cx: &App) -> Div {
     let quiet = style::secondary_text(cx);
     let tone = match item.tone_kind() {

@@ -158,9 +158,10 @@ export const outsidePart = {
 
   // Whether the hold alone puts the thread below Full: Mike's own pick is
   // Full, so a card asked for being below it (a threadbear tool's own,
-  // threadbear-mcp.ts "Raising access") is the hold's doing.
+  // threadbear-mcp.ts "Raising access") is the hold's doing. Not one in its
+  // own Sprite, which Full access wouldn't let past either (access.ts, reachOf).
   onlyHoldAsks(this: Runner, rec: ThreadRecord): boolean {
-    return Boolean(rec.outside) && rec.permissionMode === 'full';
+    return Boolean(rec.outside) && rec.permissionMode === 'full' && !this.inSprite(rec);
   },
 
   // One card per call (Mike, 11 Dec 2026: every held schedule change asked

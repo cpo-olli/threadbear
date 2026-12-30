@@ -125,7 +125,7 @@ to happen later, which is how forks usually end up stuck on an old version. So a
 changing someone's Threadbear uses the lowest layer that does the job:
 
 1. Settings (`runner.json`, the app's Settings): no code.
-2. Patches (`.threadbear/patches/`, `~/.threadbear/patches/`): their code, outside
+2. Plugins (`~/.threadbear/plugins/`, or a folder of their own): their code, outside
    Threadbear's, which updates never touch.
 3. Edits to Threadbear itself: commits on their `main`, merged with Mike's.
 

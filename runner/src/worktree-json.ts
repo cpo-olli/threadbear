@@ -1,13 +1,12 @@
 // A repo's own worktree settings, `.threadbear/worktree.json`
-// (docs/thread-worktrees.md, "Opting in"): what a patch's `worktree` says,
-// as data, so a repo needs no code of its own to have it. Trust holds it as
-// it does a patch file (patch-trust.ts): the same yes for the repo, and the
-// scripts it names approved by their bytes.
+// (docs/thread-worktrees.md, "Opting in"), as data, so a repo needs no code of
+// its own to have it. It waits for a yes for the repo (patch-trust.ts), and
+// the scripts it names are approved by their bytes.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const NAME = 'worktree.json';
-// What it's called where a patch would give its name.
+// Its entry's id in a thread's `patches`.
 export const WORKTREE_JSON_ID = 'worktree-setup';
 const MAX_BYTES = 64 * 1024;
 
@@ -20,10 +19,9 @@ export function worktreeJsonIn(folder: string): string {
   return path.join(folder, '.threadbear', NAME);
 }
 
-// The `.threadbear` folder a patch file or a worktree.json is in, by name.
+// The `.threadbear` folder a worktree.json is in, by name.
 export function dotDirOf(file: string): string {
-  const dir = path.dirname(path.resolve(file));
-  return isWorktreeJson(file) ? dir : path.dirname(dir);
+  return path.dirname(path.resolve(file));
 }
 
 // The folder holding that `.threadbear`: where what it says runs from.

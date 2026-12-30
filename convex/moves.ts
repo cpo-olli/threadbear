@@ -21,7 +21,10 @@ import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/s
 import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { checkRunnerId, forbidden, hasLiveKey, runnerAuth, sha256, withoutCredentials } from './lib';
-import { buryIndexRows, countBodyBytes, countMessageBytes, deleteIfUnused, MAX_RUNNER_UPLOAD_BYTES, MIN_UPLOAD_CHARGE, RUNNER_KEY_CAPS as CAP, moveView, letGo, roomForBody, roomForMessage, roomToStore, type RowAge, storageInUse, storedBytes, ticketKey } from './sync';
+import { buryIndexRows, countBodyBytes, countMessageBytes, deleteIfUnused, MAX_RUNNER_UPLOAD_BYTES, MIN_UPLOAD_CHARGE, RUNNER_KEY_CAPS as CAP, letGo, roomForBody, roomForMessage, roomToStore, type RowAge, storageInUse, storedBytes, ticketKey } from './sync';
+import { cloudPlace } from './cloudControl';
+import { forgetTidying, noteSleep } from './cloudTidy';
+import { moveView } from './threadRows';
 import { docBytes, type Caller } from './runnerAccess';
 import { machines, move as moveMachine } from './machines';
 import { dropChunks } from './moveMachine';
@@ -509,6 +512,8 @@ async function switchThread(ctx: MutationCtx, m: Move): Promise<void> {
   await moveView(ctx, m.from, t.view, undefined);
   await moveView(ctx, m.to, undefined, t.view);
   await buryIndexRows(ctx, m.threadId, m.to);
+  await forgetTidying(ctx, m.threadId);
+  if ((await cloudPlace(ctx))?.runnerId === m.to) await noteSleep(ctx, t);
   await ctx.scheduler.runAfter(0, internal.moves.rehomeRows, { moveId: m.moveId, threadId: m.threadId, from: m.from, to: m.to, table: 0, cursor: null });
 }
 

@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -149,6 +148,7 @@ fun InboxScreen(
     open: (String, OpenAt?) -> Unit,
     newThread: () -> Unit = {},
     settings: () -> Unit = {},
+    runnerOrder: () -> Unit = {},
     openTasks: () -> Unit = {},
     openLivePages: () -> Unit = {},
 ) {
@@ -175,7 +175,6 @@ fun InboxScreen(
     val tasks = remember(runners) { TasksButton.of(runners) }
     val now = rememberNow()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
-    var menu by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var hibernating by remember { mutableStateOf<PhoneThread?>(null) }
     var refreshing by remember { mutableStateOf(false) }
@@ -206,27 +205,7 @@ fun InboxScreen(
         topBar = {
             Column(Modifier.background(MaterialTheme.colorScheme.background)) {
                 TopAppBar(
-                    navigationIcon = {
-                        Box {
-                            val update by com.mikerosoft.threadbear.android.Updates.available.collectAsStateWithLifecycle()
-                            val context = androidx.compose.ui.platform.LocalContext.current
-                            IconButton(onClick = { menu = true }) {
-                                // A small accent dot when a newer release is out: the menu says what.
-                                Box {
-                                    Icon(Line.Menu, if (update != null) "Menu, update available" else "Menu", Modifier.size(22.dp))
-                                    if (update != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).clip(CircleShape).background(LocalSignals.current.accent))
-                                }
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                ActionItem("Settings", Line.Settings) { menu = false; settings() }
-                                update?.let { u ->
-                                    ActionItem("Update to ${com.mikerosoft.threadbear.android.Updates.label(u.date)}", Line.Download) {
-                                        menu = false; com.mikerosoft.threadbear.android.Updates.open(context, u)
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    navigationIcon = { AvatarMenu(now, settings, runnerOrder) },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Threadbear")

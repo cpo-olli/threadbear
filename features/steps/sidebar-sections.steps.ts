@@ -34,6 +34,7 @@ When('I click the {string} heading', async function (this: ThreadbearWorld, name
 
 // A real right-click on the heading, found by its tooltip.
 When('I right-click the {string} heading', async function (this: ThreadbearWorld, name: string) {
+  await this.listAtRest();
   const d = await this.app.dump();
   const label = `${section(d, name)?.collapsed ? 'Show' : 'Hide'} ${name}`;
   const [x, y] = okValue(await this.app.do({ cmd: 'label-point', label, prefix: true })).split(/\s+/).map(Number);
@@ -175,6 +176,7 @@ Then('the {string} section comes before the {string} section', async function (t
 });
 
 When('I start dragging the {string} heading to {string}', async function (this: ThreadbearWorld, from: string, to: string) {
+  await this.listAtRest();
   await this.app.do({ cmd: 'section-drag', from, to, drop: false });
 });
 

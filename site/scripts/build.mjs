@@ -69,9 +69,9 @@ const MAC = {
     size: 'width="2200" height="1454"',
     alt: "The Threadbear Mac app. On the left, the inbox: threads with a project tile each, some marked Needs you, and two running at the bottom. In the middle, a thread about making uploads resume after a crash, with a bar chart, the agent's reply and a card asking to run rm -rf .build DerivedData with Allow, Always allow and Deny. On the right, the thread's highlights: a file it wrote, a link and three files changed.",
   },
-  "mac-patches": {
+  "mac-buttons": {
     size: 'width="940" height="550"',
-    alt: "Part of a Threadbear thread while the agent is still writing, with Bear with me and 8 seconds so far under the reply, and a row of buttons from the project's patches above the message box: Typecheck, Open logs and Deploy to prod.",
+    alt: "Part of a Threadbear thread while the agent is still writing, with Bear with me and 8 seconds so far under the reply, and a row of buttons from the project's plugins above the message box: Typecheck, Open logs and Deploy to prod.",
   },
   "mac-accounts": {
     size: 'width="700" height="602"',
@@ -112,9 +112,9 @@ const SLIDES = [
   ["phone", "device-mobile", "On your phone",
     "It all syncs through your own Convex deployment, so your phone keeps working when your laptop's asleep.",
     "Threadbear on an iPhone: a thread about taking the pedals off a kid's bike, scrolling down to the diagram the agent made, then opening it full screen."],
-  ["patches", "bandaids", "Patches",
-    "A patch is a little TypeScript file that adds panels and buttons, and your agent can write one for you.",
-    "A Threadbear thread with patch panels beside it: the built-in Convex dashboard, then a project's own stats panel, then one of its buttons run from above the message box."],
+  ["plugins", "puzzle-piece", "Plugins",
+    "A plugin adds panels and buttons to your threads, and your agent can write one for you.",
+    "A Threadbear thread with panels beside it: the built-in Convex dashboard, then a project's own stats panel from a plugin, then one of its buttons run from above the message box."],
   ["fork", "git-fork", "Your own fork",
     "You fork the code, so you can change anything. My changes come as a daily release and a thread brings them in.",
     "Threadbear's Updates panel showing a new release from Mike with six changes, then Bring Them In starting a thread that merges it and checks it before asking to land."],
@@ -304,8 +304,8 @@ const FAQ = [
   // works, since it talks to the runner (docs/protocol/moves.md, "Sync").
   ["Do I have to use Convex?",
     "Pretty much, yes (and by the way I work at Convex, so I'm a bit biased). Setup makes a deployment in your own Convex account, and that's how your phone, the website and your other machines see your threads. You can turn the syncing off with <code>\"sync\": { \"enabled\": false }</code> in <code>runner.json</code> and the Mac app carries on by itself, but you'd lose all of that. If you'd rather keep it all on your own machine, <a href=\"https://docs.convex.dev/self-hosting\">Convex's backend is open source</a> and setup can run it for you in Docker, though you lose phone notifications (<a href=\"/docs/self-hosting\">the self-hosting docs</a> have the rest)."],
-  ["What can a patch do?",
-    "Add buttons above the message box that run a command or send a prompt, add panels beside the thread (a web page, or a list Threadbear draws itself), and run a command after each turn, like a typecheck, telling the agent when it fails. A patch is a plain file in your repo, so it gets reviewed and committed like anything else."],
+  ["What can a plugin do?",
+    "Add buttons above the message box that run a command or send a prompt, add panels beside the thread (a web page, or a list Threadbear draws itself), and run a command after each turn, like a typecheck, telling the agent when it fails. Turning one on shows you everything it can do first. One for your repo is a plain folder in it, so it gets reviewed and committed like anything else."],
   ["Why would I want my own copy of the code?",
     "So you can change anything you like. Threadbear is the app I wanted, and yours probably wants to be a bit different. Your agents can work on it like any other project, and you never have to wait for me to add something."],
   ["Will you add a feature for me?",
@@ -328,7 +328,7 @@ const DOC_SEO_TITLES = {
   accounts: "Pool Multiple Claude Code & Codex Accounts & Limits · Threadbear Docs",
   "phone-and-browser": "Approve Claude Code & Codex from iPhone, Android & Web · Threadbear Docs",
   "self-hosting": "Self-Host Threadbear with Open-Source Convex · Threadbear Docs",
-  patches: "Custom Panels & Buttons with TypeScript Patches · Threadbear Docs",
+  plugins: "Custom Panels & Buttons with Plugins · Threadbear Docs",
   schedules: "Schedule Recurring Claude Code & Codex Runs · Threadbear Docs",
   privacy: "Privacy & Local-First Sync in Threadbear · Threadbear Docs",
   projects: "Organise Coding Agent Threads into Projects · Threadbear Docs",
@@ -374,7 +374,7 @@ function structuredDataFor(name, page, lastmod) {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       name: "Threadbear",
-      description: "An open-source desktop app for Mac, Windows and Linux for running Claude Code, Codex, Grok, Cursor, OpenCode and Gemini threads on your own subscriptions, with iPhone and Android apps, a link per thread and TypeScript patches your agents can write.",
+      description: "An open-source desktop app for Mac, Windows and Linux for running Claude Code, Codex, Grok, Cursor, OpenCode and Gemini threads on your own subscriptions, with iPhone and Android apps, a link per thread and plugins your agents can write.",
       operatingSystem: "macOS 26 or later (Apple silicon), Windows, Linux",
       applicationCategory: "DeveloperApplication",
       license: "https://opensource.org/licenses/MIT",
@@ -593,7 +593,7 @@ ${items.join("\n")}
 }
 writePage("docs", {
   title: "Threadbear Docs | Desktop App Guide for Claude Code, Codex & More",
-  description: "How to use Threadbear on Mac, Windows, Linux, iPhone and Android: threads, account pools, Highlights, patches, schedules and self-hosting.",
+  description: "How to use Threadbear on Mac, Windows, Linux, iPhone and Android: threads, account pools, Highlights, plugins, schedules and self-hosting.",
   path: "/docs",
   lastmod: docsLastmod,
 }, `    <div class="docs">

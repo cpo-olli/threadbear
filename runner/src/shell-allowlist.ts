@@ -1,8 +1,6 @@
-// The short list of shell a command that runs by itself may use: a live
-// function's `sh(...)` (badges, `when`, summaries, list panels) and a
-// folder's Claude Code hooks and settings commands (docs/protocol/trust.md,
-// "Commands that run by themselves", "Trusting a folder's Claude Code
-// hooks").
+// The short list of shell a command that runs by itself may use: a folder's
+// Claude Code hooks and settings commands (docs/protocol/trust.md, "The short
+// list of shell", "Trusting a folder's Claude Code hooks").
 //
 // script-trust.ts follows a command by spotting the shell tricks it knows
 // are dangerous, and every review round found more it didn't (here-docs,
@@ -16,10 +14,8 @@
 // $@, $*), and `$(...)` whose commands are themselves on the list; pipes,
 // `&&`, `||`, `;` and newlines; `{ ...; }` and `( ... )`; `!` before a
 // pipeline; `>` and `>>` to /dev/null, `<` from a literal path (an fd
-// digit before one too) and `N>&M`; `NAME=value` on its own (a lower-case shell variable); and,
-// for a live command only, `&` (the runner ends the command's whole
-// process group when its shell exits, so nothing outlives it). A script a
-// command runs may also use `if`, `while`, `until`, `for ... in` and
+// digit before one too) and `N>&M`; and `NAME=value` on its own (a
+// lower-case shell variable). A script a command runs may also use `if`, `while`, `until`, `for ... in` and
 // `case`, `set -e`-style options and comments. Nothing else: here-docs and
 // here-strings, process substitution, backticks, `$((...))`, `[[`, `((`,
 // globs, brace expansion, `~user`, zsh's `=cmd`, functions, aliases,
@@ -31,17 +27,6 @@
 // and `git` are held to the same; a builtin or reserved word in another
 // case, or by a path, isn't the shell's own and is refused.
 //
-// A live command (built in code from what it read, run every few
-// seconds) may run only what Mike's patches run (7 Nov 2026), each in the
-// forms they use: LIVE, GIT, GH and CONVEX below, `node` with a file (the
-// repo's is followed and must be hashed), and the builtins echo, true,
-// exit, kill (`$!` only) and test -f. A file of the repo's run by its path
-// is hashed and followed too, and what a script of the repo's runs is held
-// to this same list. Every word is literal, but for grep's
-// pattern, which must start with literal text. git and gh run only in a
-// repo whose own config adds nothing git runs, and with liveCommandEnv's
-// settings, which turn off what that config could still say.
-//
 // A Claude Code hook (or a script it runs) may also follow the repo's own
 // scripts: a script or JavaScript file of the repo's is followed (and must
 // be one the hash covered); shells, node, bun and tsx only with a file to
@@ -50,12 +35,11 @@
 // the repo's; other programs only from HOOK_PROGRAMS, which load nothing
 // from the folder and write nothing, with literal words.
 //
-// Neither writes a file: output goes only to /dev/null. A file outside the
+// It writes no file: output goes only to /dev/null. A file outside the
 // repo may be run only if nobody but you or root could have written it
 // (ownedPathProblem); sourcing one is refused.
 import { execFileSync } from 'node:child_process';
 import fs from './trusted-fs.ts';
-import { startupEnv } from './startup-env.ts';
 import type { Stats } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -77,22 +61,13 @@ import {
 import { inNodeModules, trackedNodeModules } from './tracked-packages.ts';
 import { noHooksPath } from './platform.ts';
 
-export type AllowOptions = FollowOptions & {
-  // A live function's command: held to the live list; the runner ends its
-  // process group when its shell exits (patches.ts runCommand's
-  // `killGroup`), so `&` is bounded; and it's built in code from what it
-  // read, so it's held to the read-only rule (allowCommand). Otherwise a
-  // Claude Code hook's, held to the hook list.
-  live?: boolean;
-};
-
 // The most of a command this reads; a longer one fails closed.
 const MAX_COMMAND_BYTES = 64 * 1024;
 const MAX_NESTING = 16;
 const MAX_DEPTH = 12;
 const MAX_VISITS = 600;
 
-const OFF = "which isn't on patch trust's short list of shell it can follow";
+const OFF = "which isn't on Threadbear's short list of shell it can follow";
 
 class Refused extends Error {}
 
@@ -520,7 +495,7 @@ class Parser {
           // `[ -f x ]`: the test command and its closing bracket.
           lit(parts, c, false);
           this.i++;
-        } else this.refuse(`a glob (\`${c}\`), which could pick up files patch trust didn't hash`);
+        } else this.refuse(`a glob (\`${c}\`), which could pick up files Threadbear didn't hash`);
       } else if (c === '{' || c === '}') {
         // A group's own `{` and `}` never reach here: command() and
         // expectKeyword() take them where a command starts or a list
@@ -637,9 +612,7 @@ function parse(text: string, script: boolean): List {
 // Builtins a Claude Code hook (or a script it runs) may use, and what's
 // checked of their arguments below.
 const ALLOWED_BUILTINS = new Set(['cd', 'echo', 'printf', 'true', 'false', ':', 'test', '[', 'exit', 'return', 'shift', 'break', 'continue', 'read', 'wait', 'kill', 'pwd', 'which', 'type', 'command', 'set', 'setopt', 'unsetopt', 'source', '.']);
-// The builtins a live command may use: the ones Mike's patches use.
-const LIVE_BUILTINS = new Set(['echo', 'true', 'exit', 'kill', 'test']);
-// Builtins of bash or zsh that aren't on either list.
+// Builtins of bash or zsh that aren't on that list.
 const SHELL_BUILTINS = new Set([
   'alias', 'unalias', 'autoload', 'bg', 'bind', 'bindkey', 'builtin', 'bye', 'caller', 'cap', 'chdir', 'clone', 'compadd', 'compcall', 'compctl', 'compdef', 'compdescribe', 'compfiles', 'compgen', 'compgroups', 'complete', 'compopt', 'compquote', 'comptags', 'comptry', 'compvalues',
   'coproc', 'declare', 'dirs', 'disable', 'disown', 'echotc', 'echoti', 'emulate', 'enable', 'eval', 'exec', 'export', 'fc', 'fg', 'float', 'functions', 'getcap', 'getln', 'getopts', 'hash', 'help', 'history', 'integer', 'jobs', 'let', 'limit', 'local', 'log', 'logout', 'mapfile',
@@ -666,10 +639,6 @@ const WRAPPERS: Record<string, { opts: string[]; flags: RegExp; lead?: number }>
 // touch, ln, chmod, mktemp, curl and wget). `say` and `uniq` can write a
 // file, so they're held to forms that can't (hookProgram).
 const HOOK_PROGRAMS = new Set(['cat', 'head', 'tail', 'ls', 'date', 'sleep', 'say', 'afplay', 'jq', 'grep', 'egrep', 'fgrep', 'tr', 'wc', 'cut', 'uniq', 'basename', 'dirname', 'realpath', 'readlink', 'stat', 'pbcopy', 'pbpaste', 'whoami', 'hostname', 'uname', 'tput', 'notify-send', 'logger']);
-// What a live command that runs a file of the repo's may run beside it:
-// nothing that changes a file, so it can't write that file first
-// (`git ...; node scripts/x.mjs`, with the first built to change it).
-const READ_ONLY = new Set(['echo', 'true', 'exit', 'kill', 'test', 'cat', 'grep', 'sleep', 'dns-sd']);
 // zsh's own lower-case parameters, and its special arrays, which a plain
 // `x=...` would set.
 const ZSH_SPECIAL = new Set(['path', 'fpath', 'cdpath', 'manpath', 'mailpath', 'module_path', 'psvar', 'watch', 'histchars', 'prompt', 'signals', 'status', 'pipestatus', 'argv', 'aliases', 'builtins', 'commands', 'functions', 'options', 'parameters', 'history', 'jobtexts', 'modules', 'nameddirs', 'userdirs', 'dirstack', 'funcstack', 'reswords', 'saliases', 'galiases', 'dis_aliases', 'match', 'mbegin', 'mend', 'reply', 'precmd', 'preexec', 'chpwd', 'periodic', 'zshexit', 'cdablevars', 'fignore', 'keymaps', 'widgets', 'sysparams', 'errnos']);
@@ -677,87 +646,6 @@ const ZSH_SPECIAL = new Set(['path', 'fpath', 'cdpath', 'manpath', 'mailpath', '
 // out; any other (script-shell, node-options, git, onload-script, init-*,
 // userconfig...) may run something, so npm and npx refuse to run beside it.
 const NPMRC_KEYS = new Set(['registry', 'save-exact', 'save-prefix', 'save', 'engine-strict', 'legacy-peer-deps', 'strict-peer-deps', 'strict-peer-dependencies', 'auto-install-peers', 'fund', 'audit', 'audit-level', 'package-lock', 'package-lock-only', 'loglevel', 'progress', 'color', 'update-notifier', 'shamefully-hoist', 'public-hoist-pattern', 'hoist-pattern', 'node-linker', 'prefer-offline', 'prefer-online', 'offline', 'lockfile', 'link-workspace-packages', 'prefer-workspace-packages', 'ignore-scripts', 'fetch-retries', 'fetch-timeout', 'maxsockets', 'strict-ssl', 'always-auth', 'resolution-mode', 'dedupe-peer-dependents', 'enable-pre-post-scripts']);
-
-// ---- the live list: what Mike's patches run (7 Nov 2026), as they run it ----
-
-// A program's accepted form. Options may come in any order, each as
-// written here (no bundling `-ac`, no abbreviating `--form`); `--x=v` and
-// `--x v` are the same. Operands are matched in order. Every word must be
-// literal (known as it's checked, not split), except a `data` operand: a
-// quoted word that starts with literal text that isn't `-`, so it can't be
-// read as an option (grep's pattern, `"adb-$s"`).
-type Spec = {
-  flags?: string[];
-  opts?: Record<string, RegExp>;
-  args?: (RegExp | 'data')[];
-  // How many of the trailing `args` may be left out.
-  optional?: number;
-  // More operands after `args`.
-  rest?: RegExp;
-  // Options that must be there.
-  need?: string[];
-};
-
-// A rev or ref name: letters, digits, `_`, `-`, `/` and single dots, as
-// git's rev syntax has nothing in that set that does more than name one.
-const R = '[A-Za-z0-9_](?:[A-Za-z0-9_/-]|\\.(?!\\.)){0,199}';
-const REV = new RegExp(`^${R}$`);
-const RANGE = new RegExp(`^${R}(?:\\.\\.${R})?$`);
-const PATH = /^[^\n\0]{1,1024}$/;
-const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
-// `git branch --format`: the atoms cannvas's patch uses, and a tab.
-// Others (%(signature) runs gpg, %(contents) reads more) aren't.
-const BRANCH_FORMAT = /^(?:[^%\n\0]|%%|%09|%\((?:refname(?::short)?|committerdate(?::relative)?|subject|objectname(?::short)?)\))*$/;
-
-const LIVE: Record<string, Spec> = {
-  cat: { args: [PATH], rest: PATH },
-  grep: { flags: ['-c'], args: ['data'] },
-  sleep: { args: [/^\d{1,3}(\.\d{1,3})?$/] },
-  'dns-sd': { opts: { '-B': /^_[A-Za-z0-9-]{1,63}\._(tcp|udp)$/ }, need: ['-B'], args: [/^[A-Za-z0-9.-]{1,253}$/] },
-  // Only settings that make it give up sooner: none name a file or run
-  // anything (no -F, -i, -E, -S, ProxyCommand, LocalCommand...). What
-  // follows the host is what runs there, held to REMOTE (remoteCommand).
-  // ssh reads options after the host too, so no word there may start `-`.
-  ssh: { opts: { '-o': /^(ConnectTimeout=\d{1,3}|BatchMode=yes)$/i }, args: [/^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/, /^[^\0]{1,8192}$/], rest: /^[^\0]{1,8192}$/ },
-  tandem: { flags: ['--json'], args: [/^waiting$/], rest: PATH },
-  stocks: { args: [/^(balance|positions)$/] },
-};
-// What an ssh of a live command may run on the other machine: bruce-ops's
-// status line and cannvas's deployed version. Your other machines take
-// whatever ssh sends, so it's a short list there too.
-const REMOTE: Record<string, Spec> = {
-  launchctl: { args: [/^list$/] },
-  df: { flags: ['-h'], args: [PATH], rest: PATH },
-  memory_pressure: { flags: ['-Q'] },
-  tail: { flags: ['-1'] },
-  readlink: { args: [PATH] },
-};
-// git's read-only subcommands cannvas's patch uses. Each also runs with
-// liveCommandEnv's settings, and only in a repo whose own config keeps to
-// LOCAL_GIT_KEYS (repoGitConfigProblem).
-const GIT: Record<string, Spec> = {
-  fetch: { flags: ['-q', '--quiet'], args: [/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, REV], optional: 1 },
-  'merge-base': { flags: ['--is-ancestor'], need: ['--is-ancestor'], args: [REV, REV] },
-  'rev-list': { flags: ['--count'], need: ['--count'], args: [RANGE] },
-  // No operands: with one, `git branch` makes a branch.
-  branch: { flags: ['-a'], opts: { '--no-merged': REV, '--sort': /^-?(committerdate|refname)$/, '--format': BRANCH_FORMAT } },
-};
-const GH: Record<string, Spec> = {
-  'pr list': { opts: { '--state': /^(open|closed|merged|all)$/, '--limit': /^\d{1,4}$/, '--json': /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,20}$/ } },
-};
-// Scripts outside the repo a live command may run with node, from home,
-// with the words each takes: the App Store status the Walkies and StashIt
-// patches read from Poddle's checkout. Any other script of yours could do
-// anything, and npm's own (node .../npm-cli.js exec x) runs what it's told.
-// Each still has to be one only you could have written (ownedPathProblem).
-const LIVE_OUTSIDE: Record<string, RegExp> = { 'dev/me/poddle/scripts/asc-status.mjs': /^\d{1,20}$/ };
-// `npx convex ...`: reading a table and running a function by name.
-const CONVEX: Record<string, Spec> = {
-  data: { flags: ['--prod'], opts: { '--component': NAME, '--format': /^(jsonLines|jsonArray|pretty)$/, '--limit': /^\d{1,5}$/ }, args: [NAME] },
-  // By name, as `convex run` can call any function, a mutation included:
-  // the stats queries Poddle's and Walkies' patches read.
-  run: { flags: ['--prod'], args: [/^(adminStats|stats):overview$/] },
-};
 
 type State = { cwd?: string; vars: Map<string, string | undefined>; lost?: string; pids: Set<string> };
 type Ctx = {
@@ -771,8 +659,6 @@ type Ctx = {
   depth: number;
   // node_modules/.bin folders on PATH (a package script).
   bin?: string[];
-  // The command itself, not a script it runs: the read-only rule is its.
-  top: boolean;
 };
 
 type Val = { v?: string; split: boolean; literal: boolean };
@@ -780,8 +666,6 @@ type Val = { v?: string; split: boolean; literal: boolean };
 class Allow {
   files = new Set<string>();
   missing = new Set<string>();
-  ranRepo?: string;
-  others = new Set<string>();
   // Files run as code, which the caller holds to the hash whatever their
   // name: a picture's extension excuses a file only named, not one run.
   ran = new Set<string>();
@@ -792,8 +676,8 @@ class Allow {
   private sourced = new Map<string, number>();
   readonly reads: Reads;
   private home: string;
-  private o: AllowOptions;
-  constructor(o: AllowOptions) {
+  private o: FollowOptions;
+  constructor(o: FollowOptions) {
     this.o = o;
     this.reads = o.reads ?? new Reads();
     this.home = o.home ?? os.homedir();
@@ -908,9 +792,8 @@ class Allow {
 
   list(l: List, ctx: Ctx): void {
     for (const item of l) {
-      if (item.bg && !this.o.live) this.refuse(ctx, item.line, `runs a command in the background (\`&\`), ${OFF} for a command Threadbear can't end with its own.`);
-      const unsure = ctx.unsure || item.bg;
-      this.pipeline(item.ao.first, { ...ctx, unsure });
+      if (item.bg) this.refuse(ctx, item.line, `runs a command in the background (\`&\`), ${OFF} for a command Threadbear can't end with its own.`);
+      this.pipeline(item.ao.first, ctx);
       for (const p of item.ao.rest) this.pipeline(p, { ...ctx, unsure: true });
     }
   }
@@ -925,7 +808,7 @@ class Allow {
   }
 
   private command(c: Command, ctx: Ctx): void {
-    if (++this.visits > MAX_VISITS * 20) this.refuse(ctx, c.line, 'is more than patch trust follows.');
+    if (++this.visits > MAX_VISITS * 20) this.refuse(ctx, c.line, 'is more than Threadbear follows.');
     if (c.k === 'simple') return this.simple(c, ctx);
     this.redirs(c.redirs, ctx);
     if (c.k === 'group') return this.list(c.body, c.sub ? this.sub(ctx) : ctx);
@@ -964,10 +847,8 @@ class Allow {
     for (const r of rs) {
       if (r.op === '>&' || r.op === '<&') continue;
       if (r.target.parts.some((p) => p.k !== 'lit')) this.refuse(ctx, r.line, `redirects to a file worked out as it runs (\`${r.op}\`), ${OFF}.`);
+      if (r.op === '<') continue;
       const v = this.value(r.target, ctx).v!;
-      // A live command reads nothing that way: zsh's <1-10> is a glob.
-      if (r.op === '<' && !this.o.live) continue;
-      if (r.op === '<' && v !== '/dev/null') this.refuse(ctx, r.line, `reads from ${v} (\`<\`): a live command names a file to read, ${OFF}.`);
       if (v !== '/dev/null') this.refuse(ctx, r.line, `writes to ${v} (\`${r.op}\`): a command that runs by itself may send output only to /dev/null, ${OFF}.`);
     }
   }
@@ -1018,7 +899,7 @@ class Allow {
     if (k >= words.length) return;
     const head = this.value(words[0]!, ctx);
     const shown = shownWord(words[0]!);
-    if (head.v === undefined || head.split) this.refuse(ctx, line, `runs a command worked out as it runs (\`${shown}\`), which patch trust can't follow.`);
+    if (head.v === undefined || head.split) this.refuse(ctx, line, `runs a command worked out as it runs (\`${shown}\`), which Threadbear can't follow.`);
     const name = head.v;
     if (!name || name.startsWith('-')) this.refuse(ctx, line, `runs \`${shown}\`, ${OFF}.`);
     const args = words.slice(1);
@@ -1044,18 +925,14 @@ class Allow {
     });
   }
 
-  private other(name: string, ctx: Ctx): void {
-    if (ctx.top && !READ_ONLY.has(name)) this.others.add(name);
-  }
-
   private run(name: string, args: Word[], ctx: Ctx, line: number): void {
     if (name.includes('/')) {
       const p = this.abs(name, ctx);
-      if (p === undefined) this.refuse(ctx, line, `runs ${name} after a cd patch trust couldn't follow, so it can't tell which file that is.`);
+      if (p === undefined) this.refuse(ctx, line, `runs ${name} after a cd Threadbear couldn't follow, so it can't tell which file that is.`);
       // The repo's own file: hashed and followed, and what it runs is held
-      // to the same list (a live command's to the live list).
+      // to the same list.
       if (this.inRepo(p)) return this.repoFile(p, name, args, ctx, line, undefined);
-      if (readsInput(p)) this.refuse(ctx, line, `runs ${name}, which is a file it has open, so patch trust can't tell what runs.`);
+      if (readsInput(p)) this.refuse(ctx, line, `runs ${name}, which is a file it has open, so Threadbear can't tell what runs.`);
       this.owned(name, p, ctx, line);
       // The program is what the path is, under the name it's run by: a
       // link named `cat` to /bin/sh is sh, and busybox picks by name.
@@ -1098,30 +975,29 @@ class Allow {
     const real = this.reads.real(p);
     if (real === undefined || !isFile(real)) {
       if (this.missing.size < 500) this.missing.add(p);
-      this.refuse(ctx, line, `runs ${shown}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+      this.refuse(ctx, line, `runs ${shown}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
     }
     this.files.add(real);
     this.ran.add(real);
-    if (this.files.size > MAX_SCRIPT_FILES) this.refuse(ctx, line, `reaches more than ${MAX_SCRIPT_FILES} files, more than patch trust follows.`);
-    if (ctx.top) this.ranRepo ??= this.rel(real);
-    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than patch trust follows.`);
+    if (this.files.size > MAX_SCRIPT_FILES) this.refuse(ctx, line, `reaches more than ${MAX_SCRIPT_FILES} files, more than Threadbear follows.`);
+    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than Threadbear follows.`);
     const key = `${as ?? ''}\0${real}\0${p}\0${ctx.st.cwd ?? ''}\0${(ctx.bin ?? []).join(':')}`;
     if (this.seen.has(key)) return;
-    if (this.seen.size >= MAX_VISITS) this.refuse(ctx, line, 'runs more scripts than patch trust follows.');
+    if (this.seen.size >= MAX_VISITS) this.refuse(ctx, line, 'runs more scripts than Threadbear follows.');
     this.seen.add(key);
     const text = this.reads.text(real);
-    if (text === undefined) this.refuse(ctx, line, `runs ${shown}, which patch trust can't read.`);
+    if (text === undefined) this.refuse(ctx, line, `runs ${shown}, which Threadbear can't read.`);
     const kind = as ?? kindOf(real, text, true);
     if (kind === 'js') return this.js(p, ctx, line);
-    if (kind !== 'shell') this.refuse(ctx, line, `runs ${this.rel(real)}, which isn't a shell script or JavaScript, so patch trust can't follow what it loads.`);
-    if (!as && !shebangOk(text)) this.refuse(ctx, line, `runs ${this.rel(real)}, whose #! line runs it some way patch trust doesn't follow.`);
+    if (kind !== 'shell') this.refuse(ctx, line, `runs ${this.rel(real)}, which isn't a shell script or JavaScript, so Threadbear can't follow what it loads.`);
+    if (!as && !shebangOk(text)) this.refuse(ctx, line, `runs ${this.rel(real)}, whose #! line runs it some way Threadbear doesn't follow.`);
     this.script(text, real, p, ctx, line, false);
   }
 
   // A shell script: on the list too, with its own variables; `source`d,
   // in the caller's shell.
   private script(text: string, real: string, named: string | undefined, ctx: Ctx, line: number, sourced: boolean): void {
-    if (text.length > MAX_CONFIG_BYTES) this.refuse(ctx, line, `runs ${this.rel(real)}, a shell script over ${MAX_CONFIG_BYTES / 1024} KB, more than patch trust reads.`);
+    if (text.length > MAX_CONFIG_BYTES) this.refuse(ctx, line, `runs ${this.rel(real)}, a shell script over ${MAX_CONFIG_BYTES / 1024} KB, more than Threadbear reads.`);
     const label = this.rel(real);
     let l: List;
     try {
@@ -1131,10 +1007,10 @@ class Allow {
       throw e;
     }
     const st: State = sourced ? ctx.st : { ...(ctx.st.cwd !== undefined ? { cwd: ctx.st.cwd } : {}), vars: new Map(), pids: new Set() };
-    this.list(l, { label, script: true, st, unsure: sourced ? ctx.unsure : false, ...(named !== undefined ? { argv0: named } : {}), depth: ctx.depth + 1, top: false, ...(ctx.bin ? { bin: ctx.bin } : {}) });
+    this.list(l, { label, script: true, st, unsure: sourced ? ctx.unsure : false, ...(named !== undefined ? { argv0: named } : {}), depth: ctx.depth + 1, ...(ctx.bin ? { bin: ctx.bin } : {}) });
   }
 
-  // A JavaScript file of the repo's: followed as patch trust follows one
+  // A JavaScript file of the repo's: followed as Threadbear follows one
   // (its imports, what the repo commits under node_modules, the files its
   // strings name; for a Claude Code hook, no child processes).
   private js(p: string, ctx: Ctx, line: number): void {
@@ -1158,7 +1034,6 @@ class Allow {
     // looks in the folder for a program before PATH (Codex's reviews of the
     // Windows port, 18 Nov 2026): none is on the list there.
     if (process.platform === 'win32' && ['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'bunx'].includes(name)) this.refuse(ctx, line, `runs ${name}, which on Windows runs package scripts and programs with cmd.exe, which this short list can't read.`);
-    if (this.o.live) return this.liveProgram(name, args, ctx, line);
     if (name === 'source' || name === '.') return this.source(args, ctx, line);
     if (ALLOWED_BUILTINS.has(name)) return this.builtin(name, args, ctx, line);
     if (SHELLS.has(name)) return this.shellRun(name, args, ctx, line);
@@ -1172,132 +1047,11 @@ class Allow {
     this.refuse(ctx, line, `runs ${name}, which isn't on the short list of programs a Claude Code hook may run: ones that load no code from the folder, run nothing they're handed and write no file (docs/protocol/trust.md, "The short list of shell").`);
   }
 
-  // A live command: only the programs on the live list, in their forms.
-  private liveProgram(name: string, args: Word[], ctx: Ctx, line: number): void {
-    // A hashed script's `set -e` and the like change nothing it runs.
-    if (ctx.script && (name === 'set' || name === 'setopt' || name === 'unsetopt')) return this.builtin(name, args, ctx, line);
-    if (LIVE_BUILTINS.has(name)) {
-      this.liveBuiltin(name, args, ctx, line);
-      this.other(name, ctx);
-      return;
-    }
-    if (name === 'node') return this.liveNode(args, ctx, line);
-    if (name === 'npx') return this.npx(args, ctx, line);
-    if (name === 'git' || name === 'gh') {
-      this.gitReady(name, ctx, line);
-      const vals = this.known(args, ctx, line, name);
-      const sub = name === 'git' ? (vals[0] ?? '') : vals.slice(0, 2).join(' ');
-      const specs = name === 'git' ? GIT : GH;
-      if (!Object.hasOwn(specs, sub)) this.refuse(ctx, line, `runs \`${name} ${sub}\`, which isn't one of the ${name} commands on the short list (${Object.keys(specs).join(', ')}, with nothing before them), ${OFF}.`);
-      this.spec(`${name} ${sub}`, args.slice(sub.split(' ').length), ctx, line, specs[sub]!);
-      this.other(name, ctx);
-      return;
-    }
-    if (!Object.hasOwn(LIVE, name)) {
-      this.refuse(ctx, line, `runs ${name}, which isn't on the short list of programs a live command may run (docs/protocol/trust.md, "The short list of shell").`);
-    }
-    const operands = this.spec(name, args, ctx, line, LIVE[name]!);
-    if (name === 'ssh') this.remoteCommand(operands.slice(1).join(' '), ctx, line);
-    this.other(name, ctx);
-  }
-
-  // Holds a program's words to its Spec.
-  private spec(what: string, args: Word[], ctx: Ctx, line: number, spec: Spec): (string | undefined)[] {
-    const vals = this.strs(args, ctx);
-    const seen = new Set<string>();
-    const operands: number[] = [];
-    const isKnown = (x: Val | undefined): x is Val & { v: string } => x !== undefined && x.v !== undefined && !x.split;
-    for (let i = 0; i < vals.length; i++) {
-      const x = vals[i]!;
-      if (isKnown(x) && x.v.startsWith('-') && x.v !== '-') {
-        const v = x.v;
-        const eq = v.startsWith('--') ? v.indexOf('=') : -1;
-        const key = eq > 0 ? v.slice(0, eq) : v;
-        if (eq < 0 && spec.flags?.includes(v)) {
-          seen.add(v);
-          continue;
-        }
-        const re = spec.opts && Object.hasOwn(spec.opts, key) ? spec.opts[key] : undefined;
-        if (!re) this.refuse(ctx, line, `runs \`${what} ${v.slice(0, 60)}\`, ${OFF}.`);
-        const value = eq > 0 ? v.slice(eq + 1) : isKnown(vals[i + 1]) ? vals[++i]!.v : undefined;
-        if (value === undefined || !re.test(value)) this.refuse(ctx, line, `runs \`${what} ${key}\` with ${value === undefined ? 'a value worked out as it runs' : `\`${value.slice(0, 60)}\``}, ${OFF}.`);
-        seen.add(key);
-        continue;
-      }
-      operands.push(i);
-    }
-    for (const n of spec.need ?? []) if (!seen.has(n)) this.refuse(ctx, line, `runs ${what} without ${n}, ${OFF}.`);
-    const slots = spec.args ?? [];
-    const min = slots.length - (spec.optional ?? 0);
-    if (operands.length < min || (operands.length > slots.length && !spec.rest)) this.refuse(ctx, line, `runs ${what} with ${operands.length} word${operands.length === 1 ? '' : 's'} after its options, ${OFF}.`);
-    operands.forEach((i, n) => {
-      const slot = n < slots.length ? slots[n]! : spec.rest!;
-      const x = vals[i]!;
-      if (!isKnown(x)) {
-        if (slot === 'data' && dataWord(args[i]!)) return;
-        this.refuse(ctx, line, `runs ${what} with \`${shownWord(args[i]!)}\`, worked out as it runs: its words must be literal, ${OFF}.`);
-      }
-      if (slot !== 'data' && !slot.test(x.v)) this.refuse(ctx, line, `runs ${what} with \`${x.v.slice(0, 60)}\`, ${OFF}.`);
-    });
-    return operands.map((i) => vals[i]!.v);
-  }
-
-  // What an ssh runs on the other machine: ssh joins its words with spaces
-  // and that shell reads them, so they're read here the same way and each
-  // command held to REMOTE. Plain commands and pipes only, all literal.
-  private remoteCommand(text: string, ctx: Ctx, line: number): void {
-    let l: List;
-    try {
-      l = parse(text, false);
-    } catch (e) {
-      if (e instanceof Refused) this.refuse(ctx, line, `runs ssh with a command for the other machine that ${e.message}`);
-      throw e;
-    }
-    const off = (what: string): never => this.refuse(ctx, line, `runs ssh with a command for the other machine that has ${what}, ${OFF}.`);
-    for (const item of l) {
-      if (item.bg) off('`&`');
-      for (const p of [item.ao.first, ...item.ao.rest]) {
-        if (p.neg) off('`!`');
-        for (const c of p.cmds) {
-          if (c.k !== 'simple') off('a group');
-          const cmd = c as Simple;
-          if (cmd.redirs.length) off('a redirect');
-          if (cmd.words.some((w) => w.parts.some((x) => x.k !== 'lit'))) off('a word worked out as it runs');
-          const name = (cmd.words[0]!.parts as { s: string }[]).map((x) => x.s).join('');
-          if (name === 'echo') continue;
-          if (!Object.hasOwn(REMOTE, name)) off(`\`${name.slice(0, 40)}\``);
-          this.spec(`ssh's ${name}`, cmd.words.slice(1), ctx, line, REMOTE[name]!);
-        }
-      }
-    }
-  }
-
-  private liveBuiltin(name: string, args: Word[], ctx: Ctx, line: number): void {
-    const vals = this.strs(args, ctx);
-    const lit = (i: number) => vals[i]?.v !== undefined && !vals[i]!.split;
-    switch (name) {
-      case 'true':
-        if (args.length) this.refuse(ctx, line, `runs \`true\` with words, ${OFF}.`);
-        return;
-      case 'echo':
-        this.known(args, ctx, line, 'echo');
-        return;
-      case 'exit':
-        if (vals.length > 1 || (vals.length === 1 && !(lit(0) && /^\d{1,3}$/.test(vals[0]!.v!)))) this.refuse(ctx, line, `runs \`exit\` with something other than a plain number, ${OFF}.`);
-        return;
-      case 'test':
-        if (!(vals.length === 2 && lit(0) && lit(1) && /^-[fde]$/.test(vals[0]!.v!) && !vals[1]!.v!.startsWith('-'))) this.refuse(ctx, line, `runs \`test\` other than as \`test -f <path>\`, ${OFF}.`);
-        return;
-      case 'kill':
-        return this.pids('kill', args, ctx, line, false);
-    }
-  }
-
   // kill's (and wait's) words: a signal, then `$!` or a variable only ever
   // set from it, as `p=$!; ...; kill $p` does. Any other value could be
-  // `-1` (everything of yours) once it's split. `literal`: a script's own
-  // plain numbers and `%1` too.
-  private pids(name: string, args: Word[], ctx: Ctx, line: number, literal: boolean): void {
+  // `-1` (everything of yours) once it's split. A script's own plain
+  // numbers and `%1` too.
+  private pids(name: string, args: Word[], ctx: Ctx, line: number): void {
     const vals = this.strs(args, ctx);
     let j = 0;
     if (name === 'kill' && vals[0]?.v !== undefined && !vals[0].split && /^-(TERM|KILL|INT|HUP|QUIT|USR[12]|[0-9]{1,2})$/.test(vals[0].v)) j = 1;
@@ -1307,32 +1061,15 @@ class Allow {
       const p = w.parts.length === 1 ? w.parts[0]! : undefined;
       if (p?.k === 'var' && (p.name === '!' || ctx.st.pids.has(p.name))) continue;
       const v = vals[j]!;
-      if (literal && v.literal && v.v !== undefined && /^([1-9]\d{0,9}|%\d{1,3})$/.test(v.v)) continue;
+      if (v.literal && v.v !== undefined && /^([1-9]\d{0,9}|%\d{1,3})$/.test(v.v)) continue;
       this.refuse(ctx, line, `runs \`${name}\` with \`${shownWord(w)}\`, which isn't \`$!\` or a variable set only from it, ${OFF}.`);
     }
-  }
-
-  // `node <file> <words>`: the repo's file is followed (the hash covers
-  // it); one outside the repo must be one only you could have written.
-  private liveNode(args: Word[], ctx: Ctx, line: number): void {
-    const vals = this.known(args, ctx, line, 'node');
-    const file = vals[0];
-    if (file === undefined || file.startsWith('-')) this.refuse(ctx, line, `runs \`node${file ? ` ${file}` : ''}\`: a live command runs node only as \`node <file> <words>\`, ${OFF}.`);
-    const p = this.abs(file, ctx);
-    if (p !== undefined && !this.inRepo(p)) {
-      const rel = path.relative(this.home, p);
-      if (!Object.hasOwn(LIVE_OUTSIDE, rel)) this.refuse(ctx, line, `runs node ${file}, a script outside the repo that isn't on the short list a live command may run, ${OFF}.`);
-      const bad = vals.slice(1).find((v) => !LIVE_OUTSIDE[rel]!.test(v));
-      if (bad !== undefined) this.refuse(ctx, line, `runs node ${file} with \`${bad.slice(0, 60)}\`, ${OFF}.`);
-    }
-    this.fileFor('node', file, args.slice(1), ctx, line, 'js');
   }
 
   private builtin(name: string, args: Word[], ctx: Ctx, line: number): void {
     const vals = this.strs(args, ctx);
     const lit = (i: number) => vals[i]?.v !== undefined && !vals[i]!.split;
     const int = (i: number) => lit(i) && /^-?\d+$/.test(vals[i]!.v!);
-    this.other(name, ctx);
     switch (name) {
       case 'cd': {
         const rest = vals.filter((x) => x.v !== '-P' && x.v !== '-L');
@@ -1344,7 +1081,7 @@ class Allow {
         // A cd that fails leaves the shell where it was, so one followed as
         // if it worked would check a different file than runs:
         // `cd sub; cd nope; ../evil.sh` (Muse's review, 7 Nov).
-        if (to !== undefined && !viaCdpath && !ctx.unsure && !enterable(to)) this.refuse(ctx, line, `runs \`cd\` to ${target.v}, which isn't a folder it can go into now, so patch trust can't tell where it'd be.`);
+        if (to !== undefined && !viaCdpath && !ctx.unsure && !enterable(to)) this.refuse(ctx, line, `runs \`cd\` to ${target.v}, which isn't a folder it can go into now, so Threadbear can't tell where it'd be.`);
         // Through a link, `..` means different things to cd and to a path
         // the shell hands the system: the same goes for not knowing at all.
         if (to === undefined || viaCdpath || ctx.unsure || realOr(to) !== to) {
@@ -1396,7 +1133,7 @@ class Allow {
       }
       case 'wait':
       case 'kill':
-        return this.pids(name, args, ctx, line, true);
+        return this.pids(name, args, ctx, line);
       case 'which':
       case 'type':
         for (let j = 0; j < vals.length; j++) if (!lit(j)) this.refuse(ctx, line, `runs \`${name}\` with a name worked out as it runs, ${OFF}.`);
@@ -1426,27 +1163,26 @@ class Allow {
 
   private source(args: Word[], ctx: Ctx, line: number): void {
     const x = args[0] ? this.value(args[0], ctx) : undefined;
-    if (!x || x.v === undefined || x.split) this.refuse(ctx, line, "sources a file worked out as it runs, which patch trust can't follow.");
+    if (!x || x.v === undefined || x.split) this.refuse(ctx, line, "sources a file worked out as it runs, which Threadbear can't follow.");
     if (!x.v.includes('/')) this.refuse(ctx, line, `sources ${x.v}, a name the shell looks for on PATH, ${OFF}: write it as ./${x.v}.`);
     const p = this.abs(x.v, ctx);
-    if (p === undefined) this.refuse(ctx, line, `sources ${x.v} after a cd patch trust couldn't follow.`);
+    if (p === undefined) this.refuse(ctx, line, `sources ${x.v} after a cd Threadbear couldn't follow.`);
     if (readsInput(p)) this.refuse(ctx, line, `sources ${x.v}, which reads what to run from its input.`);
-    if (!this.inRepo(p)) this.refuse(ctx, line, `sources ${x.v}, outside the repo, which patch trust can't hash.`);
+    if (!this.inRepo(p)) this.refuse(ctx, line, `sources ${x.v}, outside the repo, which Threadbear can't hash.`);
     this.known(args.slice(1), ctx, line, 'source');
     const real = this.reads.real(p);
     if (real === undefined || !isFile(real)) {
       if (this.missing.size < 500) this.missing.add(p);
-      this.refuse(ctx, line, `sources ${x.v}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+      this.refuse(ctx, line, `sources ${x.v}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
     }
     this.files.add(real);
     this.ran.add(real);
-    if (ctx.top) this.ranRepo ??= this.rel(real);
-    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `sources scripts more than ${MAX_DEPTH} deep, more than patch trust follows.`);
+    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `sources scripts more than ${MAX_DEPTH} deep, more than Threadbear follows.`);
     const times = (this.sourced.get(real) ?? 0) + 1;
-    if (times > 4) this.refuse(ctx, line, `sources ${this.rel(real)} more often than patch trust follows.`);
+    if (times > 4) this.refuse(ctx, line, `sources ${this.rel(real)} more often than Threadbear follows.`);
     this.sourced.set(real, times);
     const text = this.reads.text(real);
-    if (text === undefined) this.refuse(ctx, line, `sources ${x.v}, which patch trust can't read.`);
+    if (text === undefined) this.refuse(ctx, line, `sources ${x.v}, which Threadbear can't read.`);
     // $0 in a sourced file is the caller's in bash and sh, the file in zsh.
     this.script(text, real, undefined, ctx, line, true);
   }
@@ -1468,7 +1204,7 @@ class Allow {
       this.fileFor(name, file, args.slice(at + 1), ctx, line, 'shell');
       return;
     }
-    this.refuse(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`);
+    this.refuse(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`);
   }
 
   // The file an interpreter runs, with `args` after it: the repo's is
@@ -1477,13 +1213,12 @@ class Allow {
   private fileFor(name: string, file: string, args: Word[], ctx: Ctx, line: number, as: 'shell' | 'js'): void {
     if (file === '-') this.refuse(ctx, line, `runs \`${name} -\`, which reads what to run from its input.`);
     const p = this.abs(file, ctx);
-    if (p === undefined) this.refuse(ctx, line, `runs ${file} after a cd patch trust couldn't follow.`);
-    if (readsInput(p)) this.refuse(ctx, line, `runs ${file}, which reads what to run from its input, which patch trust can't follow.`);
+    if (p === undefined) this.refuse(ctx, line, `runs ${file} after a cd Threadbear couldn't follow.`);
+    if (readsInput(p)) this.refuse(ctx, line, `runs ${file}, which reads what to run from its input, which Threadbear can't follow.`);
     if (this.inRepo(p)) return this.repoFile(p, file, args, ctx, line, as);
     this.known(args, ctx, line, `${name} ${file}`);
     if (!isFile(p)) this.refuse(ctx, line, `runs ${name} ${file}, which isn't a file there now.`);
     this.owned(file, p, ctx, line);
-    this.other(name, ctx);
   }
 
   private jsRun(name: string, args: Word[], ctx: Ctx, line: number): void {
@@ -1501,7 +1236,7 @@ class Allow {
       if (file === 'run') file = vals[++i];
       else if (file !== undefined && BUN_COMMANDS.has(file)) this.refuse(ctx, line, `runs \`bun ${file}\`, which finds what to run by its own rules.`);
     }
-    if (file === undefined) this.refuse(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`);
+    if (file === undefined) this.refuse(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`);
     if (file.startsWith('-')) this.refuse(ctx, line, `runs \`${name} ${file}\`, ${OFF}.`);
     if (name === 'bun' && !looksLikeFile(file, ctx.st.cwd)) return this.packageScript('bun', file, ctx, line);
     if (name !== 'node') this.jsConfig(name, ctx, line);
@@ -1513,13 +1248,13 @@ class Allow {
   // spawns), and either's tsconfig `paths`, which send a bare import to a
   // file of the repo's.
   private jsConfig(name: string, ctx: Ctx, line: number): void {
-    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs ${name} after a cd patch trust couldn't follow.`);
+    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs ${name} after a cd Threadbear couldn't follow.`);
     for (let d = ctx.st.cwd; this.inRepo(d); d = path.dirname(d)) {
       if (name === 'bun' && isFile(path.join(d, 'bunfig.toml'))) this.refuse(ctx, line, 'runs bun beside a bunfig.toml, whose preloads run first by their own rules.');
       for (const f of ['tsconfig.json', 'jsconfig.json']) {
         const t = isFile(path.join(d, f)) ? this.reads.text(this.reads.real(path.join(d, f)) ?? '') : undefined;
         if (t !== undefined) this.files.add(this.reads.real(path.join(d, f))!);
-        if (t && /"(paths|baseUrl)"/.test(t)) this.refuse(ctx, line, `runs ${name} beside a ${f} with paths, which send imports to files patch trust doesn't follow.`);
+        if (t && /"(paths|baseUrl)"/.test(t)) this.refuse(ctx, line, `runs ${name} beside a ${f} with paths, which send imports to files Threadbear doesn't follow.`);
       }
       if (d === this.o.top || path.dirname(d) === d) break;
     }
@@ -1556,7 +1291,7 @@ class Allow {
   // A package script, from the nearest package.json, followed as a script
   // in the package's folder with its node_modules/.bin on PATH.
   private packageScript(tool: string, name: string, ctx: Ctx, line: number): void {
-    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs a package script after a cd patch trust couldn't follow, so it can't tell which package.json.`);
+    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs a package script after a cd Threadbear couldn't follow, so it can't tell which package.json.`);
     let dir: string | undefined;
     for (let d = ctx.st.cwd; this.inRepo(d); d = path.dirname(d)) {
       if (isFile(path.join(d, 'package.json'))) {
@@ -1578,8 +1313,7 @@ class Allow {
     }
     const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
     if (typeof scripts[name] !== 'string') this.refuse(ctx, line, `runs the package script ${name}, which isn't in ${this.rel(f)}, so what runs instead is worked out by ${tool}.`);
-    if (ctx.top) this.ranRepo ??= `${this.rel(f)}'s "${name}" script`;
-    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than patch trust follows.`);
+    if (ctx.depth + 1 > MAX_DEPTH) this.refuse(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than Threadbear follows.`);
     const bin: string[] = [];
     for (let d = dir; ; d = path.dirname(d)) {
       bin.push(path.join(d, 'node_modules', '.bin'));
@@ -1600,7 +1334,7 @@ class Allow {
         if (e instanceof Refused) throw new Refused(`${label} ${e.message}`);
         throw e;
       }
-      this.list(l, { label, script: true, st: { cwd: dir, vars: new Map(), pids: new Set() }, unsure: false, depth: ctx.depth + 1, top: false, bin });
+      this.list(l, { label, script: true, st: { cwd: dir, vars: new Map(), pids: new Set() }, unsure: false, depth: ctx.depth + 1, bin });
     }
   }
 
@@ -1608,7 +1342,7 @@ class Allow {
   private packageConfig(tool: string, from: string, ctx: Ctx, line: number): void {
     for (let d = from; this.inRepo(d); d = path.dirname(d)) {
       const npmrc = path.join(d, '.npmrc');
-      if ((tool === 'npm' || tool === 'npx' || tool === 'pnpm') && isFile(npmrc)) {
+      if ((tool === 'npm' || tool === 'pnpm') && isFile(npmrc)) {
         const real = this.reads.real(npmrc)!;
         this.files.add(real);
         const text = this.reads.text(real) ?? '';
@@ -1616,7 +1350,7 @@ class Allow {
         for (const raw of text.split('\n')) {
           const key = npmKey(raw.trimStart());
           if (!key || NPMRC_KEYS.has(key) || /^@[^:]+:registry$/.test(key) || key.startsWith('//')) continue;
-          this.refuse(ctx, line, `runs ${tool} beside ${this.rel(npmrc)}, which sets ${key}, which isn't one patch trust knows runs nothing.`);
+          this.refuse(ctx, line, `runs ${tool} beside ${this.rel(npmrc)}, which sets ${key}, which isn't one Threadbear knows runs nothing.`);
         }
       }
       if (tool === 'pnpm' && isFile(path.join(d, '.pnpmfile.cjs'))) this.refuse(ctx, line, 'runs pnpm beside a .pnpmfile.cjs, code pnpm loads by its own rules.');
@@ -1633,45 +1367,6 @@ class Allow {
       }
       if (d === this.o.top || path.dirname(d) === d) break;
     }
-  }
-
-  // A live command's npx: only `npx convex data|run ...` (CONVEX), with
-  // convex already installed in node_modules/.bin (else npx fetches
-  // whatever has that name now), and not beside an .npmrc that runs code.
-  // One the repo commits is followed as its file.
-  private npx(args: Word[], ctx: Ctx, line: number): void {
-    const vals = this.known(args, ctx, line, 'npx');
-    const name = vals[0] ?? '';
-    if (name.toLowerCase() !== 'convex') this.refuse(ctx, line, `runs \`npx ${name}\`: only \`npx convex data\` and \`npx convex run\` are on the short list, ${OFF}.`);
-    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs npx after a cd patch trust couldn't follow.`);
-    // npm's project folder: the nearest with a package.json or node_modules.
-    let prefix: string | undefined;
-    for (let d = ctx.st.cwd; ; d = path.dirname(d)) {
-      if (exists(path.join(d, 'package.json')) || exists(path.join(d, 'node_modules'))) {
-        prefix = d;
-        break;
-      }
-      if (path.dirname(d) === d) break;
-    }
-    const bin = prefix && path.join(prefix, 'node_modules', '.bin', name);
-    if (!bin || !exists(bin)) this.refuse(ctx, line, `runs \`npx ${name}\`, which isn't installed in node_modules/.bin, so npx would fetch whatever has that name now.`);
-    this.packageConfig('npx', prefix!, ctx, line);
-    const sub = vals[1] ?? '';
-    if (!Object.hasOwn(CONVEX, sub)) this.refuse(ctx, line, `runs \`npx convex ${sub}\`: only \`npx convex data\` and \`npx convex run\` are on the short list, ${OFF}.`);
-    this.spec(`npx convex ${sub}`, args.slice(2), ctx, line, CONVEX[sub]!);
-    // The link must lead to the convex package, not wherever a committed or
-    // planted link says (`ln -s /tmp/payload node_modules/.bin/convex`; Muse's
-    // review). One you installed isn't hashed, as SECURITY.md says; outside
-    // the repo (a worktree's linked node_modules) only you may have written it.
-    const real = realOr(bin);
-    // (pnpm's and yarn's shim is a plain file there, not a link.)
-    if (!isFile(real) || !(real === bin || /\/node_modules\/convex\//.test(real))) this.refuse(ctx, line, `runs \`npx convex\`, whose node_modules/.bin/convex leads to ${real}, not the convex package.`);
-    if (this.inRepo(real) && this.tracked(real, ctx, line)) return this.repoFile(real, name, args.slice(1), ctx, line, 'js');
-    if (!this.inRepo(real)) {
-      const why = ownedPathProblem(real);
-      if (why) this.refuse(ctx, line, `runs \`npx convex\`, from outside the repo, and ${why}.`);
-    }
-    this.other('npx', ctx);
   }
 
   // env, nohup, nice, timeout: only around a script of the repo's.
@@ -1692,9 +1387,9 @@ class Allow {
     i += spec.lead ?? 0;
     const rest = args.slice(i);
     const first = vals[i];
-    if (first === undefined || !first.includes('/')) this.refuse(ctx, line, `runs ${first ?? 'a command'} through ${name}, which patch trust only follows for a script of the repo's (./scripts/x.sh).`);
+    if (first === undefined || !first.includes('/')) this.refuse(ctx, line, `runs ${first ?? 'a command'} through ${name}, which Threadbear only follows for a script of the repo's (./scripts/x.sh).`);
     const p = this.abs(first, ctx);
-    if (p === undefined || !this.inRepo(p)) this.refuse(ctx, line, `runs ${first} through ${name}, which patch trust only follows for a script of the repo's.`);
+    if (p === undefined || !this.inRepo(p)) this.refuse(ctx, line, `runs ${first} through ${name}, which Threadbear only follows for a script of the repo's.`);
     this.repoFile(p, first, rest.slice(1), ctx, line, undefined);
   }
 
@@ -1704,25 +1399,6 @@ class Allow {
     for (const v of this.known(args, ctx, line, 'find')) {
       if (/^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(v)) this.refuse(ctx, line, `runs find ${v}, which runs, deletes or writes something, ${OFF}.`);
     }
-    this.other('find', ctx);
-  }
-
-  // A committed bare repo in a folder (HEAD, objects/, refs/, and a config
-  // git reads) makes git, and gh through it, run that config's commands.
-  private noBareRepo(name: string, ctx: Ctx, line: number): void {
-    if (ctx.st.cwd === undefined) this.refuse(ctx, line, `runs ${name} after a cd patch trust couldn't follow.`);
-    for (let d = ctx.st.cwd; this.inRepo(d) && d !== this.o.top; d = path.dirname(d)) {
-      if (isFile(path.join(d, 'HEAD')) && isDir(path.join(d, 'objects')) && isDir(path.join(d, 'refs'))) this.refuse(ctx, line, `runs ${name} in ${this.rel(d)}, which looks like a git repository of its own, whose config git would read.`);
-      if (path.dirname(d) === d) break;
-    }
-  }
-
-  // git, and gh (which runs git): not in a nested repo, and only where the
-  // repo's own config keeps to settings that add nothing git runs.
-  private gitReady(name: string, ctx: Ctx, line: number): void {
-    this.noBareRepo(name, ctx, line);
-    const why = repoGitConfigProblem(ctx.st.cwd!);
-    if (why) this.refuse(ctx, line, `runs ${name} in a repo ${why}, ${OFF}.`);
   }
 
   // awk with a literal program that runs nothing, reads nothing but its
@@ -1744,8 +1420,7 @@ class Allow {
     }
     const program = vals[i];
     if (program === undefined) this.refuse(ctx, line, `runs awk without a program, ${OFF}.`);
-    if (/system|getline|\||@|ENVIRON|>/.test(program)) this.refuse(ctx, line, "runs an awk program that may run a command or write a file (system, getline, a pipe, `>` or @load), which patch trust doesn't follow.");
-    this.other('awk', ctx);
+    if (/system|getline|\||@|ENVIRON|>/.test(program)) this.refuse(ctx, line, "runs an awk program that may run a command or write a file (system, getline, a pipe, `>` or @load), which Threadbear doesn't follow.");
   }
 
   // A hook's other programs: every word literal; say and uniq without the
@@ -1760,7 +1435,6 @@ class Allow {
       }
     }
     if (name === 'uniq' && vals.filter((v) => !v.startsWith('-')).length > 1) this.refuse(ctx, line, `runs uniq with two files, which writes the second, ${OFF}.`);
-    this.other(name, ctx);
   }
 }
 
@@ -1781,15 +1455,6 @@ function sameProgram(real: string, base: string): boolean {
   const b = base.toLowerCase();
   const awks = ['awk', 'gawk', 'mawk', 'nawk'];
   return a === b || (SHELLS.has(a) && SHELLS.has(b)) || (awks.includes(a) && awks.includes(b));
-}
-
-// A Spec's `data` operand: quoted, so it isn't split, and starting with
-// literal text that isn't `-`, so whatever it holds can't be an option.
-function dataWord(w: Word): boolean {
-  const first = w.parts[0];
-  if (!first || first.k !== 'lit' || !first.s || first.s.startsWith('-')) return false;
-  // `"a$@"` is several words in bash, so the rest could be options.
-  return w.parts.every((p) => p.k === 'lit' || (p.k !== 'tilde' && p.q && !(p.k === 'var' && (p.name === '@' || p.name === '*'))));
 }
 
 // Whether a script's #! line is a shell run plainly (`-e`, `-u`, `-x` at
@@ -1885,10 +1550,10 @@ const ownedCache = new Map<string, string | undefined>();
 // Who the runner runs as, read before any patch could change process.getuid.
 const MY_UID = process.getuid?.();
 export function ownedPathProblem(p: string): string | undefined {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return "this system's permissions aren't ones patch trust checks";
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return "this system's permissions aren't ones Threadbear checks";
   if (!path.isAbsolute(p)) return "its path isn't absolute";
   const me = MY_UID;
-  if (me === undefined) return "patch trust can't tell who you are";
+  if (me === undefined) return "Threadbear can't tell who you are";
   const ok = (uid: number) => uid === me || uid === 0;
   const passed: string[] = ['/'];
   const sig: string[] = [];
@@ -1949,7 +1614,7 @@ export function ownedPathProblem(p: string): string | undefined {
 function aclProblem(paths: string[]): string | undefined {
   let out: string;
   try {
-    out = execFileSync('/bin/ls', ['-led', '--', ...paths], { env: startupEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, maxBuffer: 1024 * 1024 }).toString();
+    out = execFileSync('/bin/ls', ['-led', '--', ...paths], { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, maxBuffer: 1024 * 1024 }).toString();
   } catch {
     return "its folders' access lists can't be read";
   }
@@ -1964,55 +1629,10 @@ function aclProblem(paths: string[]): string | undefined {
 
 // ---- git's own config ----
 
-// Settings of a repo's own config (.git/config, a worktree's config, and
-// what they include) that add nothing git runs for the subcommands on the
-// live list. Any other (core.hooksPath, core.fsmonitor, core.sshCommand,
-// core.pager, include.path, filter.*, diff.*, alias.*, protocol.*,
-// url.*.insteadOf, remote.*.vcs, gpg.*...) and git isn't run there.
-// Credential helpers are on it because liveCommandEnv turns every one off
-// and puts back only yours.
-const LOCAL_GIT_KEYS = [
-  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|checkstat|trustctime)$/,
-  /^remote\..+\.(url|pushurl|fetch|tagopt|prune|prunetags|gh-resolved|skipdefaultupdate|skipfetchall)$/,
-  /^branch\..+\.[a-z0-9-]+$/,
-  /^extensions\.(worktreeconfig|objectformat|refstorage)$/,
-  /^user\.(name|email)$/,
-  /^credential\..+$/,
-  /^lfs\.repositoryformatversion$/,
-  /^(pull\.(rebase|ff)|push\.(default|autosetupremote)|init\.defaultbranch|fetch\.prune|rerere\.enabled)$/,
-];
-// A remote's fetch refspec fills remote-tracking refs and tags, not your
-// branches.
-const REMOTE_FETCH = /^(\^.*|\+?[^:]*:refs\/(remotes|tags)\/[^:]*)$/;
-// A remote that's reached over https or ssh: nothing else is allowed
-// (liveCommandEnv's protocol.allow), and a local path would run git's
-// upload-pack here with that repo's config.
-const REMOTE_URL = /^(https:\/\/|ssh:\/\/|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)/;
-
-let gitVersion: { at: number; ok: boolean } | undefined;
-
-// GIT_CONFIG_COUNT, which liveCommandEnv uses, came in git 2.31: older
-// ones ignore it and would run the repo's hooks.
-function gitNewEnough(): boolean {
-  if (gitVersion && Date.now() - gitVersion.at < 10 * 60_000) return gitVersion.ok;
-  let ok = false;
-  try {
-    const m = /git version (\d+)\.(\d+)/.exec(execFileSync('git', ['--version'], { env: startupEnv(), stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 }).toString());
-    ok = !!m && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 31));
-  } catch {
-    // Not kept: a git that was only slow (a busy Mac) is asked again next
-    // time, rather than read as too old for ten minutes.
-    return false;
-  }
-  gitVersion = { at: Date.now(), ok };
-  return ok;
-}
-
 // git config --list --show-scope -z: scope, then key and value.
 // 20 s, not 5: on a busy Mac (load 25) git took longer, and a timeout
-// refuses the command. Refusing is safe, so waiting only costs time. The
-// git and its settings are those of the environment before any patch ran.
-function gitConfig(cwd: string, env: Record<string, string | undefined> = startupEnv()): { scope: string; key: string; value?: string }[] {
+// loses your credential helpers for a minute.
+function gitConfig(cwd: string, env: Record<string, string | undefined>): { scope: string; key: string; value?: string }[] {
   const out = execFileSync('git', ['config', '--list', '--show-scope', '--includes', '-z'], { cwd, env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, maxBuffer: 4 * 1024 * 1024 }).toString();
   const items = out.split('\0');
   const list: { scope: string; key: string; value?: string }[] = [];
@@ -2022,26 +1642,6 @@ function gitConfig(cwd: string, env: Record<string, string | undefined> = startu
     list.push({ scope: items[i]!, key: nl < 0 ? kv : kv.slice(0, nl), ...(nl < 0 ? {} : { value: kv.slice(nl + 1) }) });
   }
   return list;
-}
-
-// Why git (or gh) shouldn't run in `cwd` for a live command, or undefined:
-// git too old for liveCommandEnv, or the repo's own config sets something
-// off LOCAL_GIT_KEYS.
-export function repoGitConfigProblem(cwd: string): string | undefined {
-  if (!gitNewEnough()) return "with git older than 2.31, which can't be told to leave the repo's hooks and fsmonitor off";
-  let list;
-  try {
-    list = gitConfig(cwd);
-  } catch {
-    return "whose git config can't be read";
-  }
-  for (const { scope, key, value } of list) {
-    if (scope !== 'local' && scope !== 'worktree') continue;
-    if (!LOCAL_GIT_KEYS.some((re) => re.test(key))) return `whose own git config sets ${key.slice(0, 80)}, which isn't one of the settings patch trust knows add nothing git runs`;
-    if (/^remote\..+\.(url|pushurl)$/.test(key) && !REMOTE_URL.test(value ?? '')) return `whose remote ${key.slice(7, key.lastIndexOf('.')).slice(0, 60)} isn't reached over https or ssh`;
-    if (/^remote\..+\.fetch$/.test(key) && !REMOTE_FETCH.test(value ?? '')) return `whose remote ${key.slice(7, -6).slice(0, 60)} fetches into your own branches`;
-  }
-  return undefined;
 }
 
 let ownGit: { at: number; key: string; pairs: [string, string][] } | undefined;
@@ -2069,8 +1669,8 @@ function ownGitSettings(env: Record<string, string | undefined>): [string, strin
   return pairs;
 }
 
-// The environment every live command runs with (runner/patches.ts
-// runPatchCommand), on top of `env`: git settings at the command line's
+// The environment a plugin's own commands run with (plugin-host.ts), on top
+// of `env`: git settings at the command line's
 // level, which beat the repo's own .git/config, so nothing it says makes
 // git, or gh through it, run something. No hooks (core.hooksPath), no
 // fsmonitor, no bare repo found by looking (safe.bareRepository), only
@@ -2078,9 +1678,8 @@ function ownGitSettings(env: Record<string, string | undefined>): [string, strin
 // commands or another repo's upload-pack), no submodule fetches (their
 // config isn't checked), no cookies saved, no alternates command, your
 // own ssh command and credential helpers only, and no askpass program or
-// prompt. Filters and diff drivers aren't touched: none of the live
-// list's git commands read the working tree or make a diff, and a repo
-// that defines one is refused (LOCAL_GIT_KEYS).
+// prompt. Filters and diff drivers aren't touched: what a repo's own
+// config names for those still runs.
 export function liveCommandEnv(env: Record<string, string | undefined>): Record<string, string> {
   const pairs: [string, string][] = [
     ['core.fsmonitor', ''],
@@ -2122,22 +1721,17 @@ export function liveCommandEnv(env: Record<string, string | undefined>): Record<
 // to the hash). `problem` says what it can't follow, the first thing.
 // `vars`: what the shell already has set (a Claude Code hook's
 // CLAUDE_PROJECT_DIR).
-export function allowCommand(command: string, label: string, opts: AllowOptions, vars: Record<string, string> = {}): ScriptReach & { ran: string[] } {
+export function allowCommand(command: string, label: string, opts: FollowOptions, vars: Record<string, string> = {}): ScriptReach & { ran: string[] } {
   const a = new Allow(opts);
   const done = (problem?: string) => ({ files: [...a.files], missing: [...a.missing], ran: [...a.ran], ...(problem ? { problem } : {}) });
-  if (command.length > MAX_COMMAND_BYTES) return done(`${label} is over ${MAX_COMMAND_BYTES / 1024} KB, more than patch trust reads of a command.`);
+  if (command.length > MAX_COMMAND_BYTES) return done(`${label} is over ${MAX_COMMAND_BYTES / 1024} KB, more than Threadbear reads of a command.`);
   try {
     const l = parse(command, false);
-    a.list(l, { label, script: false, st: { cwd: opts.folder, vars: new Map(Object.entries(vars)), pids: new Set() }, unsure: false, depth: 0, top: true });
+    a.list(l, { label, script: false, st: { cwd: opts.folder, vars: new Map(Object.entries(vars)), pids: new Set() }, unsure: false, depth: 0 });
   } catch (e) {
     if (e instanceof Refused) return done(`${label} ${e.message}`);
     // A bug here mustn't let the command through: it fails closed.
     return done(`${label} couldn't be followed (${(e as Error).message}).`);
-  }
-  // A live command built in code from what it read could change the file
-  // it runs first; its own text can't change, but its pieces can.
-  if (opts.live && a.ranRepo && a.others.size) {
-    return done(`${label} runs ${a.ranRepo} and also runs ${[...a.others][0]}, which could change it before it runs, ${OFF}: run the repo's file on its own, or put the steps in it.`);
   }
   return done();
 }

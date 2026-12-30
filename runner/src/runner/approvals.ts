@@ -291,20 +291,22 @@ export const approvalsPart = {
     // Full access wouldn't have asked it, but for the hold: lifting the hold
     // with Full access answers it (Runner.update).
     const fullAllows = Boolean(req.fullAllows) && this.onlyHoldAsks(st.rec);
-    if (!req.noReview && reviewsCards(this, st)) return this.reviewThenCard(st, st.rt.generation, req, req.signal, () => this.agentApprovalCard(st, req, fullAllows), true, fullAllows);
+    // Auto's reviewer speaks for the user only in the thread's own Sprite (access.ts, reachOf).
+    if (!req.noReview && !this.inSprite(st.rec) && reviewsCards(this, st)) return this.reviewThenCard(st, st.rt.generation, req, req.signal, () => this.agentApprovalCard(st, req, fullAllows), true, fullAllows);
     return this.agentApprovalCard(st, req, fullAllows);
   },
 
   agentApprovalCard(this: Runner, st: ThreadState, req: AgentApprovalRequest, fullAllows = false): Promise<ToolApprovalAnswer> {
-    // Only the app connected straight to this runner can allow one.
-    if (this.appCanAllow && !this.appCanAllow()) return Promise.resolve(this.refuseNoApp(st, req.title));
+    // Only the app connected straight to this runner can allow one that raises something.
+    const macOnly = !req.anyDevice || !remoteCardShowsAll(req.name, req.input, st.rec.cwd, req.title);
+    if (macOnly && this.appCanAllow && !this.appCanAllow()) return Promise.resolve(this.refuseNoApp(st, req.title));
     const approvalId = crypto.randomUUID();
     // The title is why it asks; the Mac card's heading is only "Use <tool>?",
     // so it goes in the reason line too (David, 9 Nov 2026).
     const body: EventBody = { type: 'approval.requested', approvalId, name: req.name, title: req.title, input: req.input, options: ['allow', 'deny'], reason: req.title };
     return new Promise((resolve) => {
       const answer = (a: ToolApprovalAnswer) => resolve(a.decision === 'allowAlways' ? { ...a, decision: 'allow' } : a);
-      this.addApproval(st, { approvalId, kind: 'tool', main: true, macOnly: true, ...(fullAllows ? { fullAllows: true, holdOnly: true } : {}), resolve: answer }, body, req.signal ?? new AbortController().signal);
+      this.addApproval(st, { approvalId, kind: 'tool', main: true, ...(macOnly ? { macOnly } : {}), ...(fullAllows ? { fullAllows: true, holdOnly: true } : {}), resolve: answer }, body, req.signal ?? new AbortController().signal);
     });
   },
 

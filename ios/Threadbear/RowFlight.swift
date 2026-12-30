@@ -28,6 +28,13 @@ import ThreadbearKit
         guard let list = frames[Self.list] else { return frame }
         return list.intersects(frame) ? frame : nil
     }
+
+    /// The first thread's row that's more in the list than off its top.
+    var topRow: String? {
+        guard let list = frames[Self.list] else { return nil }
+        return frames.filter { !$0.key.hasPrefix("heading:") && $0.key != Self.list && $0.value.midY > list.minY }
+            .min { $0.value.minY < $1.value.minY }?.key
+    }
 }
 
 /// A row on its way from one heading to another (AppModel.flights): drawn over

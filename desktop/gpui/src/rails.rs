@@ -28,7 +28,7 @@ use threadbear_core::updates::NextVersion;
 /// same in a short window, where the names go, so the
 /// panels beside it don't jump sideways as the window is resized.
 pub(crate) const BAR_WIDTH: f32 = 68.;
-/// The right rail's (`ActivityBar.width`): bare icons, as a patch's panel
+/// The right rail's (`ActivityBar.width`): bare icons, as a plugin's panel
 /// can be called anything.
 const RIGHT_RAIL_WIDTH: f32 = 44.;
 pub(crate) const BUTTON: f32 = 32.;
@@ -67,13 +67,44 @@ fn names_fit(height: f32, views: usize, foot: usize, zoomed: impl Fn(f32) -> f32
             + zoomed(FOOT_PAD)
 }
 
+/// The rail on the right: its buttons, and one at the foot.
+fn right_rail(column: Vec<AnyElement>, foot: Option<AnyElement>, cx: &App) -> AnyElement {
+    let hairline = cx.theme().border;
+    div()
+        .relative()
+        .flex_none()
+        .w(px(RIGHT_RAIL_WIDTH))
+        .h_full()
+        .child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .bottom(px(4.))
+                .left_0()
+                .w(gpui_kit::px(1.))
+                .bg(hairline.opacity(0.7)),
+        )
+        .child(
+            v_flex()
+                .size_full()
+                .items_center()
+                .pt(px(4.))
+                .pb(px(10.))
+                .gap(px(4.))
+                .children(column)
+                .child(div().flex_1().min_h(px(8.)))
+                .children(foot),
+        )
+        .into_any_element()
+}
+
 /// What one button says and does, built fresh each frame.
 pub(crate) struct RailButton {
     pub(crate) id: SharedString,
     pub(crate) symbol: &'static str,
     /// Its name, drawn under the icon (the left bar's, with room for them).
     pub(crate) label: Option<&'static str>,
-    /// Drawn instead of `symbol`: a patch panel's own icon and origin badge.
+    /// Drawn instead of `symbol`: a panel's own icon and origin badge.
     pub(crate) face: Option<AnyElement>,
     pub(crate) tip: String,
     /// What a screen reader (and automation) calls it, when the tip says
@@ -536,6 +567,8 @@ fn rail_button(
     let tip_for_tooltip = tip_text;
     let badge_key = button.id.clone();
     let tapped = button.id.clone();
+    // The quilt is lit like a view but has no list of its own.
+    let lit_view = button.view && button.active && button.id != "rail-quilt";
     let named = button.label.is_some();
     let face = match button.face {
         Some(face) => face,
@@ -601,6 +634,10 @@ fn rail_button(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             if !cx.reduce_motion() {
                 TAPS.with(|t| t.borrow_mut().insert(tapped.clone(), Instant::now()));
+            }
+            if lit_view && this.lit_view_is_settled(cx) {
+                this.set_threads_collapsed(true, cx);
+                return;
             }
             on_click(this, window, cx)
         }))
@@ -1019,6 +1056,14 @@ impl Threadbear {
             },
             cx,
         );
+        // The tour's Plugins step lights it.
+        let el = div()
+            .relative()
+            .child(el)
+            .children(crate::tour::mark(
+                threadbear_core::tour::Target::PluginsButton,
+            ))
+            .into_any_element();
         Some(self.with_left_bar_menu(el, "rail-plugins-wrap", Some(LeftButton::Plugins), cx))
     }
 
@@ -1246,20 +1291,22 @@ impl Threadbear {
     }
 
     /// The column down the right (`PanelRail`): the pane toggle, Highlights, a
-    /// button per panel, Files, and Patches at the foot. Only while a thread
-    /// is open.
+    /// button per panel, Files, the panels that are in no thread, and Setup and
+    /// hooks at the foot when there's any. With no thread open, only the panels
+    /// that are in none.
     pub(crate) fn render_right_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // On a project's page, the panels it borrows (`pane_thread`), with no
         // Highlights or Files: they're a thread's.
         let project_page = self.projects.open.is_some();
         let thread = self.pane_thread();
+        let app_wide = self.app_panel_rail(cx);
         let Some(thread) = thread else {
-            return div().into_any_element();
+            return right_rail(app_wide, None, cx);
         };
         let showing = |panel: &str| self.is_panel_showing(panel, cx);
         let highlights_shown = showing(shell::HIGHLIGHTS);
         let files_shown = showing(shell::FILES);
-        let patches_shown = showing(shell::PATCHES);
+        let setup_hooks_shown = showing(shell::SETUP_HOOKS);
         let browser_shown = showing(shell::BROWSER);
         let live_pages_shown = showing(shell::LIVE_PAGES);
         // The accent dot while the last turn's asks aren't all ticked.
@@ -1320,13 +1367,15 @@ impl Threadbear {
         for (panel, shown) in panels {
             // Its own icon, with where it came from in the corner and in the
             // tip ("Convex, from the Threadbear project"), as the Swift rail.
+            let name = crate::panel_icons::panel_tip(&panel, &thread);
             let mut b = RailButton::new(
                 SharedString::from(format!("rail-panel-{}", panel.id)),
                 "square.dashed",
-                crate::patch_icons::panel_tip(&panel, &thread),
+                panel.tip(name.clone()),
                 shown,
             );
-            b.face = Some(crate::patch_icons::panel_face(
+            b.aria = Some(name);
+            b.face = Some(crate::panel_icons::panel_face(
                 &panel,
                 &thread,
                 &self.sidebar.project_icons,
@@ -1383,41 +1432,54 @@ impl Threadbear {
                 cx,
             ));
         }
-        let patches = thread.patches.as_ref().map_or(0, Vec::len);
-        let hairline = cx.theme().border;
-        let mut rail = v_flex()
-            .size_full()
-            .items_center()
-            .pt(px(4.))
-            .pb(px(10.))
-            .gap(px(4.))
-            .children(column)
-            .child(div().flex_1().min_h(px(8.)));
-        if patches > 0 {
-            let mut b = RailButton::new("rail-patches", "square.dashed", "Patches", patches_shown);
-            b.badge = Some(patches);
-            rail = rail.child(rail_button(
-                b,
-                |this, _, cx| this.click_rail(shell::PATCHES, cx),
-                cx,
-            ));
-        }
-        div()
-            .relative()
-            .flex_none()
-            .w(px(RIGHT_RAIL_WIDTH))
-            .h_full()
-            .child(
+        // Then the panels that are in no thread, under a line.
+        if !column.is_empty() && !app_wide.is_empty() {
+            column.push(
                 div()
-                    .absolute()
-                    .top(px(4.))
-                    .bottom(px(4.))
-                    .left_0()
-                    .w(gpui_kit::px(1.))
-                    .bg(hairline.opacity(0.7)),
-            )
-            .child(rail)
-            .into_any_element()
+                    .flex_none()
+                    .w(px(18.))
+                    .h(gpui_kit::px(1.))
+                    .my(px(3.))
+                    .bg(cx.theme().border)
+                    .into_any_element(),
+            );
+        }
+        column.extend(app_wide);
+        let setup_hooks = thread.setup_and_hooks();
+        let foot = (!setup_hooks.is_empty()).then(|| {
+            let mut b = RailButton::new(
+                "rail-setup-hooks",
+                "lock.shield",
+                threadbear_core::highlights::setup_hooks::TITLE,
+                setup_hooks_shown,
+            );
+            // Something waits to be trusted.
+            b.dot = setup_hooks.iter().any(|p| p.can_trust());
+            rail_button(b, |this, _, cx| this.click_rail(shell::SETUP_HOOKS, cx), cx)
+        });
+        right_rail(column, foot, cx)
+    }
+
+    /// A button for each panel that's in no thread (app_panels.rs).
+    fn app_panel_rail(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let buttons: Vec<(String, RailButton)> = (self.app_panels.on().iter())
+            .map(|p| {
+                let mut b = RailButton::new(
+                    SharedString::from(format!("rail-panel-{}", p.key)),
+                    "square.dashed",
+                    p.tip(),
+                    self.is_panel_showing(&p.key, cx),
+                );
+                b.face = self.app_panel_icon(&p.key, 15., None);
+                b.aria = Some(p.name());
+                b.badge = p.badge.and_then(|n| usize::try_from(n).ok());
+                (p.key.clone(), b)
+            })
+            .collect();
+        buttons
+            .into_iter()
+            .map(|(key, b)| rail_button(b, move |this, _, cx| this.click_app_panel(&key, cx), cx))
+            .collect()
     }
 
     /// The rails as `dump` reports them, with the fields the Swift app's has.
@@ -1521,10 +1583,25 @@ impl Threadbear {
             if !project_page {
                 right.push(json!({ "title": "Files", "active": showing(shell::FILES) }));
             }
-            if thread.patches.as_ref().is_some_and(|p| !p.is_empty()) {
-                right.push(json!({ "title": "Patches", "badge": thread.patches.as_ref().map(Vec::len), "active": showing(shell::PATCHES) }));
+            let setup_hooks = thread.setup_and_hooks();
+            if !setup_hooks.is_empty() {
+                right.push(json!({ "title": threadbear_core::highlights::setup_hooks::TITLE, "dot": setup_hooks.iter().any(|p| p.can_trust()), "active": showing(shell::SETUP_HOOKS) }));
             }
         }
+        // As it's drawn: over Setup and hooks, which is at the foot. `tip` is
+        // what it's called, `says` all its tooltip has.
+        let foot = right.pop_if(|b| b["title"] == threadbear_core::highlights::setup_hooks::TITLE);
+        for p in self.app_panels.on() {
+            right.push(json!({
+                "title": p.title,
+                "tip": p.name(),
+                "says": p.tip(),
+                "badge": p.badge,
+                "active": self.is_panel_showing(&p.key, cx),
+                "appWide": true,
+            }));
+        }
+        right.extend(foot);
         json!({ "activity": activity, "right": right, "names": NAMES.with(std::cell::Cell::get) })
     }
 }

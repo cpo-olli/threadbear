@@ -173,6 +173,8 @@ type RateLimitResetCreditsSummary = {
   credits?: { id: string; status: string; expiresAt?: number | null; title?: string | null }[] | null;
 };
 export type ConsumeAccountRateLimitResetCreditResponse = { outcome: 'reset' | 'nothingToReset' | 'noCredit' | 'alreadyRedeemed' };
+// account/login/start with { type: 'chatgptDeviceCode' }: what the person enters, and where.
+export type LoginAccountResponse = { type: string; loginId?: string; verificationUrl?: string; userCode?: string };
 export type GetAccountResponse = { account: { type: string; email?: string | null; planType?: string | null } | null };
 
 // ---- Requests from Codex

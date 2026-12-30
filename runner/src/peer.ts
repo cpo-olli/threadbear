@@ -51,7 +51,7 @@ export type PeerDeps = {
   // looks at no jobs.
   jobsOf?: JobsOf;
   // This runner's pid (tests pass a stand-in): a process under it that it
-  // started for a thread (a patch's action) has the thread's id and the key's
+  // started for a thread (the Land chip) has the thread's id and the key's
   // variable, empty.
   self?: number;
   // The primary also identifies legacy draining owner links by the socket's
@@ -126,8 +126,8 @@ export class ForeignPeer extends Error {}
 // and a CLI's own environment can't be changed by anything it runs.
 const KEY_IN_TEXT = /(?:^|[\s\0])THREADB(?:EAR|ARE)_THREAD_KEY=([0-9a-f]{64})(?=[\s\0]|$)/g;
 const ID_IN_TEXT = /(?:^|[\s\0])THREADB(?:EAR|ARE)_THREAD_ID=([\w:.-]{1,128})(?=[\s\0]|$)/g;
-// emptyKey: the key's variable is there and empty, as the runner gives a
-// patch's action or a worktree's setup (threadEnv with no key); a CLI from
+// emptyKey: the key's variable is there and empty, as the runner gives the
+// Land chip or a worktree's setup (threadEnv with no key); a CLI from
 // before thread keys has no such variable at all.
 export type ThreadMarks = { keys: string[]; ids: string[]; emptyKey: boolean };
 const EMPTY_KEY = /(?:^|[\s\0])THREADB(?:EAR|ARE)_THREAD_KEY=(?=[\s\0]|$)/;
@@ -701,8 +701,8 @@ function lookedAt(start: number, table: ProcRow[], platform: NodeJS.Platform): n
 // an environment with no key (a CLI from before thread keys) an id is
 // foreign too, unless this runner was started under it, or the key's
 // variable is there but empty and the runner is itself above the holder or
-// has that thread (a
-// patch's action or a worktree's setup a runner started, which may have
+// has that thread (the
+// Land chip or a worktree's setup a runner started, which may have
 // left its tree, as the Land chip's tb land worker does or one under a
 // draining runner; such an action is the user's, trusted to read the token
 // anyway). A CLI from before thread keys has no key variable at all, so

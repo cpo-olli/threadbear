@@ -627,6 +627,64 @@ test('a reading copied from another runner goes at most every ten minutes; its o
   await sync.stop();
 });
 
+// bruce, 30 Dec: a restart sent its logins before they'd been checked, their
+// "signed out" waited with the copied reading, and the canary picked one.
+test('a login signed out or in again goes at once, even with a copied reading', async () => {
+  const s = setup();
+  const acct = (more: object, remainingPercent = 50) => ({ id: 'a', provider: 'claude', title: 'a', ...more, usage: { windows: [{ kind: 'week', title: 'Week', remainingPercent }], readAt: 'x', source: 'shared' } });
+  const sync = s.make();
+  sync.start();
+  await settle();
+  const publish = (a: unknown) => s.h.runner.publish({ method: 'accounts.updated', params: { accounts: [a] } } as never);
+  publish(acct({}));
+  await sync.flushNow();
+  publish(acct({}, 49)); // the first copy goes, and starts the wait
+  await sync.flushNow();
+  for (const more of [{ signedOut: true }, { yearToken: { madeAt: 'y' }, loginEndsAt: 'z' }]) {
+    s.calls.length = 0;
+    publish(acct(more, 49));
+    await sync.flushNow();
+    const up = s.named('sync:upsertAccounts');
+    assert.equal(up.length, 1);
+    assert.equal((up[0]!.args.accounts as { signedOut?: true }[])[0]!.signedOut, (more as { signedOut?: true }).signedOut);
+    s.calls.length = 0;
+    publish(acct(more, 48));
+    await sync.flushNow();
+    assert.deepEqual(s.named('sync:upsertAccounts'), [], 'a copied reading alone still waits');
+  }
+  await sync.stop();
+});
+
+
+test("a copied reading that failed to go doesn't hold back a sign-out", async () => {
+  const s = setup();
+  const acct = (more: object, remainingPercent: number) => ({ id: 'a', provider: 'claude', title: 'a', ...more, usage: { windows: [{ kind: 'week', title: 'Week', remainingPercent }], readAt: 'x', source: 'shared' } });
+  const sync = s.make();
+  sync.start();
+  await settle();
+  const publish = (a: unknown) => s.h.runner.publish({ method: 'accounts.updated', params: { accounts: [a] } } as never);
+  publish(acct({}, 50));
+  await sync.flushNow();
+  await sync.stop();
+  // Restarted: what was sent is remembered, but not when.
+  const again = s.make();
+  again.start();
+  await settle();
+  s.failing.value = 'sync:upsertAccounts';
+  publish(acct({}, 49));
+  await again.flushNow().catch(() => {});
+  s.failing.value = undefined;
+  s.calls.length = 0;
+  publish(acct({ signedOut: true }, 49));
+  s.h.clock.advance(60_000);
+  await settle();
+  await again.flushNow();
+  const up = s.named('sync:upsertAccounts');
+  assert.equal(up.length, 1);
+  assert.equal((up[0]!.args.accounts as { signedOut?: true }[])[0]!.signedOut, true);
+  await again.stop();
+});
+
 test('its own reading after a held copy goes up, even matching what is there', async () => {
   const s = setup();
   const acct = (remainingPercent: number, source: string, readAt: string) => ({ id: 'a', provider: 'claude', title: 'a', usage: { windows: [{ kind: 'week', title: 'Week', remainingPercent }], readAt, source } });

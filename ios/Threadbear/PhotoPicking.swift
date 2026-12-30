@@ -51,13 +51,6 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Where a composer's cursor is, in its words (UTF-16). A plain reference,
-/// so moving the cursor doesn't redraw the composer; the text field keeps
-/// it up to date and puts the cursor back there after the words change.
-final class TextCursor {
-    var range = NSRange(location: NSNotFound, length: 0)
-}
-
 /// A composer's words and attachments together: each photo or video a chip in
 /// the words, a mark there (`InlinePictures`), and the attachments in order.
 @MainActor struct PhotoWords {

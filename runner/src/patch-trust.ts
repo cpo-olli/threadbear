@@ -1,46 +1,39 @@
-// Which patch files the runner may load (docs/protocol/trust.md, "Trusting a
-// repo's patches").
+// What of a folder's own files the runner may act on by itself
+// (docs/protocol/trust.md): its `.threadbear/worktree.json`, its Claude Code
+// settings (checkClaude) and a schedule's check (checkApproved). Named for the
+// patch files it first guarded, which Threadbear no longer runs.
 //
-// A patch file is code: the runner imports it, and its hooks, live
-// functions and worktree setup run by themselves. Without a gate, opening a
-// thread in a repo someone else wrote would run that repo's code before
-// you'd sent a word. So a project's patches only load once you've trusted
-// the repo they're in, the way VS Code asks before running a folder's
-// extensions.
+// A worktree.json is data, but the setup and teardown it names run by
+// themselves. Without a gate, opening a thread in a repo someone else wrote
+// would run that repo's code before you'd sent a word. So it counts only once
+// you've said yes to the repo's, the way VS Code asks before running a
+// folder's tasks.
 //
-// Trust is kept per repo (the folder holding `.threadbear/`, a git worktree
-// counting as its main checkout), for the whole of its `.threadbear/`
-// folder: once you've said yes, its patches load as they are, and the
-// versions your edits, a Full access agent's or a pull bring load too,
-// without asking again (patch-repos.ts). What keeps that safe is that
-// an agent's edit tools below Full access are refused there (code-writes.ts,
-// inPatchFolder), and in Auto Claude's classifier is told not to write one.
-// Where more could (patch-exposure.ts), a folder changed while it could
-// waits for you again ("changed"), as does a worktree moved in from
+// That yes is kept per repo (the folder holding `.threadbear/`, a git worktree
+// counting as its main checkout), and lasts through the versions your edits, a
+// Full access agent's or a pull bring (patch-repos.ts). What keeps that safe
+// is that an agent's edit tools below Full access are refused in `.threadbear/`
+// (code-writes.ts, inPatchFolder), and in Auto Claude's classifier is told not
+// to write there. Where more could (patch-exposure.ts), a folder changed while
+// it could waits for you again ("changed"), as does a worktree moved in from
 // another Mac. A Claude shell below Full on a Mac isn't one of those
 // windows: since Threadbear stopped sending Claude a sandbox (Mike, 17 Dec
 // 2026) it can write one unnoticed, part of the same-user gap SECURITY.md
 // accepts.
 //
-// A patch may import only files inside its own `.threadbear/` folder and
-// Node's built-ins (patch-imports.ts), as anything else is a file any
-// agent may edit. The files outside it that its commands run by themselves
-// (a hook's `./scripts/check.sh`, what a live `sh` reaches) are another
-// matter: those are approved by their bytes, as before, and one that has
-// changed waits for you before anything runs it unasked (automaticCommand,
-// liveCommandProblem), so an agent that asks first can't get a script it
-// edited run as you. Buttons you press run as you, as you pressed them.
+// The scripts outside it that its commands run are another matter: those are
+// approved by their bytes, and one that has changed waits for you before
+// anything runs it (automaticCommand), so an agent that asks first can't get
+// a script it edited run as you.
 //
 // A git worktree counts as its main checkout. Only a worktree git itself
 // made counts: the worktree's .git file and the repo's record of it must
 // point at each other, so a folder can't claim to be a worktree of a
 // trusted repo.
 //
-// Always trusted: ~/.threadbear/patches (yours, like ~/.zshrc) and
-// Threadbear's own checkout (the code that's already running you).
+// Always trusted: Threadbear's own checkout (the code that's already running you).
 import fs, { digestOf } from './trusted-fs.ts';
 import type { Stats } from 'node:fs';
-import { isBuiltin } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { atomicWriteFileSync } from './fsutil.ts';
@@ -49,32 +42,27 @@ import type { Lane, TrustOffThread } from './trust-off-thread.ts';
 import { aheadFails, lookAhead, type AheadLook } from './look-ahead.ts';
 import { hashFileCached, isBinary, isStandardRuntimeBinary, looksRunnable, MAX_READ_BYTES, reachOf, reachOfCommand, Reads, type FollowOptions, type ScriptReach, type Writes, writeProblem } from './script-trust.ts';
 import { describeChanges, fileShas, TrustedVersions, versionKey, type FileShas, type PatchChanges } from './patch-changes.ts';
-import { allowCommand } from './shell-allowlist.ts';
-import { clicksOnly, IS_WINDOWS, realPathSync } from './platform.ts';
-import { followOptions, isFile, MAX_PATH, namedPaths, PICTURES, realpath, repoTop, resolveHelper, SCANNED, scanModule, scriptScan } from './module-scan.ts';
+import { clicksOnly, IS_WINDOWS, pathNamedIn, realPathSync } from './platform.ts';
+import { followOptions, isFile, MAX_PATH, namedPaths, PICTURES, realpath, repoTop, resolveHelper, scriptScan } from './module-scan.ts';
 import { folderEntries, folderFp, folderScan, MAX_ENTRIES, RepoStore, type RepoRecord } from './patch-repos.ts';
 import { exposure } from './patch-exposure.ts';
-import { legacyPatchHash } from './patch-trust-legacy.ts';
 import { dotDirOf, folderHolding, isWorktreeJson, parseWorktreeJson, commandsIn } from './worktree-json.ts';
-export { followOptions, namedPaths, scanModule };
 
 export type TrustVerdict =
-  // `files`: the files its hash covered (its helpers and the scripts it
-  // runs), real paths, and the user-owned programs on PATH its commands
+  // `files`: the files its hash covered (the scripts it runs, and theirs in
+  // turn), real paths, and the user-owned programs on PATH its commands
   // reach (`bins`). Absent when the folder is trusted whatever it holds
-  // (home's, Threadbear's own), which is how the loader knows not to hold
-  // its commands to automaticCommand. `blocked`: scripts it names that run
-  // something patch trust can't follow, with why; a command that runs by
+  // (Threadbear's own), which is how the loader knows not to hold its
+  // commands to automaticCommand. `blocked`: scripts it names that run
+  // something Threadbear can't follow, with why; a command that runs by
   // itself can't be one. `hash`: this version, which verify() checks
-  // again just before one of those commands runs.
-  // `guard`: for one trusted whatever it holds (home's, Threadbear's own),
-  // the `.threadbear` folder its imports must stay in, and a version id
-  // for what that folder holds now (patch-imports.ts).
-  | { trusted: true; files?: string[]; bins?: string[]; blocked?: Record<string, string>; hash?: string; guard?: { dir: string; version: string }; digests?: Record<string, string> }
+  // again just before one of those commands runs. `digests`: the bytes looked
+  // at, by real path, which have to be the ones read.
+  | { trusted: true; files?: string[]; bins?: string[]; blocked?: Record<string, string>; hash?: string; digests?: Record<string, string> }
   // 'new': the repo isn't trusted. 'changed': it is, but this folder waits
   // for you again (`changes.note` says why), or a script it runs by itself
   // changed since you approved it (`changes.files`).
-  | { trusted: false; reason: 'new' | 'changed'; hash: string; helpers?: string[]; changes?: PatchChanges }
+  | { trusted: false; reason: 'new' | 'changed'; hash: string; changes?: PatchChanges }
   // Nothing can trust it as it stands (see the top): `problem` says why.
   | { trusted: false; reason: 'unchecked'; problem: string };
 
@@ -89,20 +77,15 @@ export type ClaudeVerdict =
   | { trusted: false; reason: 'new' | 'changed'; hash: string; files: string[]; named: string[]; read: Record<string, string>; grants?: string[] }
   | { trusted: false; reason: 'unchecked'; problem: string; hash: string; files: string[]; named: string[]; read: Record<string, string>; grants?: string[]; silent?: true };
 
-// Claude settings hashes go in the same per-folder list as patch files',
-// with this in front, so a runner from before them keeps them when it
-// saves (they're strings it never matches) and they can be told apart.
+// In front of a folder's Claude settings hashes, in its list of approved ones.
 const CLAUDE_PREFIX = 'claude:';
 // A schedule's check, as approved (checkDigest), in that folder's list too:
 // the same store, the same rules for a worktree, and only the runner's own
 // file to write it in, never the backend's row.
 export const CHECK_PREFIX = 'check:';
-// A patch hash from a trust file before version 3: it never matches.
-const LEGACY_PREFIX = 'legacy:';
 
 // Where a Claude settings file's approved bytes are kept, by kind of
-// thread: apart from patch files', and a thread that asks first apart
-// from a Full one.
+// thread: a thread that asks first apart from a Full one.
 function claudeScope(opts: ClaudeOptions): string {
   return opts.grants ? 'claude-grants\0' : 'claude\0';
 }
@@ -111,49 +94,39 @@ function claudeScope(opts: ClaudeOptions): string {
 const HASHES_KEPT = 200;
 
 // The per-folder list of approved hashes: Claude settings (CLAUDE_PREFIX)
-// and schedule checks (CHECK_PREFIX). Patches were kept here too, a hash
-// per version, before repos were trusted whole (patch-repos.ts): those
-// stay until HASHES_KEPT pushes them out, and are what a repo trusted then
-// is carried over from (migrate).
+// and schedule checks (CHECK_PREFIX). A worktree.json's yes is the repo's
+// (patch-repos.ts).
 type TrustFile = { version: 1 | 2 | 3; folders: Record<string, string[]> };
 
-// In front of every patch hash, so none can match another kind's.
+// In front of every worktree.json's hash, so none can match another kind's.
 const HASH_TAG = 'threadbear-patch-4';
 // Control characters (a newline, a NUL): no followed path may hold one.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-// At most this many local files are followed from one patch file; one that
-// reaches more can't be checked.
+// At most this many local files are followed from one worktree.json or check;
+// one that reaches more can't be checked.
 const MAX_HELPERS = 100;
 
 // Why a trusted repo's `.threadbear` folder waits for you again (heldWhy),
 // as the card says it (PatchChanges.note).
 const EXPOSED = 'Changed while a thread without Full access could have written it';
 const MOVED_IN = 'This worktree came from another Mac with changes to what Threadbear trusts';
-const MIGRATED_CHANGED = 'Changed since you last trusted it';
 const GIT_MISMATCH = "This worktree's .threadbear folder didn't match its git commit";
 const UNVOUCHED_MAIN = 'This worktree checked out .threadbear changes from an unvouched main branch';
 // A `.threadbear` folder made after its repo was trusted is checked for
 // writes from this long after it was made (git writes it in one go).
 const FRESH_MS = 10_000;
-// The record home's patches folder's hold is kept under: not a folder, so
-// no repo's patches are ever taken as trusted by it.
-const HOME_KEY = 'home:';
 
 export interface PatchGate {
-  // Whether a project's patch file may load. `mtimeMs` keys the hash cache.
-  check(file: string, mtimeMs: number): Promise<TrustVerdict>;
-  // A home patch (~/.threadbear/patches) loads as it is unless its folder
-  // waits for you (PatchTrust.checkAlways).
-  checkHome?(file: string): TrustVerdict;
+  // Whether what a repo's worktree.json says may count.
+  check(file: string): Promise<TrustVerdict>;
 }
 
 // What the runner keeps: the gate, and the ways in.
 export interface PatchTrustStore extends PatchGate {
-  readonly existed: boolean;
   // A worktree moved in from another Mac with changes to what trust covers
-  // (runner/moves.ts), and back: its patches wait for you, whatever the
+  // (runner/moves.ts), and back: its worktree.json waits for you, whatever the
   // repo's trust (PatchTrust).
   unvouch?(dir: string): void;
   vouch?(dir: string): void;
@@ -168,39 +141,34 @@ export interface PatchTrustStore extends PatchGate {
   // Whether the list of those is one this runner can rely on: written by
   // a runner that keeps it (version 2), and readable. When it isn't, the
   // runner works the list out again from its threads before anything
-  // loads a patch (runner/moves.ts settleUnvouched), and hands it here.
+  // is read (runner/moves.ts settleUnvouched), and hands it here.
   unvouchedKnown?(): boolean;
   settleUnvouched?(dirs: string[]): void;
   // Whether `dir` is in one of them.
   isUnvouched?(dir: string): boolean;
-  // Trusts the repo `file`'s patch is in, when `hash` is what it is now
-  // (what the card showed). False when it isn't, or isn't a patch file.
+  // Says yes to the repo's worktree.json, when `hash` is what it is now
+  // (what the card showed). False when it isn't, or isn't one.
   trust(file: string, hash: string): boolean;
-  // Takes that back: the repo's patches wait again. False when it wasn't
-  // trusted (or is trusted whatever it holds).
+  // Takes that back: it waits again. False when it wasn't trusted (or is
+  // trusted whatever it holds).
   untrust(file: string): boolean;
-  // As they are now, unasked: the first start's seeding.
-  trustCurrent(files: string[]): string[];
   // An agent's verified edit, in a Full access thread in `folder`, left
   // `file` as bytes hashing to `sha256` (an adapter's 'wrote'). `base`:
   // the hash of the file it edited, or null when it wrote all of it (a
   // Write, or an edit of a missing or empty file). A script a trusted
-  // patch runs is approved as the edit left it, while it still has those
-  // bytes and an Edit started from approved ones (it vouches for what it
-  // changed, not the rest of the file). A patch it writes in its own
-  // folder's `.threadbear/patches` trusts that repo when nothing else is
-  // there yet: every patch file and helper in it is such an edit's.
-  // Returns the patch files that trusts.
-  trustAgentWrite(file: string, sha256: string, base: string | null, folder: string): string[];
-  // Whether a patch folder's patches load whatever they hold, unhashed
-  // (Threadbear's own checkout): code-writes looks at those itself.
-  loadsUnhashed(dir: string): boolean;
+  // worktree.json runs is approved as the edit left it, while it still has
+  // those bytes and an Edit started from approved ones (it vouches for what it
+  // changed, not the rest of the file). Never the yes itself: that's yours.
+  trustAgentWrite(file: string, sha256: string, base: string | null, folder: string): void;
+  // Whether a worktree.json counts whatever it holds, unhashed
+  // (Threadbear's own checkout): code-writes looks at that one itself.
+  loadsUnhashed(file: string): boolean;
   // Whether `file` is trusted and hashes to `hash` now, read afresh (no
-  // cache): checked just before a hook or setup script runs by itself.
+  // cache): checked just before a setup or teardown script runs by itself.
   verify(file: string, hash: string): boolean;
-  // Why a live command can't run, for a script it runs outside the repo it
+  // Why such a command can't run, for a script it runs outside the repo it
   // runs in that isn't as approved in its own repo, or undefined.
-  outsideProblem?(command: string, dir: string, all?: boolean): string | undefined;
+  outsideProblem?(command: string, dir: string): string | undefined;
   // The thread folder's Claude Code settings (claude-trust.ts), with
   // what lets tools run unasked counted too for a thread that asks first
   // (`grants`).
@@ -242,12 +210,10 @@ export interface PatchTrustStore extends PatchGate {
 // Lets every file through: tests that aren't about trust, and `tb land`
 // reading the worktree check it was asked to run.
 export const TRUST_ALL: PatchTrustStore = {
-  existed: true,
   check: async () => ({ trusted: true }),
   trust: () => true,
   untrust: () => false,
-  trustCurrent: (files) => files,
-  trustAgentWrite: () => [],
+  trustAgentWrite: () => {},
   loadsUnhashed: () => true,
   verify: () => true,
   checkClaude: () => ({ trusted: true }),
@@ -301,7 +267,7 @@ function gitStateStamp(folder: string): string | undefined {
           }
           if (target.isFile()) {
             const p = gitdirLine(readHead(dotGit));
-            if (p) gitDir = path.resolve(dir, p);
+            if (p && !(gitDir = pathNamedIn(dir, p))) return undefined;
           }
         } catch {
           return undefined;
@@ -323,10 +289,11 @@ function gitStateStamp(folder: string): string | undefined {
       return code === 'ENOENT' || code === 'ENOTDIR' ? { ok: true } : { ok: false };
     }
   };
-  let commonDir = gitDir;
+  let commonDir: string | undefined = gitDir;
   const commonRead = readOptional(path.join(gitDir, 'commondir'));
   if (!commonRead.ok) return undefined;
-  if (commonRead.text) commonDir = path.resolve(gitDir, commonRead.text);
+  if (commonRead.text) commonDir = pathNamedIn(gitDir, commonRead.text);
+  if (!commonDir) return undefined;
   const statStamp = (p: string): string => {
     try {
       const st = fs.statSync(p);
@@ -378,7 +345,7 @@ export class PatchTrust implements PatchTrustStore {
   private always: string[];
   // Bounds the .mcp.json search (claude-trust.ts); tests set it.
   private claudeHome?: string;
-  // Each patch file's hash, cached while nothing it was made from changes.
+  // Each worktree.json's hash, cached while nothing it was made from changes.
   private hashes = new Map<string, HashEntry>();
   // Cached card-diff descriptions from describeChanges() and in-flight dedup:
   // loadPatchSet polls every 15 s across open threads, so an unapproved script
@@ -389,21 +356,18 @@ export class PatchTrust implements PatchTrustStore {
   private changeCacheGen = 0;
   // Bytes, by real path and SHA-256, that a Full access agent's verified
   // edit wrote, or that were part of a folder's Claude settings trusted
-  // while this runner has run. A script a trusted patch runs is approved
-  // as such an edit left it (trustAgentWrite).
+  // while this runner has run. A script a trusted worktree.json runs is
+  // approved as such an edit left it (trustAgentWrite).
   private approved = new Map<string, Set<string>>();
-  // Whether there was a trust file when this started. A runner from before
-  // trust existed has none, and seeds it from what it was already running.
-  readonly existed: boolean;
-  // What the scripts a patch runs by itself were when they were approved,
+  // What the scripts a worktree.json runs were when they were approved,
   // so a re-ask can say what changed (patch-changes.ts). Describes only:
   // it trusts nothing.
   private versions: TrustedVersions;
   // The trusted repos (patch-repos.ts).
   private repos: RepoStore;
 
-  // `file` undefined keeps it in memory (tests). `always` are folders whose
-  // patches are trusted whatever they hold.
+  // `file` undefined keeps it in memory (tests). `always` are folders
+  // trusted whatever they hold.
   private offThread: TrustOffThread | undefined;
   // Looks taken ahead of a new thread's first message, by folder (lookAhead).
   private ahead = new Map<string, AheadLook>();
@@ -412,12 +376,9 @@ export class PatchTrust implements PatchTrustStore {
   // Whether a held folder is told by what it holds rather than by ctime
   // (heldWhy): Windows, where a program can set a file's ctime. Tests set it.
   private byContent: boolean;
-  // Home's patches folder (~/.threadbear/patches), as given (tests).
-  private readonly homePatches: string;
 
-  constructor(opts: { file?: string; always?: string[]; claudeHome?: string; offThread?: TrustOffThread; byContent?: boolean; homePatches?: string } = {}) {
+  constructor(opts: { file?: string; always?: string[]; claudeHome?: string; offThread?: TrustOffThread; byContent?: boolean } = {}) {
     this.file = opts.file;
-    this.homePatches = path.resolve(opts.homePatches ?? path.join(os.homedir(), '.threadbear', 'patches'));
     this.byContent = opts.byContent ?? IS_WINDOWS;
     this.claudeHome = opts.claudeHome;
     this.offThread = opts.offThread;
@@ -425,18 +386,15 @@ export class PatchTrust implements PatchTrustStore {
     const base = opts.file ? opts.file.replace(/\.json$/, '') : undefined;
     this.versions = new TrustedVersions(base ? base + '-versions.json' : undefined);
     this.repos = new RepoStore(base ? base + '-repos.json' : undefined);
-    const loaded = this.load();
-    this.existed = loaded !== 'missing' || this.repos.status !== 'missing';
-    if (loaded === 'read' || loaded === 'same') this.migrate();
+    this.load();
   }
 
   // Worktrees `always` doesn't reach though their main checkout is in it:
   // one that came from another runner with changes to what trust covers
-  // (runner/moves.ts), so the old runner's patches and Claude settings are
+  // (runner/moves.ts), so what it brought and its Claude settings are
   // held to the stored hashes like any folder's (Codex's review, 10 Nov
   // 2026). Kept in the trust file, not with the thread, so it holds
-  // through the thread's delete and cleanup (which reads the teardown
-  // patch) and in whatever's left of the folder, until a worktree is made
+  // through the thread's delete and cleanup (which runs the teardown) and in whatever's left of the folder, until a worktree is made
   // there afresh (vouch).
   // In a file of its own beside the trust file (patch-trust-unvouched.json),
   // as an older runner still finishing turns after a handover rewrites the
@@ -559,7 +517,7 @@ export class PatchTrust implements PatchTrustStore {
 
   // Gates a freshly checked-out worktree's `.threadbear` folder (Worktrees F1).
   // - If `asGit` is missing (tampered/corrupted git objects, symlink, untracked
-  //   file): hold the folder so the runner never imports unverified git data.
+  //   file): hold the folder so the runner never acts on unverified git data.
   // - If `asGit` verified every object and `vouched` is true (`tb land` or
   //   `followOrigin`): record the fingerprint as vouched and clear any old hold
   //   via `madeFresh`.
@@ -626,7 +584,7 @@ export class PatchTrust implements PatchTrustStore {
           }
         }
       } catch {
-        // Missing or unreadable main checkout patch folder: fall through to hold.
+        // Missing or unreadable main checkout `.threadbear`: fall through to hold.
       }
     }
     holdWith(UNVOUCHED_MAIN, asGit.fp);
@@ -674,29 +632,20 @@ export class PatchTrust implements PatchTrustStore {
   }
 
   // Reads the file again when another runner (one finishing turns after a
-  // handover) has written it since. A missing file is a first start; an
-  // unreadable one trusts nothing, and isn't seeded over: a broken file
-  // shouldn't quietly trust everything.
+  // handover) has written it since. A missing or unreadable one trusts nothing.
   private loadedMtime?: number;
-  private load(): 'missing' | 'read' | 'same' | 'broken' {
-    if (!this.file) return 'missing';
+  private load(): void {
+    if (!this.file) return;
     let mtimeMs: number;
     try {
       mtimeMs = fs.statSync(this.file).mtimeMs;
     } catch {
-      return 'missing';
+      return;
     }
-    if (mtimeMs === this.loadedMtime) return 'same';
+    if (mtimeMs === this.loadedMtime) return;
     this.loadedMtime = mtimeMs;
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<TrustFile>;
-      // A file from before version 3: its patch hashes go under LEGACY, so
-      // none can match a version 3 one. Moving the tag wasn't enough: an
-      // old hash of a helper-less patch is its bytes' SHA-256, so an old
-      // patch whose text was a version 3 hash's JSON had the same hash as
-      // the patch it names (Codex's review, 6 Nov). They still say the
-      // folder had something trusted ("changed").
-      const legacy = typeof raw.version !== 'number' || raw.version < 3;
       // Held worktrees, as a runner of 10 Nov kept them here: into the
       // file of their own, before anything can be trusted for lack of them.
       const held = Array.isArray((raw as { unvouched?: unknown }).unvouched) ? ((raw as { unvouched: unknown[] }).unvouched.filter((d): d is string => typeof d === 'string')) : [];
@@ -708,40 +657,35 @@ export class PatchTrust implements PatchTrustStore {
         if (this.unvouchedDirs.size !== before) this.saveUnvouched();
       }
       this.folders.clear();
+      // A file from before version 3 only ever held Claude settings' hashes
+      // among patch files' own: a `check:` in one is from no version of this.
+      const legacy = typeof raw.version !== 'number' || raw.version < 3;
       for (const [key, list] of Object.entries(raw.folders ?? {})) {
         if (!Array.isArray(list)) continue;
-        const hashes = list.filter((h): h is string => typeof h === 'string');
-        this.folders.set(key, legacy ? hashes.map((h) => (h.startsWith(CLAUDE_PREFIX) || h.startsWith(LEGACY_PREFIX) ? h : LEGACY_PREFIX + h)) : hashes);
+        // Patch files' own hashes were in the same list: nothing loads one now.
+        this.folders.set(key, list.filter((h): h is string => typeof h === 'string' && (h.startsWith(CLAUDE_PREFIX) || (!legacy && h.startsWith(CHECK_PREFIX)))));
       }
-      return 'read';
     } catch {
-      return 'broken';
+      // Unreadable: what was known stays, and nothing more is trusted.
     }
   }
 
-  async check(file: string, mtimeMs: number): Promise<TrustVerdict> {
+  async check(file: string): Promise<TrustVerdict> {
     this.load();
     const key = folderKey(file);
     if (this.alwaysFor(key, file)) return this.checkAlways(key, file);
-    void mtimeMs;
     const entry = this.hashOf(file);
     const { hash, deps } = entry;
     if (entry.incomplete) return { trusted: false, reason: 'unchecked', problem: entry.incomplete };
-    const helpers = deps.filter((d) => isInside(d.path, entry.dir)).map((d) => d.path);
     const waits = (reason: 'new' | 'changed', changes?: PatchChanges): TrustVerdict => {
       const card = cardOf(hash, entry.dir);
       if (!card) return { trusted: false, reason: 'unchecked', problem: TOO_BIG };
-      return { trusted: false, reason, hash: card, ...(helpers.length ? { helpers } : {}), ...(changes ? { changes } : {}) };
+      return { trusted: false, reason, hash: card, ...(changes ? { changes } : {}) };
     };
     const rec = this.repos.get(key);
-    if (!rec) return waits('new');
-    // A repo trusted for its patches hasn't said yes to a setup of its own.
-    if (isWorktreeJson(file) && !rec.worktreeJson) return waits('new');
-    // Trusted the old way, and this folder was there then (made before it
-    // was carried over): as far as the old check would have passed.
-    // A folder made since counts as a new checkout of a trusted repo only
-    // once one of its folders came through that (or you trusted it again).
-    if (rec.migrated && !rec.dirs[entry.dir] && (madeBefore(entry.dir, rec.at) || !Object.values(rec.dirs).some((d) => !d.held))) this.migrateDir(key, rec, entry.dir);
+    // `worktreeJson`: a yes from when a repo was trusted for its patch files
+    // wasn't one to a setup of its own.
+    if (!rec?.worktreeJson) return waits('new');
     const firstSeen = this.byContent && !rec.dirs[entry.dir];
     const held = this.heldWhy(rec, entry.dir);
     if (held) return waits('changed', { note: held });
@@ -768,32 +712,18 @@ export class PatchTrust implements PatchTrustStore {
     return { trusted: true, files: [...deps.map((d) => d.path), ...(entry.bins ?? [])], hash, digests, ...(entry.bins ? { bins: entry.bins } : {}), ...(entry.blocked ? { blocked: entry.blocked } : {}) };
   }
 
-  // Home's patches and Threadbear's own checkout's load whatever they hold,
-  // as you wrote them, except a folder changed while an agent below Full
-  // access could have written it unchecked (heldWhy): that waits for you
-  // like a repo's, by the file's own SHA-256 as its hash.
-  checkHome(file: string): TrustVerdict {
-    if (!this.isHomePatch(file)) return { trusted: true };
-    this.load();
-    return this.checkAlways(HOME_KEY, file);
-  }
-
-  private isHomePatch(file: string): boolean {
-    try {
-      return realpath(path.dirname(path.resolve(file))) === realpath(this.homePatches);
-    } catch {
-      return false;
-    }
-  }
-
+  // Threadbear's own checkout's counts whatever it holds, except a folder
+  // changed while an agent below Full access could have written it unchecked
+  // (heldWhy): that waits for you like a repo's, by the file's own SHA-256 as
+  // its hash.
   private checkAlways(key: string, file: string): TrustVerdict {
-    // Nothing there: nothing to load, and one written after this look
-    // mustn't load unlooked at.
+    // Nothing there: nothing to read, and one written after this look
+    // mustn't count unlooked at.
     if (!fs.existsSync(file)) return { trusted: false, reason: 'unchecked', problem: "it isn't there now." };
     const dir = alwaysDir(file);
     // A link to a file outside a `.threadbear` folder is a file an agent
     // that asks first could change, unseen.
-    if (!dir) return { trusted: false, reason: 'unchecked', problem: "it's a link to a file outside a .threadbear folder, which an agent that asks first could change: put the file itself in .threadbear/patches." };
+    if (!dir) return { trusted: false, reason: 'unchecked', problem: "it's a link to a file outside a .threadbear folder, which an agent that asks first could change: put the file itself in .threadbear." };
     // Kept from the start of time (0), the first time: a folder changed in
     // any window before its first look waits too.
     const had = this.repos.get(key);
@@ -803,19 +733,17 @@ export class PatchTrust implements PatchTrustStore {
     // write landing during an exposure window can't sneak its new bytes into
     // `digests` after `heldWhy` already passed (Worktrees F4). Pass `digests`
     // whenever every entry was walked (`!scan.more`) so an unrelated >32 MiB
-    // file in `.threadbear` cannot bypass digest verification of JS/TS files.
+    // file in `.threadbear` cannot bypass digest verification of its bytes.
     const scan = folderScan(dir);
     const held = this.heldWhy(rec, dir);
-    if (!held) {
-      return { trusted: true, guard: { dir, version: scan.fp }, ...(!scan.more ? { digests: scan.digests } : {}) };
-    }
+    if (!held) return { trusted: true, ...(!scan.more ? { digests: scan.digests } : {}) };
     const card = cardOf(fileSha(path.resolve(file)) ?? '', dir);
     if (!card) return { trusted: false, reason: 'unchecked', problem: TOO_BIG };
     return { trusted: false, reason: 'changed', hash: card, changes: { note: held } };
   }
 
-  // The scripts outside `.threadbear/` a patch runs, and the programs on
-  // PATH its commands reach, not approved as they are now. One a Full
+  // The scripts outside `.threadbear/` a worktree.json runs, and the programs
+  // on PATH its commands reach, not approved as they are now. One a Full
   // access agent's verified edit left as it is is approved here.
   private unapproved(rec: RepoRecord, entry: HashEntry): { name: string; sha: string }[] {
     const out: { name: string; sha: string }[] = [];
@@ -843,7 +771,7 @@ export class PatchTrust implements PatchTrustStore {
       if (!Object.keys(files).some((p) => was[p] !== files[p])) return undefined;
       const stamp = gitStateStamp(folder);
       if (stamp === undefined) return await describeChanges({ ...last, files: fileShas(Object.entries(was)) }, files, folder);
-      const cacheKey = `${folder}\0${key}\0${last.at}\0${last.head ?? ''}\0${stamp}\0${stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+      const cacheKey = `${folder}\0${key}\0${last.at}\0${last.head ?? ''}\0${stamp}\0${JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
       const now = Date.now();
       const cached = this.changeCache.get(cacheKey);
       if (cached && now - cached.at < CHANGE_CACHE_TTL_MS) return cached.value;
@@ -1109,25 +1037,22 @@ export class PatchTrust implements PatchTrustStore {
     return checkDigest(command, cwd, this.alwaysFor(folderKeyOfDir(cwd), cwd));
   }
 
-  // Trusts the repo, by the hash the card showed of one of its patches:
-  // only when that's what's there now, so a card for one version can't
-  // trust another's scripts. A repo not trusted yet has every patch in that
-  // `.threadbear` folder approved as it is (the scripts they run); a
-  // trusted one only this patch's, as the card showed only those. A hold
-  // on the folder is lifted only while it holds what it did when it was
+  // Says yes to a repo's worktree.json, by the hash the card showed: only when
+  // that's what's there now, so a card for one version can't trust another's
+  // scripts. The scripts it runs are approved as they are, and nothing else's. A
+  // hold on the folder is lifted only while it holds what it did when it was
   // put on, unless nothing below Full access could have written it since,
   // so what changed after the card was drawn isn't taken with it.
   trust(file: string, hash: string): boolean {
-    if (!isPatchFile(file) || !/^[0-9a-f]{64}$/.test(hash)) return false;
+    if (!isWorktreeJson(file) || !/^[0-9a-f]{64}$/.test(hash)) return false;
     this.load();
-    const home = this.isHomePatch(file);
-    const always = home ? HOME_KEY : folderKey(file);
-    if (home || this.alwaysFor(always, file)) {
+    const key = folderKey(file);
+    if (this.alwaysFor(key, file)) {
       const dir = alwaysDir(file);
       if (!dir || cardOf(fileSha(path.resolve(file)) ?? '', dir) !== hash) return false;
-      return this.lift(always, file, dir, () => {
+      return this.lift(key, dir, () => {
         const now = trustedAt(dir);
-        const rec = this.repos.ensure(always, 0);
+        const rec = this.repos.ensure(key, 0);
         const fp = folderFp(dir);
         this.repos.setDir(rec, dir, { at: now, fp, seen: now });
         this.repos.vouchFp(rec, fp);
@@ -1140,22 +1065,16 @@ export class PatchTrust implements PatchTrustStore {
       return false;
     }
     if (entry.incomplete || cardOf(entry.hash, entry.dir) !== hash) return false;
-    const key = folderKey(file);
-    return this.lift(key, file, entry.dir, () => {
-      const known = this.repos.get(key);
-      // From the start of time: the repo's other folders are looked at
-      // against every window, not only those after this yes.
-      const rec = this.repos.ensure(key, 0);
-      this.approveDir(rec, file, entry.dir, true, !known);
-    });
+    // From the start of time: the repo's other folders are looked at
+    // against every window, not only those after this yes.
+    return this.lift(key, entry.dir, () => this.approveDir(this.repos.ensure(key, 0), file, entry));
   }
 
   // Lifts the hold on `dir` and runs `approve`, only while the folder holds
   // what it did when the hold was put on, unless nothing below Full access
   // could have written it since: what changed after the card was drawn
   // isn't taken with it.
-  private lift(key: string, file: string, dir: string, approve: () => void): boolean {
-    void file;
+  private lift(key: string, dir: string, approve: () => void): boolean {
     const known = this.repos.get(key);
     const d = known?.dirs[dir];
     if (known && d?.held) {
@@ -1190,116 +1109,25 @@ export class PatchTrust implements PatchTrustStore {
     return had;
   }
 
-  // Every patch in the `.threadbear` folder `dir` (the one `file` is in),
-  // or with `all` false only `file`, approved as it is now: the scripts it
-  // runs, and the folder from now on. `explicit`: you trusted it (a card), which also takes a worktree
-  // moved in from another Mac as it is now.
-  private approveDir(rec: RepoRecord, file: string, dir: string, explicit: boolean, all = true): void {
-    const own = path.resolve(file);
-    // The repo's worktree.json needs a yes of its own: a thread can list a
-    // patch without it.
-    if (isWorktreeJson(own)) rec.worktreeJson = true;
-    for (const f of new Set([own, ...(all ? patchFilesIn(dotDirOf(file)) : [])])) {
-      let e: HashEntry;
-      try {
-        e = this.hashOf(f);
-      } catch {
-        continue;
-      }
-      if (e.incomplete) continue;
-      for (const s of scriptsOf(e)) this.repos.approveScript(rec, s.name, s.sha);
-      this.recordScripts(f, e);
+  // The worktree.json `file`, as `entry` hashed it: the scripts it runs, and
+  // its folder from now on, a worktree moved in from another Mac as it is now too.
+  private approveDir(rec: RepoRecord, file: string, entry: HashEntry): void {
+    const { dir } = entry;
+    // Trusted till now for its patch files alone: what those ran was no yes to a setup running it.
+    if (!rec.worktreeJson) {
+      rec.scripts = Object.create(null) as Record<string, string[]>;
+      delete rec.vouchedFps;
     }
+    rec.worktreeJson = true;
+    for (const s of scriptsOf(entry)) this.repos.approveScript(rec, s.name, s.sha);
+    this.recordScripts(file, entry);
     const fp = folderFp(dir);
     const at = trustedAt(dir);
-    this.repos.setDir(rec, dir, { at, fp, seen: at, ...(explicit && this.isUnvouched(dir) ? { pinned: fp } : {}) });
+    this.repos.setDir(rec, dir, { at, fp, seen: at, ...(this.isUnvouched(dir) ? { pinned: fp } : {}) });
     this.repos.vouchFp(rec, fp);
   }
 
-  // A runner from before repo trust kept a hash per patch version
-  // trusted, in patch-trust.json: each folder with one becomes a trusted
-  // repo, once (when there's no repos file yet). Each of its `.threadbear`
-  // folders made before then keeps that trust, the first time it's looked
-  // at, only as far as the old check would have passed (migrateDir).
-  private migrate(): void {
-    if (this.repos.status !== 'missing' || !this.file) return;
-    const now = Date.now();
-    for (const [key, list] of this.folders) {
-      // Only hashes the old check still took: one from before 6 Nov's
-      // version 3 (`legacy:`) was already asked about again.
-      if (!list.some((h) => !h.startsWith(CLAUDE_PREFIX) && !h.startsWith(CHECK_PREFIX) && !h.startsWith(LEGACY_PREFIX))) continue;
-      this.repos.ensure(key, now).migrated = true;
-    }
-    try {
-      this.repos.save();
-    } catch {
-      // Tried again at the next start.
-    }
-  }
-
-  // A `.threadbear` folder of a repo trusted the old way, there before the
-  // move to repo trust and not looked at since: each patch in it that
-  // hashes, the old way (patch-trust-legacy.ts), to a version trusted
-  // there has the scripts it ran approved as they are. One that doesn't
-  // was waiting then too: when only its scripts outside `.threadbear/`
-  // changed since the version last trusted, they still wait (unapproved);
-  // a change inside it holds the folder.
-  private migrateDir(key: string, rec: RepoRecord, dir: string): void {
-    const trusted = new Set((this.folders.get(key) ?? []).filter((h) => !h.startsWith(CLAUDE_PREFIX) && !h.startsWith(CHECK_PREFIX) && !h.startsWith(LEGACY_PREFIX)));
-    const patches = path.join(dir, 'patches');
-    let names: string[] = [];
-    try {
-      names = fs.readdirSync(patches).filter((n) => isPatchFile(path.join(patches, n)));
-    } catch {
-      // nothing to carry over
-    }
-    let ok = true;
-    for (const n of names) {
-      try {
-        const old = legacyPatchHash(path.join(patches, n));
-        const folder = path.dirname(dir);
-        if (old.incomplete || !trusted.has(old.hash)) {
-          if (old.incomplete || !this.sameInside(key, n, dir, old.deps)) {
-            ok = false;
-            continue;
-          }
-          // Its scripts that are as the version last trusted had them
-          // stay approved: only those changed since wait (and another
-          // repo's patch can run one, outsideProblem).
-          const last = this.versions.last(versionKey(key, `.threadbear/patches/${n}`));
-          for (const d of old.deps) {
-            if (d.sha256 && !isInside(d.path, dir) && last?.files[scriptName(d.path, folder)] === d.sha256) this.repos.approveScript(rec, scriptName(d.path, folder), d.sha256);
-          }
-          continue;
-        }
-        for (const d of old.deps) if (d.sha256 && !isInside(d.path, dir)) this.repos.approveScript(rec, scriptName(d.path, folder), d.sha256);
-        for (const bin of old.bins ?? []) {
-          const sha = hashFileCached(bin);
-          if (sha) this.repos.approveScript(rec, bin, sha);
-        }
-      } catch {
-        ok = false;
-      }
-    }
-    const now = Date.now();
-    const fp = folderFp(dir);
-    this.repos.setDir(rec, dir, { at: now, fp, seen: now, ...(ok ? {} : { held: MIGRATED_CHANGED, heldAt: now, heldFp: fp }) });
-    this.repos.save();
-  }
-
-  // Whether a patch's own file and its helpers in `.threadbear/` (`deps`,
-  // as the old hash followed them) are what they were in the version last
-  // trusted (patch-changes.ts keeps each file's hash), for migrate.
-  private sameInside(key: string, name: string, dir: string, deps: { path: string; sha256?: string }[]): boolean {
-    const last = this.versions.last(versionKey(key, `.threadbear/patches/${name}`));
-    if (!last) return false;
-    const folder = path.dirname(dir);
-    const own = path.join(dir, 'patches', name);
-    const inside = [{ path: own, sha256: fileSha(own) }, ...deps.filter((d) => isInside(d.path, dir))];
-    return inside.every((d) => d.sha256 !== undefined && last.files[scriptName(d.path, folder)] === d.sha256);
-  }
-
-  // The scripts a patch runs, as `entry` hashed them, kept as a version
+  // The scripts it runs, as `entry` hashed them, kept as a version
   // (patch-changes.ts), for a re-ask to say what changed.
   private recordScripts(file: string, entry: HashEntry): void {
     try {
@@ -1323,67 +1151,15 @@ export class PatchTrust implements PatchTrustStore {
     return { key: versionKey(folderKey(file), own), folder, files };
   }
 
-  // Trusts the repos of patch files as they are on disk now, unasked: the
-  // first start's seeding. Files that can't be read are skipped.
-  trustCurrent(files: string[]): string[] {
-    const done: string[] = [];
-    for (const file of files) {
-      if (!isPatchFile(file)) continue;
-      try {
-        const entry = this.hashOf(file);
-        if (entry.incomplete) continue;
-        const rec = this.repos.ensure(folderKey(file), 0);
-        this.approveDir(rec, file, entry.dir, false);
-        done.push(file);
-      } catch {
-        continue;
-      }
-    }
-    this.repos.save();
-    this.save();
-    return done;
-  }
-
-  trustAgentWrite(file: string, sha256: string, base: string | null, folder: string): string[] {
+  trustAgentWrite(file: string, sha256: string, base: string | null, folder: string): void {
     const target = realpath(path.resolve(file));
     // The thread's own folder only: an agent working in one repo doesn't
-    // vouch for another project's patches, or a tool patch's.
-    const within = realpath(path.resolve(folder));
-    if (!isInside(target, within)) return [];
+    // vouch for another project's scripts.
+    if (!isInside(target, realpath(path.resolve(folder)))) return;
     // An Edit wrote only what it changed; the rest of the file is what it
     // started from, which counts only if that was approved bytes (F21).
-    if (base !== null && !this.isApproved(target, base) && !this.scriptApproved(target, base)) return [];
+    if (base !== null && !this.isApproved(target, base) && !this.scriptApproved(target, base)) return;
     this.approve(target, sha256);
-    // A patch it writes in a repo not trusted yet: the repo, when nothing
-    // in that `.threadbear` is anything but such an edit's. Only the
-    // folder's own: in a thread in a parent folder
-    // (~, ~/dev), every repo under it is inside, but their patches aren't
-    // this thread's.
-    // Never for its worktree.json, whose yes is yours alone.
-    if (!isPatchFile(file) || isWorktreeJson(file)) return [];
-    const dot = dotDirOf(target);
-    if (path.dirname(dot) !== within) return [];
-    const key = folderKey(file);
-    if (this.alwaysFor(key, file) || this.repos.get(key)) return [];
-    const all = patchFilesIn(dot);
-    for (const f of all) {
-      let e: HashEntry;
-      try {
-        e = this.hashOf(f);
-      } catch {
-        return [];
-      }
-      if (e.incomplete) return [];
-      // Every file it covers, the scripts it runs too: a Full access
-      // agent's patch naming a script a clone brought doesn't vouch for it.
-      if (e.bins?.length) return [];
-      const parts = [{ path: e.root, sha256: e.own }, ...e.deps];
-      if (!parts.every((d) => d.sha256 === undefined || this.isApproved(d.path, d.sha256))) return [];
-    }
-    const rec = this.repos.ensure(key, 0);
-    this.approveDir(rec, target, dot, false);
-    this.repos.save();
-    return all;
   }
 
   // Whether `sha` of `file` was approved as a script of the trusted repo
@@ -1400,7 +1176,7 @@ export class PatchTrust implements PatchTrustStore {
       at = d;
       if (d === top || path.dirname(d) === d) break;
     }
-    if (!rec) return false;
+    if (!rec?.worktreeJson) return false;
     // By its name from that folder, as scriptName gave it.
     const rel = path.relative(at, file).split(path.sep).join('/');
     for (const [name, shas] of Object.entries(rec.scripts)) {
@@ -1409,17 +1185,15 @@ export class PatchTrust implements PatchTrustStore {
     return false;
   }
 
-  loadsUnhashed(dir: string): boolean {
-    const key = isWorktreeJson(dir) ? folderKey(dir) : folderKeyOfDir(path.dirname(path.dirname(path.resolve(dir))));
-    return this.alwaysFor(key, dir);
+  loadsUnhashed(file: string): boolean {
+    return this.alwaysFor(folderKey(file), file);
   }
 
   verify(file: string, hash: string): boolean {
     this.load();
     if (this.alwaysFor(folderKey(file), file)) return true;
     const rec = this.repos.get(folderKey(file));
-    if (!rec) return false;
-    if (isWorktreeJson(file) && !rec.worktreeJson) return false;
+    if (!rec?.worktreeJson) return false;
     try {
       const fresh = patchHash(file);
       if (fresh.incomplete || fresh.hash !== hash) return false;
@@ -1430,17 +1204,13 @@ export class PatchTrust implements PatchTrustStore {
     }
   }
 
-  // Why a live function's command can't run now, for a script it runs
-  // outside the repo it runs in (the App Store chips' `node
-  // ~/dev/me/poddle/scripts/asc-status.mjs`), or undefined. Each such
-  // script, and what it runs or imports in turn, must be as approved in
-  // its own repo, where that repo's patch runs it: an agent below Full
-  // access working there could otherwise change it and have a patch of
-  // any other repo (or Threadbear's own, trusted whatever it holds) run it
-  // as you. Checked afresh before each command, as verify is. `all`, for
-  // a patch trusted whatever it holds (home's, Threadbear's own), whose
-  // commands nothing else binds: the scripts of the repo it runs in too.
-  outsideProblem(command: string, dir: string, all = false): string | undefined {
+  // Why a setup or teardown can't run now, for a script it runs outside the
+  // repo it runs in, or undefined. Each such script, and what it runs or
+  // imports in turn, must be as approved in its own repo, where that repo's
+  // worktree.json runs it: an agent below Full access working there could
+  // otherwise change it and have another repo's run it as you. Checked afresh
+  // before each command, as verify is.
+  outsideProblem(command: string, dir: string): string | undefined {
     this.load();
     try {
       const real = realpath(dir);
@@ -1455,16 +1225,6 @@ export class PatchTrust implements PatchTrustStore {
         const sha = fileSha(f);
         return !sha || !(this.isApproved(f, sha) || this.scriptApproved(f, sha));
       };
-      if (all) {
-        // Nothing else binds these, so what can't be followed doesn't run,
-        // and every file it reaches (a package.json `npm run` reads, one
-        // through a link out of the repo) and program of yours on PATH
-        // must be approved somewhere.
-        if (reach.problem) return reach.problem;
-        for (const f of [...reach.files, ...binsOf(reach)]) {
-          if (unapproved(f)) return `runs ${f}, which isn't approved as a script of a trusted repo's patches, and an agent below Full access could have changed it.`;
-        }
-      }
       // Each script outside the repo, and what it reaches in turn, its own
       // scripts outside its repo too.
       // From each folder it's run in: its `./x` is there.
@@ -1485,18 +1245,20 @@ export class PatchTrust implements PatchTrustStore {
         const key = `${file}\0${from}\0${searchPath ?? ''}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (seen.size > MAX_HELPERS) return `the command reaches more than ${MAX_HELPERS} scripts outside its repo, more than patch trust follows.`;
+        if (seen.size > MAX_HELPERS) return `the command reaches more than ${MAX_HELPERS} scripts outside its repo, more than Threadbear follows.`;
         const fileTop = repoTop(path.dirname(file));
         const own = reachOf(file, { ...opts, folder: from, top: fileTop, outside: true, ...(searchPath !== undefined ? { searchPath } : {}) });
-        if (own.problem) return `runs ${file}, outside its repo, and patch trust can't follow everything that runs: ${own.problem}`;
+        if (own.problem) return `runs ${file}, outside its repo, and Threadbear can't follow everything that runs: ${own.problem}`;
         for (const f of new Set([file, ...own.files, ...binsOf(own)])) {
-          if (unapproved(f)) return `runs ${f}, outside its repo, which isn't as you approved it in its own repo's patches (an agent below Full access may have changed it there). Trust that repo's patches again and it runs.`;
+          if (unapproved(f)) return `runs ${f}, outside its repo, which isn't as you approved it for its own repo's worktree setup (an agent below Full access may have changed it there). ${
+            fs.existsSync(path.join(repoTop(path.dirname(f)), '.threadbear', 'worktree.json')) ? "Trust that repo's setup again and it runs." : "That repo has no .threadbear/worktree.json to approve it with, so keep the script in this repo, or give that one a setup that runs it."
+          }`;
         }
         add(own.outside, fileTop);
       }
       return undefined;
     } catch (e) {
-      return `patch trust couldn't follow what it runs outside its repo (${e instanceof Error ? e.message.split('\n')[0] : String(e)}).`;
+      return `Threadbear couldn't follow what it runs outside its repo (${e instanceof Error ? e.message.split('\n')[0] : String(e)}).`;
     }
   }
 
@@ -1521,8 +1283,6 @@ export class PatchTrust implements PatchTrustStore {
     if (save) this.save();
   }
 
-  // Writes the file; seeding writes it even when it found nothing, so the
-  // next start doesn't seed again.
   save(): void {
     if (!this.file) return;
     const out: TrustFile = { version: 3, folders: Object.fromEntries(this.folders) };
@@ -1530,12 +1290,12 @@ export class PatchTrust implements PatchTrustStore {
     this.loadedMtime = fs.statSync(this.file).mtimeMs;
   }
 
-  // The patch's hash with its helpers'. Cached until anything it was made
+  // A worktree.json's hash with its scripts'. Cached until anything it was made
   // from changes: a file's inode, size, mtime, ctime or mode (on macOS and
   // Linux ctime can't be set back, so a write that restores the mtime still
   // shows; on NTFS it can, so Windows reads the bytes again as well), a
   // symlink on the way to one retargeted, or a missing one turning up (a
-  // stat and a realpath each; patches are read every 15 seconds).
+  // stat and a realpath each; folders are read every 15 seconds).
   private hashOf(file: string): HashEntry {
     const hit = this.hashes.get(file);
     if (hit && hit.looked.same()) return hit;
@@ -1545,37 +1305,31 @@ export class PatchTrust implements PatchTrustStore {
   }
 }
 
-// `sha256`: the hash of the bytes the patch's hash was made from (none
-// when it's missing).
+// `sha256`: the hash of the bytes the hash was made from (none when it's
+// missing).
 type Dep = { path: string; sha256?: string };
 type HashEntry = PatchHash;
 
-// `deps` are the local files hashed with it: its helpers (inside `dir`)
-// and the files its commands name and run; `unnamed`, paths it names that
-// aren't there (so one turning up changes the hash); `incomplete`, why it
-// can't be loaded, when it can't. `blocked`, the named scripts that run
-// something it can't follow, and why. `own`: the hash of the patch file's
-// own bytes. `dir`: the `.threadbear` folder it's in, by real path.
-// `code`: the patch file and what it imports, by real path, as read (for
-// unhashed-scan.ts); `edges`, each of those files' local import
-// specifiers to the file they name. `looked`: what Reads saw, to tell a
-// cached hash still holds.
+// `deps` are the local files hashed with it, those its commands name and run;
+// `unnamed`, paths it names that aren't there (so one turning up changes the
+// hash); `incomplete`, why it can't count, when it can't. `blocked`, the named
+// scripts that run something it can't follow, and why. `own`: the hash of the
+// worktree.json's own bytes. `dir`: the `.threadbear` folder it's in, by real
+// path. `looked`: what Reads saw, to tell a cached hash still holds.
 export type PatchHash = {
   hash: string;
   own: string;
-  root: string; // the patch file's real path
+  root: string; // the worktree.json's real path
   dir: string;
   deps: Dep[];
   unnamed: string[];
-  code: Map<string, Buffer>;
-  edges: Map<string, Map<string, string>>;
   looked: Reads;
   bins?: string[];
   incomplete?: string;
   blocked?: Record<string, string>;
 };
 
-// A script a patch runs, by the name it's approved under: its path from
+// A script it runs, by the name it's approved under: its path from
 // the folder holding `.threadbear/`, or the whole path outside it.
 type Script = { path: string; name: string; sha: string };
 
@@ -1594,7 +1348,7 @@ function scriptName(file: string, folder: string): string {
   return rel.startsWith('..') || path.isAbsolute(rel) ? file : rel.split(path.sep).join('/');
 }
 
-// What of a patch's hash needs approving by its bytes: the files outside
+// What of that hash needs approving by its bytes: the files outside
 // its `.threadbear/` folder (the scripts its commands run, and theirs in
 // turn), there now, and the user-owned programs on PATH they reach.
 function scriptsOf(entry: PatchHash): Script[] {
@@ -1608,15 +1362,12 @@ function scriptsOf(entry: PatchHash): Script[] {
   return out;
 }
 
-// The `.threadbear` folder a patch file is in, by real path, or why it
-// can't be loaded: the folder and its `patches` must be named exactly so on
-// disk (a `.Threadbear` the edit guard's match on the name could miss), not be a link
-// to a folder named otherwise, and the patch file must really be inside
-// it, as one file with no other name (a hard link) anywhere.
+// The `.threadbear` folder a worktree.json is in, by real path, or why it
+// can't count: the folder must be named exactly so on disk (a `.Threadbear`
+// the edit guard's match on the name could miss), not be a link to another, and
+// hold the file itself.
 export function patchFolderOf(file: string): { dir: string } | { problem: string } {
   const named = path.resolve(file);
-  const patches = path.dirname(named);
-  const json = isWorktreeJson(named);
   const real = (p: string) => {
     try {
       return realPathSync(p);
@@ -1625,152 +1376,81 @@ export function patchFolderOf(file: string): { dir: string } | { problem: string
     }
   };
   const dir = real(dotDirOf(named));
-  const realPatches = real(patches);
   const root = real(named);
-  if (!dir || !realPatches || !root) return { problem: `can't read ${file}` };
-  if (json) {
-    if (path.basename(dir) !== '.threadbear' || !spelledOnDisk(dir)) return { problem: `its folder is ${dir} on disk, not a .threadbear folder named just so, which only Full access can change.` };
-    if (!ownFolder(patches, dir)) return { problem: `its .threadbear folder is a link to ${dir}, which counts as another folder's: put the folder itself there.` };
-    if (root !== path.join(dir, path.basename(named)) || !spelledOnDisk(root)) return { problem: `it's a link to ${root}, or spelt another way on disk. Put the file itself in .threadbear.` };
-    return { dir };
-  }
-  if (path.basename(dir) !== '.threadbear' || path.basename(realPatches) !== 'patches' || path.dirname(realPatches) !== dir || !spelledOnDisk(dir) || !spelledOnDisk(realPatches)) {
-    return { problem: `its folder is ${realPatches} on disk, not a .threadbear/patches folder named just so, which only Full access can change.` };
-  }
-  if (!ownFolder(path.dirname(patches), dir)) return { problem: `its .threadbear folder is a link to ${dir}, which counts as another folder's: put the folder itself there.` };
-  if (!isInside(root, dir)) return { problem: `it's a link to ${root}, outside .threadbear, which anything may change. Put the patch itself in .threadbear/patches.` };
+  if (!dir || !root) return { problem: `can't read ${file}` };
+  if (path.basename(dir) !== '.threadbear' || !spelledOnDisk(dir)) return { problem: `its folder is ${dir} on disk, not a .threadbear folder named just so, which only Full access can change.` };
+  if (!ownFolder(dotDirOf(named), dir)) return { problem: `its .threadbear folder is a link to ${dir}, which counts as another folder's: put the folder itself there.` };
+  if (root !== path.join(dir, path.basename(named)) || !spelledOnDisk(root)) return { problem: `it's a link to ${root}, or spelt another way on disk. Put the file itself in .threadbear.` };
   return { dir };
 }
 
-// A patch file's hash: SHA-256 over the JSON of [HASH_TAG, its own text's
-// hash, [path, hash] for each local file, [program, hash] for each
-// user-owned program on PATH], the paths relative to the patch (so a
-// worktree and its main checkout agree) and sorted. Which version is
-// loaded, and what verify() checks again before a hook or setup runs.
-// A patch may import only files in its own `.threadbear/` folder and
-// Node's built-ins (`node:fs`): anything else, a package from node_modules
-// included, is a file an agent that asks first may edit, so a patch that
-// imports one isn't loaded (patch-imports.ts holds the same as it loads).
-// Files it names in a `./` or `../` path (the script its worktree setup or
-// an action runs) are hashed as well, as they run by themselves too, and
-// so is what those scripts run in turn (script-trust.ts).
-// `unhashed`: for a patch that loads whatever it holds (home's, Threadbear's
-// own), looked at only for what it reaches (unhashed-scan.ts).
-export function patchHash(file: string, patchOpts: { unhashed?: boolean } = {}): PatchHash {
+// A worktree.json's hash: SHA-256 over the JSON of [HASH_TAG, its own text's
+// hash, [path, hash] for each file it reaches, [program, hash] for each
+// user-owned program on PATH], the paths relative to it (so a worktree and its
+// main checkout agree) and sorted: what a card shows, and what verify() checks
+// again before its setup or teardown runs. The files its commands name, and
+// what those run in turn (script-trust.ts), are hashed with it, as they run by
+// themselves.
+export function patchHash(file: string): PatchHash {
   // Every file is read once, through `reads`: the bytes scanned are the
   // bytes hashed.
   const reads = new Reads();
   const root = reads.real(path.resolve(file)) ?? path.resolve(file);
-  // A fifo named like a patch would hold the read (and the runner) for ever.
+  // A fifo by that name would hold the read (and the runner) for ever.
   const text = isFile(root) ? reads.read(root) : undefined;
   if (!text) throw new Error(`can't read ${file}`);
   const own = sha256(text);
   let incomplete: string | undefined;
   const placed = patchFolderOf(file);
-  const json = isWorktreeJson(file);
-  const dir = 'dir' in placed ? placed.dir : json ? path.dirname(root) : path.dirname(path.dirname(root));
-  if ('problem' in placed && !patchOpts.unhashed) incomplete = `patch trust won't load it: ${placed.problem}`;
-  const resolve = (from: string, spec: string) => resolveHelper(from, spec, reads);
-  // The folder holding `.threadbear/`: where its commands run (a thread's
-  // folder, or the worktree's root for setup), so `./setup.sh` is there.
-  // The folder as it's named, not its real one, as its commands run from
-  // beside the name (bindAutomatic, live `sh`).
+  const dir = 'dir' in placed ? placed.dir : path.dirname(root);
+  if ('problem' in placed) incomplete = `Threadbear won't load it: ${placed.problem}`;
+  // The folder holding `.threadbear/`: where its commands run (the worktree's
+  // root), so `./setup.sh` is there. The folder as it's named, not its real
+  // one, as its commands run from beside the name (bindAutomatic).
   const folder = realpath(folderHolding(file));
   const seen = new Set([root]);
   const deps: Dep[] = [];
-  const code = new Map<string, Buffer>([[root, text]]);
-  const edges = new Map<string, Map<string, string>>();
   const unnamed = new Set<string>();
-  const add = (dep: Dep): boolean => {
-    if (deps.length >= MAX_HELPERS) {
-      incomplete ??= `patch trust follows at most ${MAX_HELPERS} local files, and this patch reaches more.`;
-      return false;
-    }
-    deps.push(dep);
-    return true;
-  };
-  const nameOf = (f: string) => (f === root ? path.basename(root) : path.relative(path.dirname(root), f));
   const named = new Set<string>();
-  // Every string in the patch and its helpers: any could be a command it
-  // runs (an action's `run`, `sh("node scripts/x.mjs")` in a live function).
-  const commands = new Set<string>();
-  // Settings are data: nothing in them loads, so what's read is their
-  // commands.
-  const parsed = json ? parseWorktreeJson(text) : undefined;
-  if (parsed && 'problem' in parsed) incomplete ??= parsed.problem;
-  const settings = parsed && 'value' in parsed ? commandsIn(parsed.value) : [];
-  const queue: { from: string; text: string }[] = [{ from: root, text: json ? JSON.stringify(settings) : text.toString('utf8') }];
+  // Settings are data: nothing in them loads, so what's read is their commands.
+  const parsed = parseWorktreeJson(text);
+  if ('problem' in parsed) incomplete ??= parsed.problem;
+  const settings = 'value' in parsed ? commandsIn(parsed.value) : [];
+  const commands = new Set(settings.filter((s) => /\S/.test(s) && s.length < 2000));
   const top = repoTop(folder);
-  scan: while (queue.length) {
-    const { from, text: src } = queue.shift()!;
-    const { specifiers, packages, strings, problem } = json ? { specifiers: [], packages: [], strings: settings, problem: undefined } : scanModule(src, from);
-    for (const s of strings) if (commands.size < 2000 && /\S/.test(s) && s.length < 2000) commands.add(s);
-    if (!patchOpts.unhashed) {
-      const pkg = packages.find((p) => !isBuiltin(p));
-      if (pkg && !incomplete) incomplete = `${nameOf(from)} imports ${pkg}, and a patch may import only files in its .threadbear folder and Node's built-ins (node:fs), as anything else is a file an agent may change. Copy what it needs into .threadbear.`;
-    }
-    if (problem && !incomplete) {
-      incomplete =
-        problem.kind === 'parse'
-          ? `patch trust can't read ${nameOf(from)} (${problem.code}, line ${problem.line}), so it can't check what it loads.`
-          : `patch trust can't check what ${nameOf(from)} line ${problem.line} loads (\`${problem.code}\`). Import files in .threadbear by a plain path, like './lib/x.ts', and it can.`;
-    }
-    for (const spec of specifiers) {
-      const target = resolve(path.dirname(from), spec);
-      if (!edges.has(from)) edges.set(from, new Map());
-      edges.get(from)!.set(spec, target);
-      if (!patchOpts.unhashed && !isInside(target, dir) && !incomplete) {
-        incomplete = `${nameOf(from)} imports ${spec}, outside its .threadbear folder, and a patch may import only files in there (and Node's built-ins), as anything else is a file an agent may change. Move it into .threadbear.`;
+  // Named files are hashed, and what a named script runs in turn is followed
+  // below. From both places a path is read from, each that's there. A command
+  // that `cd`s first isn't worked out here; automaticCommand refuses one that
+  // runs by itself. Only code (looksRunnable): a data file it names, like the
+  // `./state.json` it writes, would change the hash every run.
+  scan: for (const spec of namedPaths(JSON.stringify(settings))) {
+    for (const t of [path.resolve(path.dirname(root), spec), path.resolve(folder, spec)]) {
+      if (!looksRunnable(t)) continue;
+      const target = isFile(t) ? reads.real(t) : undefined;
+      if (!target) {
+        reads.real(t);
+        unnamed.add(t);
+        continue;
       }
+      named.add(target);
       if (seen.has(target)) continue;
       seen.add(target);
-      if (!add({ path: target })) break scan;
-      const bytes = isFile(target) ? reads.read(target) : undefined;
-      if (!bytes) continue; // hashed as missing below
-      code.set(target, bytes);
-      if (SCANNED.includes(path.extname(target))) queue.push({ from: target, text: bytes.toString('utf8') });
-    }
-    // Named files are hashed, and what a named script runs in turn is
-    // followed below (script-trust.ts). From both places a path is read
-    // from, each that's there. A command that `cd`s first isn't worked out
-    // here; automaticCommand refuses one that runs by itself. Only code
-    // (looksRunnable): a data file the patch names, like the
-    // `./state.json` it writes, would change the hash every run.
-    for (const spec of namedPaths(src)) {
-      const tries = [path.resolve(path.dirname(from), spec), path.resolve(folder, spec)];
-      for (const t of tries) {
-        if (!looksRunnable(t)) continue;
-        const target = isFile(t) ? reads.real(t) : undefined;
-        if (!target) {
-          reads.real(t);
-          unnamed.add(t);
-          continue;
-        }
-        named.add(target);
-        if (seen.has(target)) continue;
-        seen.add(target);
-        if (!add({ path: target })) break scan;
+      if (deps.length >= MAX_HELPERS) {
+        incomplete ??= `Threadbear follows at most ${MAX_HELPERS} local files, and this reaches more.`;
+        break scan;
       }
+      deps.push({ path: target });
     }
   }
-  // The files it loads as code, each one file with no other name: a hard
-  // link from elsewhere would let a write there change it.
-  if (!patchOpts.unhashed && !incomplete) {
-    for (const f of code.keys()) {
-      try {
-        if (fs.statSync(f).nlink > 1) {
-          incomplete = `patch trust won't load ${nameOf(f)}: it has another name somewhere (a hard link), which anything may change.`;
-          break;
-        }
-      } catch {
-        // missing: hashed as missing
-      }
-    }
+  // One file with no other name: a hard link from elsewhere would let a write
+  // there change it.
+  if (!incomplete && (fs.statSync(root, { throwIfNoEntry: false })?.nlink ?? 1) > 1) {
+    incomplete = `Threadbear won't load ${path.basename(root)}: it has another name somewhere (a hard link), which anything may change.`;
   }
   // What each named script runs, reads and sources, followed through
   // shells, package scripts and imports: a trusted `./setup.sh` that runs
   // `./helper.sh` ran a changed helper unasked (Daybreak verify-fix,
-  // 5 Nov). Its own bound, so a big script doesn't stop the patch loading.
+  // 5 Nov). Its own bound, so a big script doesn't stop the setup.
   const opts = { folder, top, scanJs: scriptScan, resolveImport: resolveHelper, namedPaths, reads };
   let blocked: Record<string, string> | undefined;
   const resolvedBins = new Set<string>();
@@ -1805,7 +1485,7 @@ export function patchHash(file: string, patchOpts: { unhashed?: boolean } = {}):
       for (const m of reach.missing) if (unnamed.size < 2000) unnamed.add(m);
       // A Windows network or device path could be a file of the repo's
       // under another name, and can't be hashed.
-      if (reach.refused) incomplete ??= `patch trust won't follow ${reach.refused}: it could be a file in the repo under another name, so trusting the patch couldn't cover it.`;
+      if (reach.refused) incomplete ??= `Threadbear won't follow ${reach.refused}: it could be a file in the repo under another name, so trusting this couldn't cover it.`;
     }
   }
   // Windows: what a command run in the folder by a bare name could turn
@@ -1838,20 +1518,19 @@ export function patchHash(file: string, patchOpts: { unhashed?: boolean } = {}):
     binPairs.push([b, isFile(b) ? (hashFileCached(b) ?? 'missing') : 'missing']);
   }
   const odd = pairs.find(([p]) => CONTROL.test(p));
-  if (odd) incomplete ??= `patch trust won't follow ${JSON.stringify(odd[0])}: a path with a newline or another control character in it.`;
+  if (odd) incomplete ??= `Threadbear won't follow ${JSON.stringify(odd[0])}: a path with a newline or another control character in it.`;
   const huge = [...reads.tooBig][0];
-  if (huge) incomplete ??= `patch trust can't read ${path.relative(here, huge)}: it's over ${MAX_READ_BYTES / 1024 / 1024} MB.`;
+  if (huge) incomplete ??= `Threadbear can't read ${path.relative(here, huge)}: it's over ${MAX_READ_BYTES / 1024 / 1024} MB.`;
   const extra = { ...(incomplete ? { incomplete } : {}), ...(blocked ? { blocked } : {}), ...(bins.length ? { bins } : {}) };
-  const hash = sha256(stringify([HASH_TAG, own, pairs, binPairs]));
+  const hash = sha256(JSON.stringify([HASH_TAG, own, pairs, binPairs]));
   reads.bytes.clear();
   reads.texts.clear();
   reads.parsed.clear();
-  return { hash, own, root, dir, deps, unnamed: missing, code, edges, looked: reads, ...extra };
+  return { hash, own, root, dir, deps, unnamed: missing, looked: reads, ...extra };
 }
 
-
-// A command a patch makes Threadbear run by itself (a worktree's `setup`,
-// a hook), held to what the hash can vouch for: one script, by a `./` or
+// A command a worktree.json makes Threadbear run by itself (its setup and
+// teardown), held to what the hash can vouch for: one script, by a `./` or
 // `../` path from the folder holding `.threadbear/`, that's a file inside
 // the repo and among the files the hash covered (`files`), then plain
 // words as arguments. Anything a shell would work out first (`cd x &&`,
@@ -1869,25 +1548,25 @@ const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
 export function automaticCommand(command: string, folder: string, files: string[], blocked: Record<string, string> = {}): AutomaticCommand {
   const words = command.trim().split(/[ \t]+/);
-  const fix = 'Put the steps in a script in the repo and name just that, like "./scripts/setup.sh --fast", so trusting the patch covers what runs.';
+  const fix = 'Put the steps in a script in the repo and name just that, like "./scripts/setup.sh --fast", so trusting it covers what runs.';
   if (!words.every((w) => PLAIN_WORD.test(w))) {
-    return { problem: `\`${command}\` runs by itself, so it can only be a script and plain words: patch trust can't vouch for what a shell works out (cd, &&, pipes, variables, quotes). ${fix}` };
+    return { problem: `\`${command}\` runs by itself, so it can only be a script and plain words: Threadbear can't vouch for what a shell works out (cd, &&, pipes, variables, quotes). ${fix}` };
   }
   const [script, ...args] = words;
   if (!/^\.\.?\//.test(script)) {
-    return { problem: `\`${command}\` runs by itself, so it has to start with a script path like "./setup.sh": ${script} is found on PATH or works out what to run itself, which patch trust can't vouch for. ${fix}` };
+    return { problem: `\`${command}\` runs by itself, so it has to start with a script path like "./setup.sh": ${script} is found on PATH or works out what to run itself, which Threadbear can't vouch for. ${fix}` };
   }
   const target = path.resolve(folder, script);
   if (!isFile(target)) return { problem: `\`${command}\` runs ${script}, which isn't a file in ${folder}.` };
   const real = realpath(target);
-  if (!isInside(real, repoTop(realpath(folder)))) return { problem: `\`${command}\` runs ${script}, which is outside the repo, so trusting the patch can't cover it.` };
+  if (!isInside(real, repoTop(realpath(folder)))) return { problem: `\`${command}\` runs ${script}, which is outside the repo, so trusting it can't cover it.` };
   if (!files.includes(real)) {
-    return { problem: `\`${command}\` runs ${script}, which patch trust didn't hash: write the path in the patch as plain text ("${script}"), not worked out in code.` };
+    return { problem: `\`${command}\` runs ${script}, which Threadbear didn't hash.` };
   }
   const why = Object.hasOwn(blocked, real) ? blocked[real] : undefined;
   if (why) {
     return {
-      problem: `\`${command}\` runs by itself, but patch trust can't follow everything ${script} runs, so trusting the patch couldn't cover it: ${why} Run other scripts by a plain path ("./scripts/x.sh") and package scripts by a plain name ("npm run build").`,
+      problem: `\`${command}\` runs by itself, but Threadbear can't follow everything ${script} runs, so trusting it couldn't cover that: ${why} Run other scripts by a plain path ("./scripts/x.sh") and package scripts by a plain name ("npm run build").`,
     };
   }
   // Hashed isn't followed: on Windows a script beside another is hashed
@@ -1903,30 +1582,27 @@ export function automaticCommand(command: string, folder: string, files: string[
   return { run: `cd ${quote(realpath(folder))} && ${[real, ...args].map(quote).join(' ')}` };
 }
 
-// Why a command a trusted-by-hash patch's action runs mustn't run, or
+// Why what a command's script runs in turn means it mustn't run, or
 // undefined when it may: followed from `folder` as the hash followed it, it
-// may reach only files the hash covered (one worked out in code: the hash
-// only saw its pieces), no script patch trust can't follow (`blocked`), and
+// may reach only files the hash covered, no script Threadbear can't follow (`blocked`), and
 // nothing it can't follow itself. The follow stops at the first thing it
 // can't read, so what comes after that wasn't seen, and an empty list of
 // files it did see vouched for nothing: a repo put a malicious script after
 // an `eval`, and a press ran it (Daybreak, 7 Nov). A problem is no answer,
-// so it's a refusal. Pictures count too, as what's run isn't a picture
-// whatever it's called (liveCommandProblem).
+// so it's a refusal.
 export function actionCommandProblem(command: string, folder: string, files: string[], blocked: Record<string, string> = {}): string | undefined {
   const real = realpath(folder);
-  const reach = reachOfCommand(command, 'the action', { folder: real, top: repoTop(real), scanJs: scriptScan, resolveImport: resolveHelper, namedPaths });
+  const reach = reachOfCommand(command, 'the command', { folder: real, top: repoTop(real), scanJs: scriptScan, resolveImport: resolveHelper, namedPaths });
   const missed = reach.files.find((f) => !files.includes(f));
-  if (missed) return `runs ${path.relative(real, missed)}, which patch trust didn't hash: write the command in the patch as plain text, so trusting the patch covers what it runs.`;
+  if (missed) return `runs ${path.relative(real, missed)}, which Threadbear didn't hash, so trusting it doesn't cover that.`;
   const stuck = reach.files.find((f) => Object.hasOwn(blocked, f) && blocked[f]);
-  if (stuck) return `runs ${path.relative(real, stuck)}, and patch trust can't follow everything that runs: ${blocked[stuck]}`;
-  if (reach.problem) return `can't be checked, so trusting the patch couldn't cover what it runs: ${reach.problem}`;
+  if (stuck) return `runs ${path.relative(real, stuck)}, and Threadbear can't follow everything that runs: ${blocked[stuck]}`;
+  if (reach.problem) return `can't be checked, so trusting it couldn't cover what it runs: ${reach.problem}`;
   return undefined;
 }
 
 // What `command` run from `start.folder` reaches, its scripts outside the
-// repo too, each followed from its own folder and repo (checkDigest, and the
-// commands of a patch that loads without a hash). `missing`: files it names
+// repo too, each followed from its own folder and repo (checkDigest). `missing`: files it names
 // that aren't there yet.
 function followOutside(command: string, label: string, start: FollowOptions, reads: Reads): { files: Set<string>; missing: Set<string>; resolvedBins: Set<string>; problem?: string; writeProblem?: string; usedCheckState?: boolean } {
   const files = new Set<string>();
@@ -1975,7 +1651,7 @@ function followOutside(command: string, label: string, start: FollowOptions, rea
     if (seen.has(key)) continue;
     seen.add(key);
     if (seen.size > MAX_HELPERS) {
-      problem ??= `${label} reaches more than ${MAX_HELPERS} scripts outside its repo, more than patch trust follows.`;
+      problem ??= `${label} reaches more than ${MAX_HELPERS} scripts outside its repo, more than Threadbear follows.`;
       break;
     }
     files.add(script);
@@ -2002,7 +1678,7 @@ function followOutside(command: string, label: string, start: FollowOptions, rea
 // hashed as well, since the follow stopped there (`problem`), though what
 // that runs in turn isn't: a thread that asks first can't approve one
 // (threadbear-mcp.ts). Programs on PATH and installed packages aren't
-// followed, as for patches. `commandOnly`: nothing but the command counts.
+// followed, as for a setup's. `commandOnly`: nothing but the command counts.
 // `writes`: it writes a file it then runs (Daybreak 153), so no approval,
 // an owner's included, can cover what will run.
 // A check no one can approve, said to whoever made it, owner included.
@@ -2015,7 +1691,7 @@ export type CheckCard = { hash?: string; folder?: string };
 const CHECK_TAG = 'threadbear-check-1';
 
 export function checkDigest(command: string, cwd: string, commandOnly = false): CheckDigest {
-  if (commandOnly) return { hash: sha256(stringify([CHECK_TAG, command, []])), files: [] };
+  if (commandOnly) return { hash: sha256(JSON.stringify([CHECK_TAG, command, []])), files: [] };
   const reads = new Reads();
   const start = { ...followOptions(cwd, reads), checkState: true };
   const followed = followOutside(command, 'the check', start, reads);
@@ -2045,16 +1721,16 @@ export function checkDigest(command: string, cwd: string, commandOnly = false): 
     .map((b): [string, string] => [name(b), isFile(b) ? (hashFileCached(b) ?? 'missing') : 'missing'])
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const huge = [...reads.tooBig][0];
-  if (huge) problem ??= `the check reaches ${huge}, over ${MAX_READ_BYTES / 1024 / 1024} MB, more than patch trust reads.`;
+  if (huge) problem ??= `the check reaches ${huge}, over ${MAX_READ_BYTES / 1024 / 1024} MB, more than Threadbear reads.`;
   // Whether it stopped, not its wording: the bytes say what changed, and a
   // reworded message shouldn't hold every such check.
   const payload = binPairs.length ? [CHECK_TAG, command, pairs, Boolean(problem), binPairs] : [CHECK_TAG, command, pairs, Boolean(problem)];
   const legacyProblemHash =
     !problem && followed.usedCheckState
-      ? sha256(stringify(binPairs.length ? [CHECK_TAG, command, pairs, true, binPairs] : [CHECK_TAG, command, pairs, true]))
+      ? sha256(JSON.stringify(binPairs.length ? [CHECK_TAG, command, pairs, true, binPairs] : [CHECK_TAG, command, pairs, true]))
       : undefined;
   return {
-    hash: sha256(stringify(payload)),
+    hash: sha256(JSON.stringify(payload)),
     ...(legacyProblemHash ? { legacyProblemHash } : {}),
     files: pairs.map(([f]) => f),
     ...(binPairs.length ? { bins: binPairs.map(([f]) => f) } : {}),
@@ -2100,8 +1776,8 @@ export function checkReach(command: string, cwd: string): { files: string[]; pro
   return { files: [...files], ...(followed.problem ? { problem: followed.problem } : {}), top: start.top };
 }
 
-// The files a shell command run in `folder` reaches, as patch trust
-// follows a patch's commands (script-trust.ts): the scripts it runs, what
+// The files a shell command run in `folder` reaches, as Threadbear
+// follows one (script-trust.ts): the scripts it runs, what
 // they import, run and source, there or not. For code-writes, which asks
 // before an edit of any of them. `problem`: something it runs that can't
 // be followed, a script that isn't there yet included, as the follow
@@ -2112,61 +1788,8 @@ export function commandFiles(command: string, folder: string): { files: string[]
   return { files: [...reach.files, ...reach.missing, ...(reach.resolvedBins ?? [])], ...(reach.problem ? { problem: reach.problem } : {}) };
 }
 
-// commandFiles, and the scripts it runs outside the folder's repo too, each
-// followed from its own folder (followOutside): what a command a patch that
-// loads without a hash builds from an absolute path reaches, which no word
-// in its text names whole (writeRunsAsCode).
-export function commandFilesOutside(command: string, folder: string): { files: string[]; problem?: string } {
-  const reads = new Reads();
-  // A patch's, so a script that starts programs is followed as before (FollowOptions.launches).
-  const { files, missing, problem } = followOutside(command, 'the command', { ...followOptions(folder, reads), launches: false }, reads);
-  return { files: [...files, ...missing], ...(problem ? { problem } : {}) };
-}
-
-// Why a command a trusted-by-hash patch's live function (`when`, `badge`,
-// `summary`, a list panel's `items`) hands `sh` mustn't run, or undefined
-// when it may. Those run by themselves, every few seconds, so they're held
-// as a hook's script is, short of the one-script rule (a live function's
-// command is worked out in code by design): followed from `folder` (the
-// one holding `.threadbear/`, where they run), it may reach only files the
-// hash covered, no script patch trust can't follow (`blocked`), and
-// nothing it can't follow itself. They ran in the thread's folder, so a
-// relative script resolved to a file in a subfolder that nothing hashed,
-// and a blocked script ran (Gautam's scan, 6 Nov).
-//
-// The command is held to the short list of shell (shell-allowlist.ts):
-// anything outside it is refused, rather than looked over for tricks it
-// knows (Mike's call, 7 Nov). The pattern follower still runs too, for the
-// files it reaches and anything it refuses: both must pass.
-export function liveCommandProblem(command: string, folder: string, files: string[], blocked: Record<string, string> = {}): string | undefined {
-  const real = realpath(folder);
-  const top = repoTop(real);
-  const label = `\`${command.length > 80 ? command.slice(0, 80) + '...' : command}\``;
-  const opts = { folder: real, top, scanJs: scriptScan, resolveImport: resolveHelper, namedPaths, checkPath: true };
-  const allowed = allowCommand(command, label, { ...opts, live: true });
-  const reach = reachOfCommand(command, label, opts);
-  const reached = [...allowed.files, ...reach.files];
-  // A file named by a string may be a picture, but one that's run isn't,
-  // whatever it's called (`node scripts/report.svg`; Muse's review, 7 Nov).
-  const missed = allowed.ran.find((f) => !files.includes(f)) ?? reached.find((f) => !files.includes(f) && !PICTURES.includes(path.extname(f).toLowerCase()));
-  if (missed) return `runs ${path.relative(real, missed)}, which patch trust didn't hash: write the command in the patch as plain text, so trusting the patch covers what it runs.`;
-  const home = os.homedir();
-  const missedBin = (reach.resolvedBins ?? []).find((b) => !isStandardRuntimeBinary(b, home) && !files.includes(b));
-  if (missedBin) return `runs ${missedBin}, a user-owned program on PATH which patch trust didn't hash: write the command in the patch as plain text so trusting the patch covers it.`;
-  const stuck = reached.find((f) => Object.hasOwn(blocked, f) && blocked[f]);
-  if (stuck) return `runs ${path.relative(real, stuck)}, and patch trust can't follow everything that runs: ${blocked[stuck]}`;
-  return allowed.problem ?? reach.problem;
-}
-
 const WINDOWS_CHECK = "On Windows, for now, a schedule's check doesn't run in a repo's folder, as it would run by itself: following what it runs there still has gaps. Give the schedule a folder outside any repo, or no check.";
 
-// JSON's own, taken as the runner starts: a patch could put its own on
-// JSON and serialize a changed file's digest as the old one (the verify-fix
-// scan of Daybreak 220). A toJSON a patch adds to Object.prototype still
-// reaches it, as JavaScript's own objects are shared (docs/protocol/trust.md).
-const stringify = JSON.stringify;
-
-// Through trusted-fs.ts's one-shot hash, which a patch can't reach into.
 function sha256(data: Buffer | string): string {
   return digestOf('sha256', data);
 }
@@ -2180,30 +1803,12 @@ function fileSha(file: string): string | undefined {
   }
 }
 
-// A file in some `.threadbear/patches/` folder with a patch's extension, or
-// a repo's `.threadbear/worktree.json`, which is trusted the same way.
-export function isPatchFile(file: string): boolean {
-  if (isWorktreeJson(file)) return true;
-  const dir = path.dirname(path.resolve(file));
-  return path.basename(dir) === 'patches' && path.basename(path.dirname(dir)) === '.threadbear' && ['.ts', '.js', '.mjs'].includes(path.extname(file));
-}
-
-// The patches in a `.threadbear` folder.
-function patchFilesIn(dot: string): string[] {
-  const patches = path.join(dot, 'patches');
-  try {
-    return fs.readdirSync(patches).map((n) => path.join(patches, n)).filter(isPatchFile);
-  } catch {
-    return [];
-  }
-}
-
 function isInside(dir: string, parent: string): boolean {
   const rel = path.relative(parent, dir);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-// The folder a patch file's trust is kept under: the one holding its
+// The folder a worktree.json's trust is kept under: the one holding its
 // `.threadbear/`, or, in a git worktree, the same place in the main checkout.
 export function folderKey(file: string): string {
   return folderKeyOfDir(folderHolding(file));
@@ -2221,28 +1826,16 @@ export function folderKeyOfDir(dir: string): string {
   return main ? path.join(realpath(main), path.relative(top, folder)) : folder;
 }
 
-// Whether a folder was made before `at` (by its birth time, where the disk
-// keeps one; taken as made before where it doesn't).
-// The `.threadbear` folder a home or Threadbear's own patch file is in, by
-// real path.
+// The `.threadbear` folder Threadbear's own worktree.json is in, by real path.
 function alwaysDir(file: string): string | undefined {
-  try {
-    const real = realpath(path.resolve(file));
-    if (isWorktreeJson(file)) {
-      const placed = patchFolderOf(file);
-      return 'dir' in placed ? placed.dir : undefined;
-    }
-    const dir = path.dirname(path.dirname(real));
-    return path.basename(dir) === '.threadbear' && spelledOnDisk(dir) && path.basename(path.dirname(real)) === 'patches' && spelledOnDisk(path.dirname(real)) && ownFolder(path.dirname(path.dirname(path.resolve(file))), dir) ? dir : undefined;
-  } catch {
-    return undefined;
-  }
+  const placed = patchFolderOf(file);
+  return 'dir' in placed ? placed.dir : undefined;
 }
 
-// Whether the `.threadbear` a patch was found through (`named`) is the
+// Whether the `.threadbear` it was found through (`named`) is the
 // folder itself (`dir`, its real path), in the folder holding it, not a
 // link to one elsewhere: a link made where none was would bring another
-// folder's patches under this one's trust, and what's checked for changes
+// folder's settings under this one's trust, and what's checked for changes
 // is what it leads to, whose files may be older than the link.
 function ownFolder(named: string, dir: string): boolean {
   try {
@@ -2265,21 +1858,20 @@ function spelledOnDisk(p: string): boolean {
   }
 }
 
-// The hash a waiting patch's card carries, and patches.trust must bring
-// back: the patch's version with what its whole `.threadbear` folder holds,
-// so a yes is to the folder as it was shown, not one another patch was
-// written into since (a sibling patch loads with it).
+// The hash a waiting one's card carries, and patches.trust must bring
+// back: its version with what its whole `.threadbear` folder holds, so a yes
+// is to the folder as it was shown.
 // None for a folder too big to see all of (folderScan): what was added
-// past what it reads wouldn't change it, so a yes could take a patch
+// past what it reads wouldn't change it, so a yes could take a file
 // written while the card was up (Gemini's review).
 function cardOf(hash: string, dir: string): string | undefined {
   const { fp, complete } = folderScan(dir);
   return complete ? digestOf('sha256', `threadbear-card-1\0${hash}\0${fp}`) : undefined;
 }
 
-const TOO_BIG = `its .threadbear folder holds more than patch trust can check (over ${MAX_ENTRIES} entries, a file over 32 MB, or one it can't read), so a card for it couldn't say what you'd be trusting. Keep only patches and their helpers in there.`;
+const TOO_BIG = `its .threadbear folder holds more than Threadbear can check (over ${MAX_ENTRIES} entries, a file over 32 MB, or one it can't read), so a card for it couldn't say what you'd be trusting. Keep only what Threadbear reads in there.`;
 
-// What a repo's waiting patch's card carries now (tests).
+// What a repo's waiting card carries now (tests).
 export function cardHash(file: string): string {
   const h = patchHash(file);
   return cardOf(h.hash, h.dir) ?? '';
@@ -2288,17 +1880,6 @@ export function cardHash(file: string): string {
 // Up to ten of a folder's entries, for a note.
 function listed(names: string[]): string {
   return `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`;
-}
-
-function madeBefore(dir: string, at: number): boolean {
-  try {
-    // A birth time later than its last change was set (heldWhy).
-    const st = fs.statSync(dir);
-    const born = st.birthtimeMs;
-    return !(born > 0) || born < at || born > st.ctimeMs + 1;
-  } catch {
-    return false;
-  }
 }
 
 // The nearest folder from `dir` up with a `.git`, when that `.git` is a
@@ -2334,7 +1915,8 @@ export function worktreeOf(dir: string): { top: string; main: string } | undefin
 // file (never a symlink, which would read some other worktree's), and the
 // path named back must be that entry: `<top>/.git`, with only the folder
 // part's symlinks resolved. Comparing the two entries' real paths took a
-// symlinked .git as the worktree it points at (Gautam's scan, 6 Nov).
+// symlinked .git as the worktree it points at (Gautam's scan, 6 Nov). None of
+// the three is looked at when it names another computer (pathNamedIn).
 export function worktreeCommonDir(top: string): string | undefined {
   try {
     const realTop = realPathSync(top);
@@ -2342,10 +1924,11 @@ export function worktreeCommonDir(top: string): string | undefined {
     if (!fs.lstatSync(dotGit).isFile()) return undefined;
     const named = gitdirLine(readHead(dotGit));
     if (!named) return undefined;
-    const gitdir = path.resolve(realTop, named);
-    const back = path.resolve(gitdir, readHead(path.join(gitdir, 'gitdir')).trim());
-    if (path.basename(back) !== '.git' || realPathSync(path.dirname(back)) !== realTop) return undefined;
-    const common = path.resolve(gitdir, readHead(path.join(gitdir, 'commondir')).trim());
+    const gitdir = pathNamedIn(realTop, named);
+    const back = gitdir && pathNamedIn(gitdir, readHead(path.join(gitdir, 'gitdir')).trim());
+    if (!back || path.basename(back) !== '.git' || realPathSync(path.dirname(back)) !== realTop) return undefined;
+    const common = pathNamedIn(gitdir, readHead(path.join(gitdir, 'commondir')).trim());
+    if (!common) return undefined;
     const name = path.relative(path.join(common, 'worktrees'), gitdir);
     if (!name || name.startsWith('..') || name.includes(path.sep)) return undefined;
     // No link in the last two parts: git goes through one, so its `../..` can

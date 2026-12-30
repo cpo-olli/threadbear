@@ -48,10 +48,58 @@ test('the example it starts from passes its own check and draws a page', { skip:
   assert.doesNotMatch(page, /<b>one/);
 });
 
+test('a section starts from a working example too, and is read in an empty folder', { skip: process.platform === 'win32' || engineProblem() }, async () => {
+  const root = fs.realpathSync(tmpDir());
+  const dir = path.join(root, 'reviews');
+  assert.equal((await run(['new', dir], { section: true })).code, 0);
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out);
+  assert.match(checked.out, /section "Review requests" \(reviews\)/);
+  assert.match(checked.out, /every 5 minutes while Threadbear is open, in no project, gh search prs --review-requested=@me/);
+  assert.match(checked.out, /in your thread list, not in a project: .*no Start to press/);
+  assert.doesNotMatch(checked.out, /waits until you press Start/);
+  // The same script, told by something that isn't GitHub.
+  const written = JSON.parse(fs.readFileSync(ui(dir), 'utf8')) as { contributions: { run: Record<string, string[]>; needs?: string[] }[] };
+  const pr = (n: number, title: string, url: string) => ({ number: n, title, url, repository: { nameWithOwner: 'acme/app' }, author: { login: 'ian' }, createdAt: '2020-01-01T00:00:00Z' });
+  written.contributions[0]!.run = { waiting: ['printf', '%s', JSON.stringify([pr(72, 'Keep the <draft>', 'https://github.com/acme/app/pull/72'), pr(9, 'Elsewhere', 'https://evil.example/9')])] };
+  delete written.contributions[0]!.needs;
+  fs.writeFileSync(ui(dir), JSON.stringify(written));
+  assert.match((await run(['check', dir])).out, /list "threadSection" in its needs/);
+  const out = path.join(root, 'page.html');
+  const shown = await run(['preview', dir], { out });
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.out, /Keep the <draft>: acme\/app #72 \u00b7 ian \(\d+d\) -> github\.com/);
+  assert.match(shown.out, /Elsewhere.* -> nowhere/);
+  assert.match(fs.readFileSync(out, 'utf8'), /Review requests \u00b7 2.*Keep the &#60;draft/s);
+  // A repo's own can't have one: none is started there, and one moved there is told.
+  const repo = path.join(root, 'repo');
+  execFileSync('git', ['init', '-q', repo]);
+  const its = path.join(repo, '.threadbear', 'plugins', 'reviews');
+  const refused = await run(['new', its], { section: true });
+  assert.deepEqual([refused.code, fs.existsSync(its)], [1, false]);
+  assert.match(refused.err, /~\/\.threadbear\/plugins\/reviews instead/);
+  assert.equal(fs.existsSync(path.join(repo, '.threadbear')), false, 'nor any of the folders on the way');
+  // However it's spelled, on a disk that doesn't mind, or whatever link leads there.
+  const other = path.join(root, 'linked');
+  execFileSync('git', ['init', '-q', other]);
+  fs.mkdirSync(path.join(other, 'tools'));
+  fs.symlinkSync('./tools', path.join(other, '.threadbear'));
+  fs.symlinkSync(path.join(other, '.threadbear'), path.join(root, 'link'));
+  const reached = [path.join(other, '.threadbear', 'plugins', 'a'), path.join(other, 'tools', 'plugins', 'a'), path.join(root, 'link', 'a'), ...(fs.existsSync(path.join(repo, '.GIT')) ? [its.replace('.threadbear', '.Threadbear')] : [])];
+  for (const at of reached) assert.deepEqual([(await run(['new', at], { section: true })).code, fs.existsSync(at)], [1, false], at);
+  assert.deepEqual([fs.readdirSync(path.join(other, 'tools')), fs.readdirSync(repo)], [[], ['.git']]);
+  // An empty folder that was there stays.
+  fs.mkdirSync(its, { recursive: true });
+  assert.deepEqual([(await run(['new', its], { section: true })).code, fs.existsSync(its)], [1, true]);
+  fs.cpSync(dir, its, { recursive: true });
+  const moved = await run(['check', its]);
+  assert.deepEqual([moved.code, /Review requests: A repo's own plugin is on only in that repo/.test(moved.out)], [1, true]);
+});
+
 test("new and check say when a plugin is where the Plugins page won't list it", { skip: process.platform === 'win32' }, async () => {
   const root = fs.realpathSync(tmpDir());
   const dir = path.join(root, 'notes', '.threadbear', 'plugins', 'p');
-  const said = /notes isn't in a git repo.*~\/\.threadbear\/plugins\/p .*"for": ".*notes"/;
+  const said = /notes isn't in a git repo.*~\/\.threadbear\/plugins\/p .*"where" with a file only .*notes has/;
   assert.match((await run(['new', dir])).out, said);
   assert.match((await run(['check', dir])).out, said);
   execFileSync('git', ['init', '-q', path.join(root, 'notes')], { stdio: 'pipe' });
@@ -95,6 +143,28 @@ test("a button's script is previewed too, and check says what an older Threadbea
   assert.equal((await run(['check', dir])).code, 0);
   assert.match((await run(['preview', dir], { in: root })).out, /^Release it \(2\): shows, read in/);
   assert.match((await run(['preview', dir], { in: root, panel: 'build' })).out, /^Build it \(2\): hidden just now/);
+});
+
+test('a panel in no thread is checked, and previewed as it will be read', { skip: process.platform === 'win32' || engineProblem() }, async () => {
+  const root = fs.realpathSync(tmpDir());
+  const dir = path.join(root, 'p');
+  await run(['new', dir]);
+  fs.writeFileSync(path.join(path.dirname(ui(dir)), 'page.json'), '{}');
+  fs.writeFileSync(path.join(path.dirname(ui(dir)), 'read.js'), 'export async function read({ run, thread }) { return { items: [{ title: `${(await run("where")).trim()} ${JSON.stringify(thread)}` }] }; }');
+  const put = (more: object, reach: object = {}) => fs.writeFileSync(ui(dir), JSON.stringify({ reach: { thread: ['title'], ...reach }, contributions: [{ id: 'tube', kind: 'panel', scope: 'app', title: 'YouTube', read: { script: 'app.mikecann.threadbear/read.js' }, ...more }] }));
+  put({ run: { where: ['pwd'] } });
+  const told = await run(['check', dir]);
+  assert.deepEqual([told.code, /YouTube: list "panel\.app" in its needs.*would make it a thread's/.test(told.out)], [1, true]);
+  put({ run: { where: ['pwd'] }, needs: ['panel.app'] });
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out);
+  assert.match(checked.out, /on the right whichever thread is open\. It is in no project/);
+  assert.doesNotMatch(checked.out, /waits until you press Start/);
+  assert.match((await run(['preview', dir], { in: root })).out, /\/plugin-empty \{\}/);
+  put({ where: { files: ['tube.mjs'] }, needs: ['panel.app'] }, { run: { where: ['pwd'] } });
+  assert.match((await run(['check', dir])).out, /for the project with tube\.mjs in it.*waits until you press Start/s);
+  const shown = await run(['preview', dir], { in: root });
+  assert.ok(shown.out.includes(`${root} {}`), shown.out + shown.err);
 });
 
 test('a preview page has nothing in it that runs', () => {

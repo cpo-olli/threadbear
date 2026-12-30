@@ -99,7 +99,7 @@ impl Page {
 pub enum Target {
     Thread(String),
     Project(String),
-    /// A patch panel: its id, the newest thread that has it from that folder
+    /// A thread's panel: its id, the newest thread that has it from that folder
     /// (whose summary has it now, badge and all), and the project its folder
     /// is in, if any, whose page has it on the rail too.
     Panel {
@@ -244,8 +244,7 @@ pub fn live_page_key(id: &str) -> String {
 }
 
 /// A panel's place, one entry per place however many threads have it there:
-/// its project, else its patch's folder, else the thread's own folder (a
-/// built-in's), with "home" for ~/.threadbear's, which every thread has.
+/// its project, else the thread's own folder.
 pub fn panel_key(panel: &Panel, thread: &ThreadSummary) -> String {
     format!("panel:{}|{}", panel_origin(panel, thread).0, panel.id)
 }
@@ -259,9 +258,6 @@ fn panel_origin(panel: &Panel, thread: &ThreadSummary) -> (String, Option<String
         .or_else(|| patch.as_ref().and_then(|p| p.project_id.clone()))
     {
         return (format!("project:{id}"), None);
-    }
-    if patch.as_ref().is_some_and(|p| p.source == "home") {
-        return ("home".into(), None);
     }
     let folder = patch
         .and_then(|p| p.folder)
@@ -322,8 +318,7 @@ impl Catalog {
                     });
                 let detail = match (origin.strip_prefix("project:"), folder.as_deref()) {
                     (Some(id), _) => project_title(id).unwrap_or_else(|| "a project".into()),
-                    (None, Some(folder)) => inbox::folder_name(folder),
-                    (None, None) => "your own patches".into(),
+                    (None, folder) => inbox::folder_name(folder.unwrap_or(&thread.cwd)),
                 };
                 let item = Item {
                     key,

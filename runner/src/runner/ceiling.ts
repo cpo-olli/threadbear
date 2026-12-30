@@ -18,14 +18,27 @@
 import type { Runner, ThreadState, Turn } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { MailReply, PermissionMode, TurnOutcome } from '../protocol.ts';
-import type { QueuedSend } from '../store.ts';
-import { above, CEILING_REFUSED, ceilingMode, higherMode, lowerMode, raises, type Authority } from '../access.ts';
-export { CEILING_REFUSED, ceilingMode, higherMode, lowerMode };
+import type { QueuedSend, ThreadRecord } from '../store.ts';
+import { above, CEILING_REFUSED, ceilingMode, lowerMode, raises, reachOf, type Authority } from '../access.ts';
+export { CEILING_REFUSED, ceilingMode, lowerMode };
 import { senderPrefix } from './nested.ts';
 import { ErrorCode, RpcError, sentByAgent } from '../protocol.ts';
 import { heldMode } from './outside.ts';
 
 export const ceilingPart = {
+  // Whether a thread works in a Sprite of its own (cloud-sprites.ts): by its
+  // folder, and by its Claude, which was started in one and is still there
+  // whatever became of the folder since.
+  inSprite(this: Runner, rec: { id?: string; cwd: string }): boolean {
+    return Boolean(this.sprites?.holds(rec.cwd) || (rec.id && this.threads.get(rec.id)?.rt.sprite));
+  },
+
+  // How far a thread's agent reaches beyond itself (access.ts, reachOf). `rec`
+  // can be another runner's word for one of its threads on this machine.
+  reach(this: Runner, rec: Pick<ThreadRecord, 'permissionMode' | 'outside' | 'cwd'> & { id?: string }): PermissionMode {
+    return reachOf(heldMode(rec), this.inSprite(rec));
+  },
+
   // Whether words with this ceiling may go to the agent of a thread with
   // access `me`: it has no more than the ceiling, or (`from`, a thread on
   // this runner that wrote them) the writer has as much as it has now, as
@@ -211,7 +224,7 @@ export const ceilingPart = {
       this.wake(st, { why, alone: true });
       this.armSnoozeTimer();
     } else {
-      st.rec.forceUnread = true;
+      this.markUnread(st.rec);
       st.rec.updatedAt = this.isoNow();
       this.markDirty(st);
     }

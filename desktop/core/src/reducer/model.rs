@@ -337,6 +337,21 @@ impl TranscriptModel {
     /// When that was a schedule's or another thread's message, what Mike says
     /// while its turn runs isn't about the card: it had gone by then.
     pub fn after_card(&self, source_seq: i64) -> AfterCard {
+        self.card_history(source_seq).0
+    }
+
+    /// Only the other turn's message, while that turn is still going,
+    /// makes a follow-up independent of the card. A tick resolving the
+    /// last ask or another send on its way also hides the card.
+    pub fn is_follow_up_to_other_turn(&self, source_seq: i64) -> bool {
+        self.pending.is_empty()
+            && self
+                .card_from(source_seq)
+                .is_some_and(|card| card.asks.is_empty() || card.resolved.len() < card.asks.len())
+            && self.card_history(source_seq) == (AfterCard::Waiting, true)
+    }
+
+    fn card_history(&self, source_seq: i64) -> (AfterCard, bool) {
         let card = self.card_from(source_seq);
         // A card carried on by later turns is as late as the last of them.
         let seq = card.map_or(source_seq, |c| c.seq);
@@ -347,7 +362,7 @@ impl TranscriptModel {
             match &row.content {
                 RowContent::User(message) if message.is_mike() => {
                     if !closed_by_other {
-                        return AfterCard::Answered;
+                        return (AfterCard::Answered, false);
                     }
                 }
                 RowContent::User(message) if after == AfterCard::Waiting => {
@@ -361,7 +376,7 @@ impl TranscriptModel {
                 _ => {}
             }
         }
-        after
+        (after, closed_by_other)
     }
 
     /// Of the answers `typed` on a card that's gone and never sent, by ask,

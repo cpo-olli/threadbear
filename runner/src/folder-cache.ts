@@ -1,8 +1,8 @@
-// What patch discovery (patches.ts) reads from disk: folder listings,
-// patch files' modified times and .env files, kept for a few seconds and
+// What looking for a folder's setup and panels (patches.ts) reads from disk:
+// folder listings, modified times and .env files, kept for a few seconds and
 // shared by every thread.
 //
-// Every thread's patches are read again every 15 seconds, walking up from
+// Every thread's folder is read again every 15 seconds, walking up from
 // its folder to home and listing each folder on the way. Mike has a couple
 // of hundred threads in a few dozen folders, so the same folders were
 // listed over and over, synchronously: on a Mac busy rendering or backing
@@ -61,7 +61,7 @@ export class FolderCache {
   // Answered from the parent's listing where there is one, so checking
   // for convex/, package.json and .threadbear/ in a folder is one listing.
   kind(p: string): EntryKind | undefined {
-    // A folder with no .threadbear has no .threadbear/patches either: no
+    // A folder with no .threadbear has no .threadbear/worktree.json either: no
     // need to try listing a folder already known not to be there.
     if (this.knownNotAFolder(path.dirname(p))) return undefined;
     const parent = this.listing(path.dirname(p));

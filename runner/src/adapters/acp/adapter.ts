@@ -2019,7 +2019,7 @@ export class AcpSession implements AgentSession {
   private exposing = new Set<string>();
   private turnWindow: (() => void) | undefined;
   // Below Full access, from the first such allow to the turn's end: what
-  // runs then runs as you and could write a patch folder
+  // runs then runs as you and could write a .threadbear folder
   // (patch-exposure.ts).
   private exposeTurn(): void {
     this.turnWindow ??= exposure().begin();
@@ -2093,7 +2093,7 @@ export class AcpSession implements AgentSession {
     // say so (Antigravity asks before every tool).
     if (kind === 'read' && p.toolCall && !mcpName && !mcpCall && this.readGoesAhead(p.toolCall, seen.paths)) return this.answer(id, options, true, callId);
     // From here an allow lets something run or write as you, outside any
-    // sandbox: a window patch trust watches until the turn ends (exposeTurn).
+    // sandbox: a window Threadbear watches until the turn ends (exposeTurn).
     this.exposing.add(String(id));
     while (this.exposing.size > 500) this.exposing.delete(this.exposing.values().next().value!);
     // Another MCP server's tool, whatever kind it says it is: never a local
@@ -2216,8 +2216,8 @@ export class AcpSession implements AgentSession {
       return out;
     };
     const edits = !external && writesFiles(kind);
-    // A patch folder (any `.threadbear`) is Full access's alone to write: a
-    // trusted repo's patches load as they are (code-writes.ts). An edit
+    // Any `.threadbear` folder is Full access's alone to write: a trusted
+    // repo's worktree setup counts as it is (code-writes.ts). An edit
     // there is refused, as is another server's tool that names one anywhere:
     // its arguments, any frame's, its locations or its diffs.
     // A network or device path counts, before anything looks it up (an

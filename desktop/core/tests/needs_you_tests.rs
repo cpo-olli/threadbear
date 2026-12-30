@@ -2081,12 +2081,32 @@ fn what_he_says_while_anothers_turn_runs_isnt_a_reply_to_the_card_it_closed() {
             said(5, "theirs", None, "How's it going?"),
         ]);
         assert_eq!(model.after_card(3), AfterCard::Waiting, "{text}");
+        assert!(model.is_follow_up_to_other_turn(3));
         model.apply(vec![needs_nothing(7, "theirs", json!([]))]);
         assert_eq!(model.after_card(3), AfterCard::Replaced, "{text}");
+        assert!(!model.is_follow_up_to_other_turn(3));
         // Once that turn's over he's seen what came of it.
         model.apply(vec![said(8, "his", None, "The blue one")]);
         assert_eq!(model.after_card(3), AfterCard::Answered, "{text}");
     }
+}
+
+#[test]
+fn resolving_the_last_ask_is_not_another_turn() {
+    let mut model = from_events(vec![needs_you(
+        3,
+        "first",
+        json!([{"action": "Which room?"}]),
+    )]);
+    model.apply(vec![event(
+        4,
+        "asks.ticked",
+        json!({"asksSeq": 3, "ticked": [], "resolved": [0]}),
+    )]);
+    assert!(model.open_card().is_none());
+    assert!(!model.is_follow_up_to_other_turn(3));
+    model.apply(vec![said(5, "later", Some("schedule"), "A check is due")]);
+    assert!(!model.is_follow_up_to_other_turn(3));
 }
 
 #[test]

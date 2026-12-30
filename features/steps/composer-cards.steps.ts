@@ -646,12 +646,42 @@ async function startTurn(world: ThreadbearWorld, start: { text: string; origin: 
   await world.until('the turn running', (d) => d.selection?.status === 'running');
 }
 
+Given('the runner holds new transcript subscriptions', async function (this: ThreadbearWorld) {
+  await this.app.do({ cmd: 'mock', method: 'holdSubscriptions', params: { hold: true } });
+});
+
+When('the runner lets transcript subscriptions through', async function (this: ThreadbearWorld) {
+  await this.app.do({ cmd: 'mock', method: 'holdSubscriptions', params: { hold: false } });
+});
+
+When('the runner wakes the thread without closing its card', async function (this: ThreadbearWorld) {
+  await startTurn(this, { text: 'The build is done.', origin: 'runner' });
+});
+
+Then('the runner received only the words {string}', async function (this: ThreadbearWorld, text: string) {
+  await this.until('the runner echoing my reply', d => d.transcript.rows.some(row => row.id.startsWith('u:') && row.text === text));
+  const out = await this.app.do({ cmd: 'mock', method: 'lastReply', params: {} });
+  assert.deepEqual(JSON.parse(out.slice(out.indexOf('{'))), { text, answers: [], images: [] });
+});
+
+Then('the changed card stops the send', async function (this: ThreadbearWorld) {
+  await this.until('the changed reply warning', (d) => d.transcript.error?.startsWith("Couldn't send while the thread was updating"));
+  const out = await this.app.do({ cmd: 'mock', method: 'lastReply', params: {} });
+  assert.deepEqual(JSON.parse(out.slice(out.indexOf('{'))), {});
+});
+
 When("a schedule's message starts a turn", async function (this: ThreadbearWorld) {
   await startTurn(this, { text: 'Check on the review.', origin: 'schedule' });
 });
 
 When('my reply from the phone starts a turn', async function (this: ThreadbearWorld) {
   await startTurn(this, { text: 'Everyone can have it.', origin: 'phone' });
+});
+
+When('that turn finishes without asking anything', async function (this: ThreadbearWorld) {
+  const { selection } = await this.app.dump();
+  await this.app.do({ cmd: 'mock', method: 'turn', params: { threadId: selection?.id, end: {} } });
+  await openThreadAtRest(this);
 });
 
 When('that turn ends asking {string}', async function (this: ThreadbearWorld, questions: string) {

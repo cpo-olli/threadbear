@@ -103,9 +103,10 @@ export const STANDARD_NOW: readonly ExperimentId[] = [];
 
 // Experiments taken out with their feature. An app from before may still
 // send its switch and runner.json may still hold its key: neither is an
-// error, and neither does anything.
+// error, and neither does anything but where one says so.
 export const REMOVED_EXPERIMENTS: readonly ExperimentId[] = [
   'coordinators', // 16 Dec 2026: project coordinators
+  'archiveShare', // 29 Dec 2026: part of Thread search now; its key still says whether this computer sends (archive-share.ts)
 ];
 
 // hello's `experiments`: the ones on here, then the ones made standard.

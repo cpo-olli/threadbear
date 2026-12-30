@@ -163,8 +163,6 @@ function readEntry(raw: unknown): Listing | undefined {
   const section = isObject(manifest.extensions) && Object.hasOwn(manifest.extensions, PLUGIN_NAMESPACE) ? manifest.extensions[PLUGIN_NAMESPACE] : undefined;
   const ui = section === undefined ? undefined : parsePluginUi(section, readOrSize);
   if (!ui || ui.problem) return undefined;
-  // That's for the repo it's in, which one from here isn't.
-  if (ui.contributions.some((c) => c.replaces)) return undefined;
   const { page } = readPluginPage(section, ui, readFile);
   const title = isObject(section) ? shownLine(section.title, 60) : undefined;
   const version = shownLine(manifest.version, 40);

@@ -222,6 +222,86 @@ Feature: Starting a thread on Cloud
     Then the cloud card says "Starting on Cloud" with ""
 
   @cloud.card @cloud-start
+  Scenario: A Codex thread signs Cloud in to Codex with a code, then goes by itself
+    Given Cloud is "ready"
+    When I send "Fix the flaky move test" on Cloud with the login "codex-main"
+    And Cloud has no Codex login for "alex@example.com"
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Sign in to Codex, Run on this Mac"
+    When the runner holds Cloud's answers
+    And I press "Sign in to Codex" on the cloud card
+    Then the cloud card is busy with "Sign in to Codex"
+    When the runner lets Cloud's answers through
+    Then the cloud card shows the code "WXYZ-12345"
+    And the cloud card mentions "signed in there as alex@example.com"
+    When I press "Copy code and open ChatGPT" on the cloud card
+    Then the browser is sent to "https://auth.openai.com/codex/device"
+    When Cloud's Codex is signed in as "alex@example.com"
+    And the waiting threads are at "starting"
+    Then the cloud card says "Starting on Cloud" with ""
+    When the waiting threads start on Cloud
+    Then the open thread is the one on Cloud, and never went blank
+    And the "model" menu has a row "[ ] GPT-6.1-Sol"
+
+  # ChatGPT says it only on its own page, so the card with the code does too.
+  @cloud.card @cloud-start
+  Scenario: With ChatGPT's setting off, the card leads to it and gives a new code
+    Given Cloud is "ready"
+    When I send "Fix the flaky move test" on Cloud with the login "codex-main"
+    And Cloud has no Codex login for "alex@example.com"
+    And I press "Sign in to Codex" on the cloud card
+    Then the cloud card shows the code "WXYZ-12345"
+    And the cloud card mentions "If the page says device code sign-in is off, turn it on in ChatGPT's security settings"
+    When I press "ChatGPT security settings" on the cloud card
+    Then the browser is sent to "https://chatgpt.com/#settings/Security"
+    When I press "New code" on the cloud card
+    Then the cloud card shows the code "QRST-67890"
+    When Cloud's Codex code runs out
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Get a new code, ChatGPT security settings, Run on this Mac"
+    And the cloud card mentions "That code ran out before it was approved."
+    When I press "Get a new code" on the cloud card
+    Then the cloud card shows the code "WXYZ-12345"
+    When the runner holds Cloud's answers
+    And I press "Cancel" on the cloud card
+    Then the cloud card is busy with "Cancel"
+    When the runner lets Cloud's answers through
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Sign in to Codex, Run on this Mac"
+
+  @cloud.card @cloud-start
+  Scenario: Cloud signed in to another ChatGPT account says whose, and can be used as it is
+    Given Cloud is "ready"
+    When I send "Fix the flaky move test" on Cloud with the login "codex-main"
+    And Cloud's Codex is signed in as "sam@work.example"
+    And Cloud has no Codex login for "alex@example.com", only "sam@work.example"
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Sign in to Codex, Use sam@work.example, Run on this Mac"
+    And the cloud card mentions "Cloud's Codex is signed in as sam@work.example."
+    When I press "Sign in to Codex" on the cloud card
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Copy code and open ChatGPT, New code, ChatGPT security settings, Cancel, Run on this Mac"
+    When I press "Cancel" on the cloud card
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Sign in to Codex, Use sam@work.example, Run on this Mac"
+    When I press "Use sam@work.example" on the cloud card
+    Then the cloud card says "Starting on Cloud" with ""
+
+  @cloud.card @cloud-start
+  Scenario: A Cloud too old to sign in to Codex says it updates by itself
+    Given Cloud is "ready"
+    When I send "Fix the flaky move test" on Cloud with the login "codex-main"
+    And Cloud has no Codex login for "alex@example.com"
+    And Cloud is too old to sign in to Codex
+    Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Try again, Run on this Mac"
+    And the cloud card mentions "It updates by itself while it's asleep"
+
+  @cloud.runs-on @cloud-start @opencode-spend
+  Scenario: A model that can't run on Cloud is said before I send
+    Given Cloud is "ready"
+    When I start a new thread
+    Then Runs on lists "[ ] Cloud"
+    When I pick "Cloud" in Runs on
+    And I pin the new thread to the login "opencode-main"
+    Then the note under the box says "OpenCode can't run on Cloud. Pick Claude or Codex, or run this here."
+    When I pin the new thread to the login "codex-main"
+    Then the note under the box says "Starts in misc on Cloud."
+
+  @cloud.card @cloud-start
   Scenario: Run on this Mac starts the thread here
     When I send "Fix the flaky move test" on Cloud
     And I press "Run on this Mac" on the cloud card
@@ -278,3 +358,79 @@ Feature: Starting a thread on Cloud
     When the cloud experiment is turned off
     And I open Settings on "runners"
     Then Settings says Cloud is "On Fly" with "Delete Cloud…"
+
+  @cloud.settings @cloud-start
+  Scenario: Settings signs Cloud in to Codex, and says whose logins it has
+    Given Cloud is "ready"
+    When I open Settings on "runners"
+    Then Settings says Cloud's Codex is "Not signed in. Sign in once for threads there to use Codex." with "Sign in to Codex"
+    When I click "Sign in to Codex" in Settings
+    Then Settings shows Cloud's Codex code "WXYZ-12345"
+    When I click "Cancel" in Settings
+    Then Settings says Cloud's Codex is "Not signed in. Sign in once for threads there to use Codex." with "Sign in to Codex"
+    When I click "Sign in to Codex" in Settings
+    Then Settings shows Cloud's Codex code "WXYZ-12345"
+    When Cloud's Codex is signed in as "alex@example.com"
+    Then Settings says Cloud's Codex is "Signed in as alex@example.com." with "Add another login"
+    When the runner will refuse Cloud with "Your backend needs updating before Cloud can sign in to Codex."
+    And I click "Add another login" in Settings
+    Then Settings' Cloud has the error "Your backend needs updating before Cloud can sign in to Codex."
+    When Cloud's Codex is signed in as "sam@work.example"
+    Then Settings says Cloud's Codex is "Signed in as alex@example.com and sam@work.example." with "Add another login"
+    And Settings' Cloud has the error "Your backend needs updating before Cloud can sign in to Codex."
+    When I click "Add another login" in Settings
+    Then Settings shows Cloud's Codex code "WXYZ-12345"
+    And Settings' Cloud has the error ""
+
+  @cloud.settings @cloud.sprites @cloud-start
+  Scenario: I let Cloud give each thread a machine, then move it next to them, and can go back
+    Given a Cloud in Singapore that can be allowed Fly's Sprites
+    When I start a new thread
+    And I pick "Cloud" in Runs on
+    Then the note under the box links to "Give each thread its own machine…"
+    When I open Settings on "runners"
+    Then Settings' Cloud has "A machine for each thread: Not allowed yet"
+    When the runner holds Cloud's answers
+    And I click "Allow…" in Settings
+    Then Cloud's buttons in Settings are waiting
+    When the runner lets Cloud's answers through
+    Then the browser is sent to "https://fly.io/app/auth/cli/mock"
+    And Settings' Cloud notes "Approve Threadbear on fly.io's page"
+    When Fly has no Sprites for Cloud
+    Then Settings' Cloud notes "Sprites isn't turned on for Personal on Fly. Its threads share one machine meanwhile."
+    When Fly gives Cloud its Sprites key
+    Then Settings' Cloud has "A machine for each thread: Allowed until"
+    And the note under the box links to nothing
+    When I click "Move to Virginia…" in Settings
+    And I click "Move Cloud" in Settings
+    Then Settings' Cloud notes "It moves to Virginia once it's asleep."
+    And the runner was asked to move Cloud to "iad"
+    When Cloud starts moving
+    Then Settings says Cloud is "Moving. A message sent now waits for it." with "Delete Cloud…, Renew…"
+    When Cloud has moved
+    Then Settings' Cloud has "Region: Virginia (iad)"
+    And Settings' Cloud has "Old disk: Singapore (sin), kept until"
+    And Settings says Cloud is "Ready" with "Delete Cloud…, Move back…, Renew…"
+
+  @cloud.settings @cloud.sprites @cloud-start
+  Scenario: Cloud that Fly has no room for back where it was can be moved from there
+    Given a Cloud in Singapore whose keys are good for a year, that Fly can't put back after a move
+    When I open Settings on "runners"
+    Then Settings says Cloud is "Can't be used just now. Fly answered 422." with "Delete Cloud…, Move to Virginia…, Renew…"
+    And Settings' Cloud notes "Fly can't put it back here yet."
+    When I click "Move to Virginia…" in Settings
+    And I click "Move Cloud" in Settings
+    Then the runner was asked to move Cloud to "iad"
+
+  @cloud.settings @cloud.sprites @cloud-start
+  Scenario: Cloud's keys running out is said a month before, and deleting it says what its threads have
+    Given a Cloud in Singapore whose keys run out in 9 days, with 2 threads on their own machines
+    When I start a new thread
+    And I pick "Cloud" in Runs on
+    Then the note under the box links to "Renew…"
+    When I press the link under the box
+    Then Settings' Cloud notes "After that a message can't wake it."
+    When I click "Delete Cloud…" in Settings
+    And I click "Delete Cloud" in Settings
+    Then the runner was asked how many machines Cloud's threads have
+    And Settings says Cloud is "Being deleted" with ""

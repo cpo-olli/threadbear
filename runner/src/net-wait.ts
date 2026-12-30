@@ -87,6 +87,9 @@ export type NetWaitMove = { state: NetWait; effects: NetWaitEffect[] };
 
 export const NET_LOST_NOTE = "Lost the connection to the API partway through that turn. This thread carries on by itself once it's back.";
 export const NET_GAVE_UP_NOTE = "Still can't reach the API, so this thread has stopped trying by itself. Send a message to carry on.";
+// The same for a thread in a Sprite, whose line may have gone at either end.
+export const SPRITE_LOST_NOTE = "This thread carries on by itself once its Sprite and Claude can be reached again.";
+export const SPRITE_GAVE_UP_NOTE = "Still can't get through to this thread's Sprite, so it has stopped trying by itself. Send a message to carry on.";
 
 export const NET_WAIT_FIELDS = ['waitingForNetwork', 'netCarryOn'] as const;
 

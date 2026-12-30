@@ -4,7 +4,7 @@
 // is one block with a fixed ceiling: QuickJS's own limit alone let a script
 // that filled memory take the process past 2 GB (22 Dec 2026).
 //
-// A script has what `ctx` gives it and nothing else. `run` and `git` are
+// A script has what `ctx` gives it and nothing else. `run`, `git` and `fetch` are
 // questions sent to the runner, which checks each against what you allowed;
 // nothing in here is trusted to have done so.
 //
@@ -22,6 +22,8 @@ const CPU_MS = 1000;
 const MAX_ASKS = 50;
 const MAX_ANSWER_CHARS = 1024 * 1024;
 const MAX_LOGS = 50;
+// A name, but for a fetch: its address, headers and up to 256 KB to send, as JSON.
+const MAX_ARG_CHARS = { fetch: 1024 * 1024 };
 
 // Computing, not time passed: a busy computer mustn't fail a plugin that does
 // little. Milliseconds this process has used.
@@ -40,6 +42,12 @@ const START = `(read, ask, print, text) => {
   globalThis.console = Object.freeze({ log: (...a) => print(a.map((x) => typeof x === 'string' ? x : string(x)).join(' ')) });
   ctx.run = (name) => ask('run', String(name)).then(parse);
   ctx.git = (question) => ask('git', String(question)).then(parse);
+  ctx.fetch = async (address, options) => {
+    // Its error is by what it's called, as a script can only tell them apart by that.
+    const { status, url, headers, body, signedOut } = parse(await ask('fetch', string([String(address), options ?? {}])));
+    if (signedOut !== undefined) throw Object.assign(new Error(signedOut), { name: 'NotSignedIn' });
+    return { status, ok: status >= 200 && status < 300, url, headers: { get: (name) => headers[String(name).toLowerCase()] ?? null }, text: async () => body, json: async () => parse(body) };
+  };
   return (async () => string(await read(ctx)) ?? 'null')();
 }`;
 
@@ -145,9 +153,9 @@ class Read {
       const promise = vm.newPromise();
       const n = ++this.asks;
       const what = this.text(kind, 20);
-      const name = this.text(arg, 200);
+      const name = this.text(arg, MAX_ARG_CHARS[what] ?? 200);
       if (n > MAX_ASKS || what === undefined || name === undefined) {
-        promise.reject(vm.newError(n > MAX_ASKS ? `asked for over ${MAX_ASKS} things` : "that isn't the name of anything"));
+        promise.reject(vm.newError(n > MAX_ASKS ? `asked for over ${MAX_ASKS} things` : what === 'fetch' ? "that's too much to send" : "that isn't the name of anything"));
         return promise.handle;
       }
       this.waiting.set(n, promise);

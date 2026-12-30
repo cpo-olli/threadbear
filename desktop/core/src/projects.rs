@@ -10,7 +10,7 @@
 // The sections borrow the projects and threads they're built from rather than
 // copying them: the sidebar builds them on every draw, and Mike has over a
 // thousand archived threads.
-use crate::highlights::{text::address, Panel, PatchInfo};
+use crate::highlights::{plugin_name, text::address, Panel, PatchInfo};
 use crate::inbox::{folder_name, parse_ms, Project as Membership, ThreadSummary};
 use crate::sidebar::{relative_short, RowLook, RowStatus};
 use chrono::{DateTime, Datelike, TimeZone};
@@ -110,7 +110,7 @@ impl Link {
 pub struct Project {
     pub id: String,
     pub title: String,
-    /// Absolute paths, in the order patches load from them.
+    /// Absolute paths, in the order their panels are read.
     pub folders: Vec<String>,
     pub goals: String,
     pub state: String,
@@ -981,10 +981,9 @@ pub fn is_inside(path: &str, folder: &str) -> bool {
     p == f || p.starts_with(&if f.ends_with('/') { f } else { format!("{f}/") })
 }
 
-/// What a thread has from the project (`ProjectPane.patches`): patches
-/// tagged with it, and the thread's own ones from inside one of its folders,
-/// which the runner doesn't tag. Home patches go everywhere, so they aren't
-/// the project's.
+/// What a thread has from the project: the ones of its `patches` (a repo's
+/// setup, Claude Code settings, a built-in) tagged with it, and the thread's
+/// own from inside one of its folders, which the runner doesn't tag.
 pub fn project_patches(project: &Project, thread: &ThreadSummary) -> Vec<PatchInfo> {
     thread
         .patches()
@@ -992,9 +991,6 @@ pub fn project_patches(project: &Project, thread: &ThreadSummary) -> Vec<PatchIn
         .filter(|patch| {
             if let Some(id) = &patch.project_id {
                 return *id == project.id;
-            }
-            if patch.source == "home" {
-                return false;
             }
             // A built-in from the thread's own folder says no folder.
             let from = patch
@@ -1007,19 +1003,22 @@ pub fn project_patches(project: &Project, thread: &ThreadSummary) -> Vec<PatchIn
         .collect()
 }
 
-/// The panels those patches give (`ProjectPane.panels`).
+/// The panels those give (`ProjectPane.panels`), and the ones plugins give a
+/// thread that runs in one of its folders, which `patches` doesn't list.
 pub fn project_panels(project: &Project, thread: &ThreadSummary) -> Vec<Panel> {
     let own: HashSet<String> = project_patches(project, thread)
         .into_iter()
         .filter(|p| p.project_id.is_none())
         .map(|p| p.id)
         .collect();
+    let runs_here = project.folders.iter().any(|f| is_inside(&thread.cwd, f));
     thread
         .panels()
         .into_iter()
         .filter(|p| {
             p.project_id.as_deref() == Some(project.id.as_str())
-                || (p.project_id.is_none() && own.contains(&p.patch))
+                || (p.project_id.is_none()
+                    && (own.contains(&p.patch) || (runs_here && plugin_name(&p.patch).is_some())))
         })
         .collect()
 }
@@ -1045,34 +1044,13 @@ pub fn stand_in<'a>(
         if best.is_some_and(|b| !better(thread, b)) {
             continue;
         }
-        if project_patches(project, thread).is_empty() {
+        if project_patches(project, thread).is_empty() && project_panels(project, thread).is_empty()
+        {
             continue;
         }
         best = Some(thread);
     }
     best
-}
-
-/// The project's patches across its threads, each once by id and folder,
-/// with the thread each came from (`PatchGroups.patches(of:in:)`).
-pub fn patches_across<'a>(
-    project: &Project,
-    threads: &[&'a ThreadSummary],
-) -> Vec<(PatchInfo, &'a ThreadSummary)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for thread in threads {
-        for patch in project_patches(project, thread) {
-            if seen.insert(format!(
-                "{}|{}",
-                patch.id,
-                patch.folder.as_deref().unwrap_or("")
-            )) {
-                out.push((patch, *thread));
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1587,11 +1565,11 @@ mod tests {
         };
         let mut misc = in_w("misc", "/misc", 10.);
         misc.patches = Some(vec![
-            json!({ "id": "checks", "source": "project", "file": "/misc/.threadbear/patches/checks.ts" }),
+            json!({ "id": "claude-settings", "source": "claude", "file": "/misc/.claude/settings.json" }),
             json!({ "id": "walkies:convex", "source": "builtin", "folder": "/walkies", "projectId": "p_w" }),
         ]);
         misc.panels = Some(vec![
-            json!({ "id": "worktrees", "title": "Worktrees", "kind": "list", "patch": "checks" }),
+            json!({ "id": "worktrees", "title": "Worktrees", "kind": "list", "patch": "plugin:checks" }),
             json!({ "id": "walkies:convex", "title": "Convex", "kind": "url", "patch": "walkies:convex", "projectId": "p_w" }),
         ]);
         let mut inside = in_w("inside", "/walkies-threads/x", 1.);
@@ -1619,20 +1597,21 @@ mod tests {
             ["walkies:convex"]
         );
         assert_eq!(
-            stand_in(&project, &[newer.clone(), away.clone()]).map(|t| t.id.as_str()),
+            stand_in(&project, &[newer.clone(), away]).map(|t| t.id.as_str()),
             Some("away"),
             "an archived thread when no open one has any"
         );
         assert!(stand_in(&project, &[newer]).is_none());
+        let mut plugged = in_w("plugged", "/walkies/app", 5.);
+        plugged.panels = misc.panels.map(|p| p[..1].to_vec());
+        let threads = [plugged];
+        let pane = stand_in(&project, &threads).unwrap();
+        assert_eq!(
+            project_panels(&project, pane)[0].title,
+            "Worktrees",
+            "a plugin's panel, in a thread that runs in the project"
+        );
         assert!(is_inside("/walkies", "/walkies/"));
         assert!(!is_inside("/walkies2", "/walkies"));
-        let found = patches_across(&project, &[&misc, &away]);
-        assert_eq!(
-            found
-                .iter()
-                .map(|(p, t)| (p.id.as_str(), t.id.as_str()))
-                .collect::<Vec<_>>(),
-            [("walkies:convex", "misc"), ("xcode", "away")]
-        );
     }
 }

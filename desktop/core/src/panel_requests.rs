@@ -13,8 +13,9 @@ use std::collections::HashSet;
 pub struct PanelRequest {
     #[serde(default, deserialize_with = "crate::wire::id")]
     pub id: String,
-    /// "highlights", "browser", "patches", "usage", "updates", "connectors",
-    /// or one of the thread's panels' ids.
+    /// "highlights", "browser", "patches" (Setup and hooks), "usage",
+    /// "updates", "connectors", one of the thread's panels' ids, or a
+    /// plugin's that's in no thread.
     #[serde(default, deserialize_with = "crate::wire::field")]
     pub panel: String,
     #[serde(default, deserialize_with = "crate::wire::field")]
@@ -36,8 +37,10 @@ pub struct PanelRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RequestedPanel {
     /// One of the thread's pane sections, by the dock's id: Highlights,
-    /// Patches or one of its own panels.
+    /// Setup and hooks or one of its own panels.
     Section(String),
+    /// A plugin's that's in no thread, by its key (app_panels.rs).
+    AppWide(String),
     Usage,
     Updates,
     Connectors,
@@ -54,18 +57,18 @@ pub enum RequestedPlace {
 
 /// The dock's ids for the pane sections a request can name.
 pub const HIGHLIGHTS: &str = "threadbear.highlights";
-pub const PATCHES: &str = "threadbear.patches";
+/// Setup and hooks. Its id is from when it was Patches: people's saved
+/// layouts have it.
+pub const SETUP_HOOKS: &str = "threadbear.patches";
 
 /// The panel a request names, or None when the thread hasn't got it (a
-/// patch can go between the request and the look).
+/// panel can go between the request and the look).
 pub fn panel(request: &PanelRequest, thread: &ThreadSummary) -> Option<RequestedPanel> {
     match request.panel.as_str() {
         "highlights" => Some(RequestedPanel::Section(HIGHLIGHTS.to_owned())),
         "patches" => thread
-            .patches
-            .as_ref()
-            .is_some_and(|p| !p.is_empty())
-            .then(|| RequestedPanel::Section(PATCHES.to_owned())),
+            .has_setup_or_hooks()
+            .then(|| RequestedPanel::Section(SETUP_HOOKS.to_owned())),
         "usage" => Some(RequestedPanel::Usage),
         "updates" => Some(RequestedPanel::Updates),
         "connectors" => Some(RequestedPanel::Connectors),
@@ -127,8 +130,11 @@ impl Gate {
         &mut self,
         request: &PanelRequest,
         thread: &ThreadSummary,
+        app_wide: impl Fn(&str) -> bool,
     ) -> Option<RequestedPanel> {
-        let found = panel(request, thread);
+        let found = panel(request, thread).or_else(|| {
+            app_wide(&request.panel).then(|| RequestedPanel::AppWide(request.panel.clone()))
+        });
         if found.is_none() {
             self.release(&request.id);
         }
@@ -171,7 +177,22 @@ mod tests {
             None,
             "a panel the thread hasn't got"
         );
-        assert_eq!(panel(&request("patches", None), &t), None, "no patches");
+        let with = |patch: serde_json::Value| thread(json!({ "patches": [patch] }));
+        assert_eq!(
+            panel(
+                &request("patches", None),
+                &with(json!({ "id": "convex", "source": "builtin" }))
+            ),
+            None,
+            "a built-in alone gives no Setup and hooks"
+        );
+        assert_eq!(
+            panel(
+                &request("patches", None),
+                &with(json!({ "id": "claude-settings", "source": "claude" }))
+            ),
+            Some(RequestedPanel::Section(SETUP_HOOKS.into()))
+        );
         assert_eq!(
             panel(&request("usage", None), &t),
             Some(RequestedPanel::Usage)
@@ -227,7 +248,7 @@ mod tests {
         let early = thread(json!({ "panelRequest": request }));
         let mut gate = Gate::default();
         let taken = gate.take(Some(&early), true).expect("taken");
-        assert_eq!(gate.panel_or_release(&taken, &early), None);
+        assert_eq!(gate.panel_or_release(&taken, &early, |_| false), None);
         let later = thread(json!({
             "panelRequest": request,
             "panels": [{ "id": "youtube.youtube@d1fa0393", "title": "YouTube", "from": "/yt" }],
@@ -236,9 +257,22 @@ mod tests {
             .take(Some(&later), true)
             .expect("handed back, so the next summary shows it");
         assert_eq!(
-            gate.panel_or_release(&taken, &later),
+            gate.panel_or_release(&taken, &later, |_| false),
             Some(RequestedPanel::Section("youtube.youtube@d1fa0393".into()))
         );
         assert!(gate.take(Some(&later), true).is_none(), "shown once");
+    }
+
+    #[test]
+    fn a_plugins_panel_in_no_thread_is_shown_from_any() {
+        let request = json!({ "id": "r3", "panel": "plugin.stats.tube", "title": "YouTube comments", "at": "2026-12-29T07:23:00Z" });
+        let t = thread(json!({ "panelRequest": request }));
+        let mut gate = Gate::default();
+        let taken = gate.take(Some(&t), true).expect("taken");
+        let wide = |id: &str| id == "plugin.stats.tube";
+        assert_eq!(
+            gate.panel_or_release(&taken, &t, wide),
+            Some(RequestedPanel::AppWide("plugin.stats.tube".into()))
+        );
     }
 }

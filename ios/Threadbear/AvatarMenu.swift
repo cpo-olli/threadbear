@@ -14,13 +14,12 @@ enum PictureChange {
 /// Your picture at the left of the Inbox's search, and the menu under it, with
 /// Settings in it (Mike picked A, review 4ce02350, 28 Dec 2026).
 struct AvatarMenu: View {
-    /// The pages it opens. The Inbox pushes them (its one destination).
-    enum Page { case settings, runnerOrder }
+    /// What it opens, all by the Inbox: the pages by its one destination, and
+    /// the photos from there too, as this goes while a Duo's being folded.
+    enum Page { case settings, runnerOrder, picture }
 
     @Environment(AppModel.self) private var model
     let open: (Page) -> Void
-    @State private var choosing = false
-    @State private var chosen: PhotosPickerItem?
 
     static let size: CGFloat = 48
 
@@ -39,7 +38,7 @@ struct AvatarMenu: View {
             }
             if model.canChangePicture {
                 Section {
-                    Button("Change picture", systemImage: "person.crop.circle") { choosing = true }
+                    Button("Change picture", systemImage: "person.crop.circle") { open(.picture) }
                     if model.profile.picture != nil {
                         Button("Remove picture", systemImage: "trash", role: .destructive) { model.removePicture() }
                     }
@@ -52,12 +51,6 @@ struct AvatarMenu: View {
         .accessibilityLabel(model.profile.name ?? "You")
         .accessibilityHint("Settings and your picture")
         .accessibilityValue(model.pictureChange.isSaving ? "Saving your picture" : "")
-        .photosPicker(isPresented: $choosing, selection: $chosen, matching: .images, preferredItemEncoding: .current)
-        .onChange(of: chosen) { _, item in
-            guard let item else { return }
-            chosen = nil
-            model.changePicture { try? await item.loadTransferable(type: Data.self) }
-        }
     }
 
     private var runners: some View {
@@ -86,6 +79,23 @@ struct AvatarMenu: View {
         case 1: "\(online[0].name) online"
         default: "\(online.count) online"
         }
+    }
+}
+
+/// Your photos, to choose your picture from.
+struct PicturePicker: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var choosing: Bool
+    @State private var chosen: PhotosPickerItem?
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $choosing, selection: $chosen, matching: .images, preferredItemEncoding: .current)
+            .onChange(of: chosen) { _, item in
+                guard let item else { return }
+                chosen = nil
+                model.changePicture { try? await item.loadTransferable(type: Data.self) }
+            }
     }
 }
 
@@ -149,8 +159,12 @@ extension PhoneProfile {
 }
 
 extension AppModel {
-    /// Not in the demo, which has nowhere to keep one.
-    var canChangePicture: Bool { !isFake && connected && (apiVersion ?? 0) >= BackendCompatibility.profileAPIVersion }
+    /// Not in the demo, which has nowhere to keep one, but with
+    /// `-ThreadbearChangePicture`, to see one being chosen.
+    var canChangePicture: Bool {
+        guard !isFake else { return ProcessInfo.processInfo.arguments.contains("-ThreadbearChangePicture") }
+        return connected && (apiVersion ?? 0) >= BackendCompatibility.profileAPIVersion
+    }
 
     func receiveProfile(_ heard: PhoneProfile) {
         if profile != heard { profile = heard }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
 import { PATIENCE_MS, patiently, unlessStarved } from '../helpers/patience.ts';
+import { pluginsFor } from '../helpers/plugins.ts';
 import { asAgent, backgroundPid, inBackground, jobPriority, TASKPOLICY, unwrapped } from '../../src/background.ts';
 import { AcpProcess } from '../../src/adapters/acp/connection.ts';
 import { ACP_AGENTS } from '../../src/adapters/acp/agents.ts';
@@ -190,15 +191,14 @@ test('land: the check runs niced by default', async (t) => {
   assert.equal(got, Math.min(own + 10, process.platform === 'darwin' ? 20 : 19));
 });
 
-inTheBackground('runner: a turn hook runs at background priority unless the runner is told otherwise', noTaskpolicy, async (t) => {
+inTheBackground("runner: a plugin's check after a turn runs at background priority unless the runner is told otherwise", noTaskpolicy, async (t) => {
   t.after(withPriority('background'));
   const pri = async (backgroundJobs: boolean): Promise<string | undefined> => {
-    const root = tmpDir();
-    const project = path.join(root, 'app');
-    fs.mkdirSync(path.join(project, '.git'), { recursive: true });
-    fs.mkdirSync(path.join(project, '.threadbear', 'patches'), { recursive: true });
-    fs.writeFileSync(path.join(project, '.threadbear', 'patches', 'hooks.ts'), `export default { hooks: [{ title: "Pri", on: "turn.end", run: "${PRI}", tell: "never" }] };\n`);
-    const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: PATIENCE_MS, backgroundJobs });
+    const project = fs.realpathSync(tmpDir());
+    fs.writeFileSync(path.join(project, 'pri.sh'), `${PRI}\n`);
+    const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: PATIENCE_MS, backgroundJobs });
+    const plugins = pluginsFor(h);
+    plugins.start(plugins.turnOn('pri', { contributions: [{ id: 'pri', kind: 'afterTurn', title: 'Pri', run: ['sh', 'pri.sh'], tell: 'never' }] }), project);
     const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: project });
     await new Promise((r) => setImmediate(r));
     await h.runner.patchesIdle();

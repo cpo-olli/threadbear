@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { pathNamedIn } from './platform.ts';
 import { CLAIMED, git, listCheckouts, MAIN, MAX_SPARES, readPlainFile, realpath, removeWorktree, SPARE } from './worktrees.ts';
 import { LANDING_MARKER, readSlots, type SlotClaim } from './slot.ts';
 import { BORROW_FILE, BORROW_PREFIX, parseBorrower, type Borrower } from './borrow-marks.ts';
@@ -399,7 +400,8 @@ function checkoutItself(dir: string, admin: string): string | undefined {
   const real = realpath(dir);
   if (real !== path.join(realpath(path.dirname(dir)), path.basename(dir))) return undefined;
   const named = readPlainFile(path.join(real, '.git'), 8192)?.split('\n').find((l) => l.startsWith('gitdir:'))?.slice('gitdir:'.length).trim();
-  return named && realpath(path.resolve(real, named)) === realpath(admin) ? real : undefined;
+  const gitDir = named && pathNamedIn(real, named);
+  return gitDir && realpath(gitDir) === realpath(admin) ? real : undefined;
 }
 
 // Everything at `ref` is on main: as an ancestor, or by patch, as

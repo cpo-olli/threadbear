@@ -30,10 +30,10 @@ source location identifies the field, and each location and type is reported
 once per app session, so rendering cannot flood the log. The installed app
 routes diagnostics to its normal rotating desktop log.
 
-Account providers and patch trust metadata remain strict: the Trust prompt
-requires complete disclosures, a known source, a file and a hash. Sign-in is
-unavailable for a secondary Claude login or any Codex login without its
-configuration folder, or a provider with no sign-in command. A missing account
+Account providers and what a folder's setup and hooks need trust for
+remain strict: the Trust prompt requires complete disclosures, a known
+source, a file and a hash. Sign-in is unavailable for a secondary Claude login or
+any Codex login without its configuration folder, or a provider with no sign-in command. A missing account
 never selects a fallback account or guesses its credential folder. Readable
 archive rows still stop their shells in a
 partial list; missing rows need a complete list or an explicit deletion.

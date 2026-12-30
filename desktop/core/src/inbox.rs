@@ -243,8 +243,9 @@ pub struct ThreadSummary {
     pub last_seq: u64,
     #[serde(default, deserialize_with = "crate::wire::uint")]
     pub last_seen_seq: u64,
-    /// The rail's panel buttons (`ThreadSummary.panels`) and Patches, as they
-    /// came: the window shell draws a button for each. Kept as they came and
+    /// The rail's panel buttons (`ThreadSummary.panels`), the action chips,
+    /// and `patches` (a repo's setup, its Claude Code settings and the
+    /// built-ins: docs/protocol/trust.md), as they came. Kept as they came and
     /// decoded leniently on demand (highlights.rs), as `background` and
     /// `subagents` are.
     #[serde(default, deserialize_with = "crate::wire::optional_list")]
@@ -253,8 +254,6 @@ pub struct ThreadSummary {
     pub actions: Option<Vec<Value>>,
     #[serde(default, deserialize_with = "crate::wire::optional_list")]
     pub patches: Option<Vec<Value>>,
-    #[serde(default, deserialize_with = "crate::wire::optional_list")]
-    pub hooks: Option<Vec<Value>>,
     /// Moves when a pin, a removal or a brief changes what `threads.highlights`
     /// would answer, without a new event.
     #[serde(default, deserialize_with = "crate::wire::field")]
@@ -780,7 +779,7 @@ impl ThreadSummary {
             .filter_map(|v| crate::wire::read(v.clone()))
             .collect()
     }
-    /// The patches that apply to it, read leniently.
+    /// Its `patches`, read leniently.
     pub fn patches(&self) -> Vec<crate::highlights::PatchInfo> {
         self.patches
             .iter()
@@ -788,12 +787,21 @@ impl ThreadSummary {
             .filter_map(|v| crate::wire::read(v.clone()))
             .collect()
     }
-    pub fn hooks(&self) -> Vec<crate::highlights::HookInfo> {
-        self.hooks
+    /// What Setup and hooks lists: its repo's setup for new threads and its
+    /// folder's Claude Code settings, never a built-in.
+    pub fn setup_and_hooks(&self) -> Vec<crate::highlights::PatchInfo> {
+        self.patches()
+            .into_iter()
+            .filter(crate::highlights::PatchInfo::is_setup_or_hooks)
+            .collect()
+    }
+    /// Whether it has anything for Setup and hooks, which is there only then.
+    pub fn has_setup_or_hooks(&self) -> bool {
+        self.patches
             .iter()
             .flatten()
             .filter_map(|v| crate::wire::read(v.clone()))
-            .collect()
+            .any(|p: crate::highlights::PatchInfo| p.is_setup_or_hooks())
     }
     /// A thread on another runner, shown here (`isRemote`).
     pub fn is_remote(&self) -> bool {

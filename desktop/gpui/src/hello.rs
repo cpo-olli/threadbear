@@ -6,8 +6,7 @@
 //
 //   Your agents      the logins the runner found (`hello`/`accounts.updated`),
 //                    Sign in… as the Usage panel's (header.rs), and another
-//                    Claude login made the way the guide says: a claude-N
-//                    folder in the runner's `accounts`, signed in from Terminal
+//                    Claude login as Usage's row adds one (add_login.rs)
 //   Where threads    Settings' default folder (`settings.update`), and whether
 //     start          GitHub's CLI is signed in (`gh auth status`, read once)
 //   Phone            `devices.pair`'s code, drawn as Settings draws it, and
@@ -32,7 +31,6 @@ use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _, Styled
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use threadbear_core::devices::{DeviceList, Kind, Qr};
@@ -70,13 +68,6 @@ pub(crate) fn bear(pose: Pose) -> Arc<Image> {
     all[i].clone()
 }
 
-/// Another Claude login on its way: the folder this app made for it, till
-/// its sign-in has written an address.
-struct Adding {
-    id: String,
-    dir: PathBuf,
-}
-
 #[derive(Default)]
 pub(crate) struct HelloState {
     /// The card on show; None while the cards are away.
@@ -84,7 +75,6 @@ pub(crate) struct HelloState {
     focus: Option<FocusHandle>,
     /// A login whose Sign in… opened Terminal, till it's signed in.
     signing: Option<String>,
-    adding: Option<Adding>,
     /// Asks the runner about a pending sign-in every few seconds
     /// (accounts.recheck): its own sweep is ten minutes apart.
     sign_watch: Option<Task<()>>,
@@ -192,7 +182,6 @@ impl Threadbear {
         self.hello.qr = None;
         self.hello.signing = None;
         self.hello.sign_watch = None;
-        self.hello_drop_unfinished_login();
         self.settings.saved.tour_seen = Some(true);
         self.save_settings_soon(cx);
         if new_thread {
@@ -261,7 +250,6 @@ impl Threadbear {
                 let waiting = this
                     .update(cx, |this, _| {
                         this.hello.signing.as_deref() == Some(id.as_str())
-                            || this.hello.adding.as_ref().is_some_and(|a| a.id == id)
                     })
                     .unwrap_or(false);
                 if !waiting {
@@ -293,63 +281,11 @@ impl Threadbear {
         }));
     }
 
-    /// Another Claude login: a claude-N folder in the runner's `accounts`
-    /// (how the guide says to add one), and Terminal on its sign-in.
-    fn hello_add_login(&mut self, cx: &mut Context<Self>) {
-        if self.hello.adding.is_some() {
-            return;
-        }
-        let id = rules::next_login_id(&self.logins.accounts);
-        let dir = threadbear_client::config::RunnerConfig::from_env()
-            .home
-            .join("accounts")
-            .join(&id);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.error_message = Some(format!("Couldn't make a folder for another login: {e}"));
-            cx.notify();
-            return;
-        }
-        self.sign_in_for_a_year(
-            SignInAccount {
-                id: id.clone(),
-                provider: "claude".into(),
-                title: "another Claude login".into(),
-                config_dir: dir.to_string_lossy().into_owned(),
-            },
-            cx,
-        );
-        self.hello.adding = Some(Adding {
-            id: id.clone(),
-            dir,
-        });
-        self.hello_watch_sign_in(id, cx);
-        cx.notify();
-    }
-
     /// A login that's signed in now (it has an address): no more spinning.
     fn hello_signed_in(&self, id: &str) -> bool {
         self.logins
             .account(id)
             .is_some_and(|a| a.email.as_deref().is_some_and(|e| !e.is_empty()) && !a.signed_out)
-    }
-
-    /// The folder for another login that was never signed in to goes again,
-    /// so it doesn't sit in the pools as a login that can't run anything.
-    /// Only the one this app made, and only while it's still without one.
-    fn hello_drop_unfinished_login(&mut self) {
-        let Some(adding) = self.hello.adding.take() else {
-            return;
-        };
-        if self.hello_signed_in(&adding.id) || adding.dir.join(".claude.json").exists() {
-            return;
-        }
-        if adding
-            .dir
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with("claude-"))
-        {
-            let _ = std::fs::remove_dir_all(&adding.dir);
-        }
     }
 
     // Where threads start.
@@ -744,17 +680,9 @@ impl Threadbear {
         }) {
             self.hello.signing = None;
         }
-        if self
-            .hello
-            .adding
-            .as_ref()
-            .is_some_and(|a| self.hello_signed_in(&a.id))
-        {
-            self.hello.adding = None;
-        }
-        let adding = self.hello.adding.as_ref().map(|a| a.id.clone());
+        let adding = self.is_adding_login();
         let mut list: Vec<AnyElement> = vec![];
-        for row in rows.iter().filter(|r| Some(&r.id) != adding.as_ref()) {
+        for row in &rows {
             let right: Option<AnyElement> = match row.state {
                 AgentState::Ready => None,
                 AgentState::PlanEnded => None,
@@ -825,12 +753,13 @@ impl Threadbear {
         }
         // Another Claude login, for a second subscription: the pool moves a
         // thread to it when the first runs low.
-        if all
-            .iter()
-            .any(|r| r.provider == "claude" && r.state == AgentState::Ready)
-            || adding.is_some()
+        if self.can_add_login()
+            && (adding
+                || all
+                    .iter()
+                    .any(|r| r.provider == "claude" && r.state == AgentState::Ready))
         {
-            let busy = adding.is_some();
+            let busy = adding;
             let button = PushButton::new(
                 "hello-add-login",
                 if busy { "Waiting" } else { "Add" },
@@ -844,7 +773,7 @@ impl Threadbear {
             .render(cx, {
                 let app = cx.entity().downgrade();
                 move |_, _, cx| {
-                    app.update(cx, |this, cx| this.hello_add_login(cx)).ok();
+                    app.update(cx, |this, cx| this.add_login(cx)).ok();
                 }
             });
             let detail = if busy {
@@ -1181,7 +1110,7 @@ impl Threadbear {
             "cards": cards.iter().map(|c| c.name()).collect::<Vec<_>>(),
             "agents": rules::agent_rows(&self.logins.accounts).iter().map(|r| json!({ "id": r.id, "name": r.name, "detail": r.detail, "ready": r.state == AgentState::Ready })).collect::<Vec<_>>(),
             "signing": self.hello.signing,
-            "adding": self.hello.adding.as_ref().map(|a| a.id.clone()),
+            "adding": self.is_adding_login(),
             "gh": self.hello.gh,
             "code": self.hello.qr.is_some(),
             "paired": self.hello_new_phone(),

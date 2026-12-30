@@ -42,6 +42,18 @@ Feature: Task activity inside a thread
     And the thread has 0 task controls named "Show Everything for this task"
 
   @projects.tasks @task-workspace
+  Scenario: The turn label leaves room for the task in a narrow side panel
+    When the window is 900 by 480 points
+    And I open the thread "Compare SQLite and plain files for the runner"
+    Then the thread has 1 task control named "Open #6 Compare SQLite and plain files · Backlog"
+    And I press the control "Open #6 Compare SQLite and plain files · Backlog"
+    Then the complete button sits within 100 points below the task close button
+    When I comment "Keep the files" then "readable" on a new line in the task drawer, posting with Return
+    Then the comparison task has one comment from me saying "Keep the files" then "readable" on a new line
+    When I press the control "Show 4 changes"
+    Then the task drawer has 5 timeline entries linking to their thread
+
+  @projects.tasks @task-workspace
   Scenario: A task named in a reply is a pill in its words, and a pull request's number is not
     When I open the thread "Compare SQLite and plain files for the runner"
     And I send "Carry on with #6, not PR #6"

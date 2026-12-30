@@ -237,7 +237,7 @@ export class ThreadIndex {
   private removed = new Set<string>();
   private full = true;
   private timer?: TimerHandle;
-  private flushing = false;
+  private going?: Promise<void>; // the write under way
   private flushFails = 0;
   private unlisten?: () => void;
   private unsubscribe?: () => void;
@@ -670,7 +670,7 @@ export class ThreadIndex {
   async flushAll(timeoutMs = 60_000): Promise<void> {
     if (!this.running) throw new Error("The sidebar index hasn't started, so the thread's row can't be written.");
     const end = Date.now() + timeoutMs;
-    while (this.flushing) {
+    while (this.going) {
       if (Date.now() > end) throw new Error("The sidebar index was still writing, so the thread's row didn't go up.");
       await new Promise((r) => setTimeout(r, 20));
     }
@@ -682,10 +682,29 @@ export class ThreadIndex {
     if (this.flushFails !== fails || this.dirty.size || this.removed.size || this.full) throw new Error("The thread's row in the sidebar index didn't go up.");
   }
 
-  private async flush(): Promise<void> {
-    if (!this.running || this.flushing) return;
+  /** A thread's row as it is now, written before this answers, with no earlier write still on its way. Throws if it couldn't be; false if the backend left it out. */
+  async writeNow(read: () => ThreadSummary): Promise<boolean> {
+    while (this.going) await this.going;
+    if (!this.running) throw new Error("The sidebar index hasn't started, so the thread's row can't be written.");
+    const t = read();
+    this.mark(t);
+    if (!this.dirty.has(t.id)) return this.sent.has(t.id);
+    const fails = this.flushFails;
+    await this.flush();
+    if (this.flushFails !== fails) throw new Error("The thread's row in the sidebar index didn't go up.");
+    return this.sent.has(t.id);
+  }
+
+  private flush(): Promise<void> {
+    this.going ??= this.write().finally(() => {
+      this.going = undefined;
+    });
+    return this.going;
+  }
+
+  private async write(): Promise<void> {
+    if (!this.running) return;
     if (!this.dirty.size && !this.removed.size && !this.full) return;
-    this.flushing = true;
     const rows = [...this.dirty.values()];
     this.removing = [...this.removed];
     const full = this.full;
@@ -699,14 +718,20 @@ export class ThreadIndex {
       for (let i = 0; i < total; i += BATCH) {
         const batch = rows.slice(i, i + BATCH);
         const last = i + BATCH >= total;
-        await this.deps.post('mutation', 'sync:setThreadIndex', {
+        const answer = await this.deps.post('mutation', 'sync:setThreadIndex', {
           key: this.deps.key,
           runnerId: this.deps.runnerId,
           rows: batch,
           removed: this.removing.slice(i, i + BATCH),
           ...(last && keep ? { keep } : {}),
         });
+        const skipped = (answer as { skipped?: string[] } | null)?.skipped ?? [];
         for (const r of batch) {
+          // Too big: the old one stays there, so it isn't what's been sent.
+          if (skipped.includes(r.threadId)) {
+            this.sent.delete(r.threadId);
+            continue;
+          }
           const k = writeKey(r, takes);
           this.schemas.set(k.sid, k.shape);
           this.sent.set(r.threadId, k.entry);
@@ -728,12 +753,10 @@ export class ThreadIndex {
       this.flushFails++;
       this.writing.clear();
       this.deps.log.warn('could not write the thread index; trying again', { error: String(e) });
-      this.flushing = false;
       this.schedule(15_000);
       return;
     }
     this.writing.clear();
-    this.flushing = false;
     if (this.dirty.size || this.removed.size) this.schedule();
   }
 

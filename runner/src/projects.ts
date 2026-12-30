@@ -7,7 +7,7 @@
 // The projects themselves are kept in projects.json in the data dir; which
 // projects a thread is in is kept on the thread's record (store.ts), so it
 // goes with the thread when it's deleted. A project is also the unit
-// patches load by: a thread gets the patches of every folder of every
+// panels and plugins come by: a thread gets those of every folder of every
 // project it's in (patches.ts).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,7 +20,6 @@ import type { ImageRef, PermissionMode, Project, ProjectIcon, ProjectLink, Proje
 import { ErrorCode, RpcError, isPermissionMode } from './protocol.ts';
 import { ceilingMode, lowerMode, raises } from './access.ts';
 import type { ThreadRecord } from './store.ts';
-import type { PatchThread } from './patches.ts';
 import type { ProjectFolder } from './patches.ts';
 import { atomicWriteFileSync, isDirectory, readJsonSync } from './fsutil.ts';
 import { expandHome } from './config.ts';
@@ -112,7 +111,7 @@ export type ProjectHost = {
   // goes in the transcript.
   editThread(threadId: string, edit: (rec: ThreadRecord) => void, say?: { note?: string }): ThreadSummary;
   // Sends these threads' summaries again (a title changed) and reads their
-  // patches again (folders changed).
+  // folders again (a project's changed).
   touchThreads(threadIds: string[]): void;
   resolveThread(idOrPrefix: string): string;
   publish(n: Notification): void;
@@ -303,19 +302,12 @@ export class Projects {
     return out.length ? out : undefined;
   }
 
-  // The thread as its patches' live functions see it (patches.ts,
-  // PatchThread): its title and the projects it's in that aren't archived.
-  patchThread(rec: ThreadRecord): PatchThread {
-    const projects: PatchThread['projects'] = [];
-    for (const m of rec.projects ?? []) {
-      const p = this.items.get(m.id);
-      if (!p || p.archived) continue;
-      projects.push({ id: p.id, title: p.title });
-    }
-    return { title: rec.title, projects };
+  // The titles of the projects it's in that aren't archived, for plugins.
+  titlesFor(rec: ThreadRecord): string[] {
+    return (rec.projects ?? []).map((m) => this.items.get(m.id)).filter((p) => p && !p.archived).map((p) => p!.title);
   }
 
-  // The folders the thread's patches load from, besides its own.
+  // The folders that give the thread panels and plugins, besides its own.
   foldersFor(rec: ThreadRecord): ProjectFolder[] {
     const out: ProjectFolder[] = [];
     for (const m of rec.projects ?? []) {
@@ -326,15 +318,7 @@ export class Projects {
     return out;
   }
 
-  // The folders projects.json lists, read before start(): the runner's
-  // first start with patch trust trusts what they were already running.
-  static savedFolders(home: string): string[] {
-    const saved = readJsonSync<{ projects?: Partial<ProjectRecord>[] }>(path.join(home, 'projects.json'));
-    return (saved?.projects ?? []).flatMap((p) => (Array.isArray(p?.folders) ? p.folders.filter((f): f is string => typeof f === 'string') : []));
-  }
-
-  // Every folder of every project that isn't archived, each once: where
-  // tool patches (appliesTo) are looked for, for any thread.
+  // Every folder of every project that isn't archived, each once.
   allFolders(): string[] {
     const out = new Set<string>();
     for (const p of this.items.values()) if (!p.archived) for (const folder of p.folders) out.add(folder);
@@ -498,7 +482,7 @@ export class Projects {
     next.updatedAt = now;
     this.items.set(rec.id, next);
     this.save();
-    // Its threads' summaries carry its title, and their patches its folders.
+    // Its threads' summaries carry its title, and their panels come from its folders.
     if (next.title !== rec.title || JSON.stringify(next.folders) !== JSON.stringify(rec.folders) || next.archived !== rec.archived) {
       this.mustHost().touchThreads(this.threadsIn(rec.id));
     }

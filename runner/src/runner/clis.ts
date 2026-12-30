@@ -5,6 +5,7 @@
 import type { Runner } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import { runningSession } from '../cli-session.ts';
+import { SPRITE_IDLE_MS } from '../cloud-sprites.ts';
 import type { CliStatus, Provider } from '../protocol.ts';
 import type { AgentAdapter } from '../adapters/types.ts';
 import type { BinaryReporter, CliControl, CliHooks, ThreadState } from '../runner.ts';
@@ -56,7 +57,7 @@ export const clisPart = {
     rt.idleTimer = this.clock.setTimeout(() => {
       rt.idleTimer = undefined;
       if (!rt.turn && rec.queue.length === 0 && rt.tasks.length === 0 && !rt.wakeTimer && rt.approvals.size === 0) this.releaseSession(st);
-    }, this.cfg.idleMs);
+    }, rt.sprite ? Math.min(this.cfg.idleMs, SPRITE_IDLE_MS) : this.cfg.idleMs);
   },
 
   // Ends the CLI's input so it exits; the next send resumes the session.

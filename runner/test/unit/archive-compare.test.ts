@@ -83,7 +83,7 @@ test("why Convex hasn't one: what this computer's index says of that thread at t
     assert.match(await why({ cloud: answer([], { computers: [computer(ME, o)] }), moment: async () => answer([hit(1)]) }), /older than one search got to/);
   }
   const off = ask({ cloud: answer([], { computers: [computer(ME, { off: true })] }) });
-  assert.match(line(await off.run(), 1), /off or not allowed there/);
+  assert.match(line(await off.run(), 1), /thread search is off there for this computer, or its threads aren't sent/);
   assert.deepEqual(off.moments, [], 'nothing asked for');
 });
 

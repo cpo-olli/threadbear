@@ -1,9 +1,9 @@
-// What changed in a patch since the version last trusted in its folder
-// (docs/protocol/trust.md, "Trusting a repo's patches", "What changed").
+// What changed in what a repo's worktree.json runs since the version last
+// trusted (docs/protocol/trust.md, "What changed").
 //
-// A patch whose hash moved on is asked about again, but a hash alone can't
-// say why: the patch file, a helper, a script it runs, the package.json a
-// script runs from, or only how Threadbear checks. Mike was asked most days
+// One whose hash moved on is asked about again, but a hash alone can't
+// say why: a script it runs, the package.json a script runs from, or only
+// how Threadbear checks. Mike was asked most days
 // and said yes in a second without reading (nightly retro, 20 Nov 2026), so
 // the ask stopped telling his own agent's merge from a stranger's code. So
 // each trusted version's files are kept here, by their SHA-256 and with the
@@ -21,7 +21,7 @@ import { atomicWriteFileSync } from './fsutil.ts';
 import { untrustedGit } from './safe-git.ts';
 import type { PatchChanges } from './protocol.ts';
 
-// One trusted version of a patch: when, its files (relative to the folder
+// One trusted version: when, its files (relative to the folder
 // holding `.threadbear/`, by SHA-256, null when named but missing) and the
 // repo's HEAD then.
 export type TrustedVersion = { hash: string; at: string; files: FileShas; head?: string };
@@ -29,7 +29,7 @@ export type TrustedVersion = { hash: string; at: string; files: FileShas; head?:
 export type { PatchChanges };
 type ChangedFile = NonNullable<PatchChanges['files']>[number];
 
-// Versions kept per patch: the last trusted is what a re-ask compares with.
+// Versions kept per file: the last trusted is what a re-ask compares with.
 const KEPT = 5;
 const FILE_VERSION = 1;
 // Most commits named per file, and diff lines shown per file.
@@ -42,10 +42,7 @@ const MAX_CELLS = 2_000_000;
 // A diff line longer than this is cut, and says so: never silently, as a
 // payload could sit past the cut (Gemini's review, 20 Nov 2026).
 const MAX_DIFF_LINE = 1000;
-// A described change is kept this long before git is asked again (a commit
-// can turn "not committed" into a commit without the hash moving).
-const DESCRIBE_TTL_MS = 60_000;
-// The longest a waiting patch's row waits for git to say where a change
+// The longest a waiting row waits for git to say where a change
 // came from; past it, the files are named alone and git is asked no more.
 const DESCRIBE_WAIT_MS = 5_000;
 
@@ -75,8 +72,8 @@ export function fileShas(entries: Iterable<[string, string | null]> = []): FileS
   return out;
 }
 
-// The key a patch's versions are kept under: its folder's trust key and the
-// patch's path inside its folder, so a worktree and its main checkout share
+// The key a worktree.json's versions are kept under: its folder's trust key
+// and its path inside that folder, so a worktree and its main checkout share
 // them.
 export function versionKey(folderKey: string, rel: string): string {
   return `${folderKey}\0${rel}`;
@@ -85,7 +82,6 @@ export function versionKey(folderKey: string, rel: string): string {
 export class TrustedVersions {
   private patches = new Map<string, TrustedVersion[]>();
   private mtime?: number | null;
-  private described = new Map<string, { at: number; changes: Promise<PatchChanges | undefined> }>();
   private pending = new Set<Promise<void>>();
   private file?: string;
 
@@ -133,12 +129,6 @@ export class TrustedVersions {
     }
   }
 
-  // Whether any version of this patch is on record.
-  any(key: string): boolean {
-    this.load();
-    return (this.patches.get(key)?.length ?? 0) > 0;
-  }
-
   // Keeps a trusted version, newest last, and then the repo's HEAD with it
   // once git has said (never waiting on git here: a planted FIFO in .git
   // would hold the runner). `folder`: the folder holding `.threadbear/`.
@@ -170,28 +160,6 @@ export class TrustedVersions {
     this.load();
     return this.patches.get(key)?.at(-1);
   }
-
-  // What changed from the last version trusted to `now` (the files the ask
-  // is for), in `folder` (a worktree or the main checkout: each its own),
-  // described once a minute at most.
-  describe(key: string, hash: string, now: FileShas, folder: string): Promise<PatchChanges | undefined> {
-    const last = this.last(key);
-    if (!last || last.hash === hash) return Promise.resolve(undefined);
-    const k = `${key}\0${folder}\0${hash}\0${last.hash}\0${last.at}\0${last.head ?? ''}`;
-    const hit = this.described.get(k);
-    if (hit && Date.now() - hit.at < DESCRIBE_TTL_MS) return hit.changes;
-    const names = (): PatchChanges => ({ since: last.at, files: fileList(last.files, now).map(shown) });
-    const deadline = Date.now() + DESCRIBE_WAIT_MS;
-    let timer: NodeJS.Timeout | undefined;
-    const slow = new Promise<PatchChanges>((resolve) => {
-      timer = setTimeout(() => resolve(names()), DESCRIBE_WAIT_MS + 250);
-      timer.unref?.();
-    });
-    const changes = Promise.race([describeChanges(last, now, folder, deadline).catch(names), slow]).finally(() => clearTimeout(timer));
-    this.described.set(k, { at: Date.now(), changes });
-    if (this.described.size > 200) this.described.delete(this.described.keys().next().value!);
-    return changes;
-  }
 }
 
 function fileList(was: FileShas, now: FileShas): ChangedFile[] {
@@ -205,7 +173,7 @@ function fileList(was: FileShas, now: FileShas): ChangedFile[] {
     const kind: ChangedFile['was'] = a === undefined || a === null ? 'added' : b === undefined || b === null ? 'removed' : 'changed';
     out.push({ path: p, was: kind });
   }
-  // The patch file first, then by path.
+  // What's in .threadbear first, then by path.
   return out.sort((x, y) => Number(!x.path.includes('.threadbear/')) - Number(!y.path.includes('.threadbear/')) || x.path.localeCompare(y.path));
 }
 
@@ -215,7 +183,7 @@ const REV = /^[0-9a-f]{40,64}$/;
 // symlink (git holds a link's target path, not the bytes hashed).
 function gitCanSay(folder: string, rel: string): boolean {
   if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('../')) return false;
-  // No link anywhere on the way (a linked `.threadbear/patches` too): its
+  // No link anywhere on the way (a linked `.threadbear` too): its
   // real path is the folder's real path and the same steps.
   try {
     return fs.realpathSync(path.resolve(folder, rel)) === path.join(fs.realpathSync(folder), rel);
@@ -377,12 +345,11 @@ export function lineDiff(a: string, b: string, max = MAX_DIFF_LINES): string | u
   return lines.join('\n');
 }
 
-// Why a waiting patch waits, in words for the thread's note: "package.json
+// Why a waiting worktree.json waits, in words for the thread's note: "package.json
 // changed since you trusted it (in commit 2952b9c)".
 export function waitingWhy(p: { untrusted?: 'new' | 'changed'; changes?: PatchChanges }): string {
-  if (p.untrusted !== 'changed') return "its repo's patches aren't trusted yet";
+  if (p.untrusted !== 'changed') return "you haven't trusted it yet";
   const c = p.changes;
-  if (c?.recheck) return "its folder's trust is from before Threadbear changed how it checks patches on 6 Nov, so it can't say whether this patch was trusted before or what changed";
   const files = c?.files ?? [];
   if (!files.length && c?.note) return `${plainLine(c.note, 200).replace(/^./, (x) => x.toLowerCase())}`;
   if (!files.length) return 'it changed since you trusted it';

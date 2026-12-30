@@ -52,7 +52,7 @@ test("the target's preview gives its guess and its logins, and says what would s
   assert.match(none.problems[0]!, /There's no folder/);
   assert.equal(none.accounts.length, 2);
 
-  // A worktree thread into a copy of its repo with no worktree patch: said now,
+  // A worktree thread into a copy of its repo with no worktree.json: said now,
   // not after the thread has frozen and packed.
   const repo = tmpDir('tb-preview-repo-');
   execFileSync('git', ['-C', repo, 'init', '-q']);
@@ -60,7 +60,7 @@ test("the target's preview gives its guess and its logins, and says what would s
   const wt = await t.runner.previewMove({ info: { ...base, cwd: '/Users/alex/dev/foo', origin: 'git@github.com:alex-example/foo.git', repoTop: '/Users/alex/dev/foo', subdir: '', worktree: true }, self: 'T1', cwd: repo });
   assert.equal(wt.worktree, true);
   assert.equal(wt.problems.length, 1);
-  assert.match(wt.problems[0]!, /no worktree patch/);
+  assert.match(wt.problems[0]!, /no \.threadbear\/worktree\.json/);
 });
 
 // Daybreak 142 (16 Nov 2026): a preview's id is good once, for the same

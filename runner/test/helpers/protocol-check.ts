@@ -204,7 +204,7 @@ export function checkSummary(t: Obj): string[] {
   }
   if (t.cloudStart !== undefined) {
     const c = t.cloudStart;
-    if (!(c && ['setup', 'starting', 'github', 'failed'].includes(c.step) && Object.keys(c).every((k) => ['step', 'message', 'repo'].includes(k)))) problems.push('cloudStart');
+    if (!(c && ['setup', 'starting', 'github', 'codex', 'failed'].includes(c.step) && Object.keys(c).every((k) => ['step', 'message', 'repo', 'login', 'other', 'signIn'].includes(k)))) problems.push('cloudStart');
   }
   if (t.waitingForNetwork !== undefined) {
     const w = t.waitingForNetwork;

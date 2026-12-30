@@ -1,6 +1,6 @@
 // Every picture a thread can put in front of this app without a click (a
 // transcript's tiles and inline pictures, another Mac's, the viewer, the
-// files pane, a review, a patch's picture, a project's icon) is decoded
+// files pane, a review, a panel's picture, a project's icon) is decoded
 // within one budget. A thread's pictures are its agent's, a cloned repo's or
 // another runner's word, and GPUI's own loaders decoded whatever they were
 // handed to full-size RGBA and kept every GIF frame, for as long as the app
@@ -15,7 +15,7 @@
 // picture drawn any other way is held to the same.
 //
 // What they may cost together is the books here. Pixels live only in the
-// books, never with whoever shows them (the viewer, the pane and a patch's
+// books, never with whoever shows them (the viewer, the pane and a
 // panel keep the file's bytes and draw through `bytes_source`), so the books
 // can always make room: every decode reserves what it may hold at its peak
 // before it starts and waits when the books are full; what's kept is
@@ -651,7 +651,7 @@ enum Origin {
         svg: bool,
         fit: Option<u32>,
     },
-    /// Bytes in hand (the viewer's, the pane's, a patch's); an SVG drawn
+    /// Bytes in hand (the viewer's, the pane's, a panel's); an SVG drawn
     /// only when `svg` (a file the viewer or the pane opened), so a panel
     /// or a thumbnail that changes every few seconds can't keep starting
     /// SVG drawing processes (svg_worker.rs).

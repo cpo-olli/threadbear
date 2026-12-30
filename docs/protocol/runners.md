@@ -21,16 +21,26 @@ client ignores the deadline and an older server omits it.
 An explicit create, message, reply to an approval or review, or button
 press from a user can start the machine. Agent sends and creates wait for a
 start. Reads, automatic runner selection and commands
-such as marking a thread seen are not requests for compute. A pending command
+such as marking a thread seen are not requests for compute, but the backend shows
+that kind of `update` on the thread's rows until the runner has done it, and answers `done`
+for it ([Tidying while it's asleep](../cloud-runner.md#tidying-while-its-asleep)). An
+`update` only that runner can do (`snooze: { said }` or `keepWaiting`, from a user)
+is a request for compute. A pending command
 is the reason to wake. Check it again before starting, including who sent
 it, which runner owns the thread and whether the enrolled runner key is
 still live. A command the runner has taken follows the ordinary delivery
 rules. If the backend cannot reach the machine, it can fail a still pending
 command without leaving a second copy to run later.
 
+A cloud runner that's being moved ([moving it](../cloud-runner.md#moving-it)) is given
+no command until its first heartbeat from the new machine, on the same key. Its old
+machine is deleted before the new one is made, so no other can send one (API 200).
+
 Only the enrolled runner's heartbeat can return
-`cloudIdle: { machineId: string, seconds: number }`. Older runners ignore
-that field. A matching Fly machine can exit once the entire runner has been
+`cloudIdle: { machineId: string, seconds: number, changing?: true }`. Older runners ignore
+that field. `changing` (API 199) is set while the machine is changing
+release or being moved, or what it had taken as it last stopped is still being put back in its queue. A
+short `sync:pendingCommands` then doesn't mean nothing else is waiting. A matching Fly machine can exit once the entire runner has been
 idle for the interval. It must finish active turns, hooks, commands and
 background tasks, flush changes and check for pending work. Stop accepting
 commands before yielding to shutdown. A message committed after that check
@@ -46,7 +56,12 @@ For this machine the supervisor is Fly. A clean idle exit or an operator
 stop leaves it off. A crash can be retried up to three times in five
 minutes, including when the command is already taken. On restart the runner
 uses the conversation saved on disk. Never requeue a taken command just
-because the runner disappeared. It may have acted before the crash.
+because the runner disappeared. It may have acted before the crash. An `update` that
+only tidies a thread is the exception: doing it again changes nothing, so it waits
+again as itself when the runner's first heartbeat with a new `startedAt` comes. With a
+backend of API 199 this runner sends the thread's `threads` and `threadIndex` rows after
+an `update` and before its `sync:finishCommand`, which then has `rowsSent: true`,
+or `false` if the backend left one of them out.
 
 - **The sidebar table.** With a backend of API 12, each runner keeps one
   `threadIndex` row per thread there: `threadId, title, cwd, accountId,
@@ -594,8 +609,8 @@ runner that's this one is the usual create.
   your report in your reply.]`, and the main Mac's runner keeps it in
   `far-reports.json` with its starter (a thread already there keeps its
   first starter) and a ceiling, `by`: the starter's saved mode as it asked
-  (read before the request goes), or the mode the thread was started with
-  if that's more. Taken on
+  (read before the request goes), or Ask if it was in a Sprite of its own.
+  Taken on
   this Mac, never from the backend or the other runner. A reply that
   arrives after Mike raised the starter above `by` isn't passed to its
   agent: the starter gets a `system.note` and goes to Needs you, with no
@@ -605,8 +620,11 @@ runner that's this one is the usual create.
   (`relay:remoteThread`) and newest 100 message rows
   (`relay:remoteMessages`) straight from the backend: the sidebar's list
   is only watched while an app is connected, and the relay knows a thread
-  only once that list has it. A thread quiet for half an hour is read
-  every five minutes. The turns (rows' `turn`) after the last one passed
+  only once that list has it. A thread quiet for half an hour is looked at
+  every five minutes, its row only: its message rows are read again once
+  the row's `lastActivityAt` moves, or once a quarter as long again as
+  it has been quiet has passed (six hours at most), as a reply can reach
+  the backend after its row. The turns (rows' `turn`) after the last one passed
   on, in order, each go to the starter, the newest only once it isn't
   running and a second look finds the same reply (the row can say the
   turn ended before its last reply reaches the backend). If one of the

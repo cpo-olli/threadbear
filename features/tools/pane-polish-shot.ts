@@ -23,14 +23,14 @@ fs.copyFileSync(path.join(icons, 'Multi.icns'), path.join(fixture, 'Blue.icns'))
 fs.copyFileSync(path.join(icons, 'Small.pdf'), path.join(fixture, 'Red.pdf'));
 const now = new Date().toISOString();
 fs.writeFileSync(path.join(fixture, 'thread.json'), JSON.stringify({
-  id: 'pane-preview-example', title: 'Document previews and patch icons', cwd: fixture,
+  id: 'pane-preview-example', title: 'Document previews and panel icons', cwd: fixture,
   accountId: 'claude-main', provider: 'claude', permissionMode: 'full', status: 'idle', live: false,
   needsYou: false, createdAt: now, updatedAt: now, lastActivityAt: now, preview: '',
   panels: [
     ['app', 'Calculator application icon', '/System/Applications/Calculator.app'],
     ['icns', 'Blue icns icon', path.join(fixture, 'Blue.icns')],
     ['pdf', 'Red PDF icon', path.join(fixture, 'Red.pdf')],
-  ].map(([id, title, iconFile]) => ({ id: `example.${id}`, title, iconFile, icon: 'square.dashed', kind: 'list', patch: 'example' })),
+  ].map(([id, title, iconFile]) => ({ id: `example.${id}`, title, iconFile, icon: 'square.dashed', kind: 'list', patch: 'plugin:example' })),
 }));
 const events = [
   { type: 'user.message', text: 'Show the launch brief beside this conversation.', images: [] },

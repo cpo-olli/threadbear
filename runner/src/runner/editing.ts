@@ -47,6 +47,7 @@ export const editingPart = {
     const held = rt.turn?.precompact;
     if (held && rt.turn?.inputs?.get(held.msg.turnId) === seq) throw new RpcError(ErrorCode.busy, 'This message is waiting while the conversation compacts; edit it once that has finished.');
     const adapter = this.adapters[rec.provider];
+    if (this.sprites?.holds(rec.cwd)) throw new RpcError(ErrorCode.badParams, "A thread in its own Sprite can't go back to an earlier message yet. Send what you'd change as a new message.");
     if (!adapter?.rewind) throw new RpcError(ErrorCode.badParams, `${providerName(rec.provider)} threads can't go back to an earlier message.`);
     const account = this.accounts.get(rec.accountId);
     if (!account) throw new RpcError(ErrorCode.badParams, this.formatLoginNotice(rec.accountId, rec.provider));

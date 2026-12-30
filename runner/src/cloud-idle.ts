@@ -7,6 +7,9 @@ export function cloudDelay(machine: string | undefined, raw: unknown): number | 
   return typeof seconds === 'number' && Number.isInteger(seconds) && seconds >= 10 && seconds <= 7200 ? seconds * 1000 : undefined;
 }
 
+/** How long a Cloud just woken holds back the hibernations that ran out while it slept, for what was asked meanwhile to come first (Runner.holdSnoozes). */
+export const CATCH_UP_MS = 60_000;
+
 type Quiet = { generation: number; delay: number };
 type Stage = { kind: 'busy' | 'checking' | 'closing' } | ({ kind: 'idle'; since: number } & Quiet);
 

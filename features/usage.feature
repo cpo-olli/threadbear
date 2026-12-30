@@ -244,6 +244,72 @@ Feature: The Usage panel and its honey pot
     And confetti was thrown from "claude-3"'s Usage row
     And the honey pot has no dot
 
+  # Seth, 19 Dec 2026: "it's not obvious how to add an account". Only the
+  # first run's setup cards offered it. Its sign-in opens in Terminal, which
+  # the app can't do on Windows or Linux yet (banner.signin), so the row isn't
+  # there either.
+  @usage.sign-in @windows-pending @linux-pending
+  Scenario: The Claude card adds another account, waits for its sign-in, and can be cancelled
+    When I click the honey pot in the activity bar
+    Then the "Claude" card offers to add an account
+    When I add a Claude account in Usage
+    Then Usage is waiting for the new account's sign-in
+    And Terminal was opened to sign in to "claude-5"
+    And the "Claude" card has no row for "claude-5"
+    And the honey pot has no dot
+    When I cancel adding the account
+    Then the "Claude" card offers to add an account
+    And the "Claude" card has no row for "claude-5"
+    # The same login again, never a second one, from a script of its own.
+    When I add a Claude account in Usage
+    Then Terminal was opened again to sign in to "claude-5"
+
+  # Nothing is taken away when it's cancelled: a sign-in finished in Terminal
+  # after that is an account like any other (the reviews of #190).
+  @usage.sign-in @windows-pending @linux-pending
+  Scenario: A sign-in finished after it was cancelled turns up as an account
+    When I click the honey pot in the activity bar
+    And I add a Claude account in Usage
+    Then Terminal was opened to sign in to "claude-5"
+    When I cancel adding the account
+    Then the "Claude" card offers to add an account
+    When "claude-5" is signed in to in Terminal as "new@example.com"
+    Then in the "Claude" card, "new@example.com" has a row
+    When I add a Claude account in Usage
+    Then Terminal was opened to sign in to "claude-6"
+
+  # Signing out of an account added this way put its row back to "Adding" and
+  # hid the account (found reviewing #190).
+  @usage.sign-in @windows-pending @linux-pending
+  Scenario: An account added in Usage keeps its row when it's signed out again
+    When I click the honey pot in the activity bar
+    And I add a Claude account in Usage
+    Then Terminal was opened to sign in to "claude-5"
+    When "claude-5" is signed in to in Terminal as "new@example.com"
+    Then in the "Claude" card, "new@example.com" has a row
+    And the "Claude" card offers to add an account
+    When "claude-5" is signed out
+    Then in the "Claude" card, "new@example.com" says "Signed out"
+    And the "Claude" card offers to add an account
+
+  @usage.sign-in @windows-pending @linux-pending
+  Scenario: With no Claude login yet, a Claude card of its own adds the first
+    Given the runner has only Codex logins
+    When I click the honey pot in the activity bar
+    Then the "Claude" card offers to add an account
+    When I add a Claude account in Usage
+    Then Terminal was opened to sign in to "claude-1"
+    When "claude-1" is signed in to in Terminal as "new@example.com"
+    Then in the "Claude" card, "new@example.com" has a row
+
+  # It's the runner that keeps an account nobody has signed in to out of
+  # everything, so one that can't isn't asked to.
+  @usage.sign-in
+  Scenario: A runner from before accounts could be added this way isn't offered it
+    Given the runner is an older one
+    When I click the honey pot in the activity bar
+    Then the "Claude" card is there, with no offer to add an account
+
   # claude-main's cancelled Max ran out on 16 Nov 2026 while its row still
   # offered Sign in… and a weekly reset. The frozen Swift app has none of it.
   @usage.sign-in

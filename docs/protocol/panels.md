@@ -5,7 +5,7 @@ Part of the runner protocol. [docs/protocol.md](../protocol.md) has the rules fo
 ## Highlights
 
 The Mac app's right-hand rail (like VS Code's secondary side bar) has a
-button per panel, Patches at its foot, and Highlights at its head: what a
+button per panel, Setup and hooks at its foot, and Highlights at its head: what a
 thread has made, shared and pinned for Mike, so it doesn't scroll away
 with the transcript.
 
@@ -15,7 +15,8 @@ type Highlight = {
   id: string            // "<kind>:<path, url or sha>"
   kind: HighlightKind
   title: string         // the file's name, a link's text (else host and
-                        // path), "owner/repo#12", a commit's first line
+                        // path), "owner/repo#12", a commit's first line.
+                        // Never GitHub's title for a PR (see Pull requests)
   url?: string          // link, pr
   path?: string         // file: absolute
   how: "pinned" | "written" | "opened" | "mentioned" | "created" | "committed"
@@ -111,27 +112,30 @@ sent as `brief`. No extra model call: it's the same look.
 ### Worktrees
 
 A repo can ask for each new thread to get a git worktree of its own
-(docs/thread-worktrees.md has the why and the details). A patch file's
-default export says so, beside its actions:
+(docs/thread-worktrees.md has the why and the details). Its
+`.threadbear/worktree.json` says so:
 
-```ts
-export default {
-  worktree: {
-    setup: "./scripts/setup.sh",    // run in the new worktree before the first turn; optional
-                                    // (one script and plain words: see "Trusting a repo's patches")
-    check: "./check.sh --quick",    // run by `tb land` before main moves; optional
-    teardown: "./scripts/teardown.sh", // run in the worktree's root when the thread is archived
-                                    // or deleted, before the cleanup; optional (as setup)
-    keep: [".build"],               // folders inside the repo (relative, no ..) kept between threads, so a
-                                    // build cache survives; optional (see below)
-  },
+```json
+{
+  "setup": "./scripts/setup.sh",
+  "check": "./check.sh --quick",
+  "teardown": "./scripts/teardown.sh",
+  "keep": [".build"]
 }
 ```
 
-The first patch in the thread's own folder chain with a `worktree` wins;
-`~/.threadbear/patches/` and project folders never count. The repo is the
+- `setup` runs in the new worktree before the first turn; optional (one script
+  and plain words: see "Trusting a repo's worktree setup").
+- `check` is run by `tb land` before main moves; optional.
+- `teardown` runs in the worktree's root when the thread is archived or deleted,
+  before the cleanup; optional (as setup).
+- `keep` is folders inside the repo (relative, no `..`) kept between threads, so a
+  build cache survives; optional (see below).
+
+The nearest one in the thread's own folder chain wins; one in the home folder
+and project folders' never count. The repo is the
 git toplevel of the folder holding `.threadbear/`, and its main checkout
-is the one with `main` checked out. A malformed `worktree` (not an object,
+is the one with `main` checked out. A malformed one (not an object,
 a `setup`, `check` or `teardown` that isn't a command, or a `keep` that isn't a non-empty list of relative folders inside the repo) is the file's `error`.
 
 A new thread in such a repo (from `threads.create`, `create_thread` or a
@@ -141,7 +145,7 @@ the main checkout (`<id8>` is the thread id's first 8 characters; with `keep`, a
 in the same subfolder of it, `setup` run in its root (an `action.run` with
 `trigger: "worktree.setup"`, under the first turn; a failure is shown and
 the turn goes on; on Windows its agent is asked to run it instead, see
-"Trusting a repo's patches"), and a few lines in the agent's appended system prompt
+"Trusting a repo's worktree setup"), and a few lines in the agent's appended system prompt
 saying where it is and that `tb land` puts it on main. If the worktree
 can't be made (a leftover folder or branch of that name, no checkout on
 `main`), a `system.note` says why and the thread starts in the folder
@@ -150,7 +154,7 @@ asked for. The summary carries `worktree` from then on.
 `tb land` rebases first (refusing straight away on a conflict), then takes
 an OS lock at `threadbear-land.lock` in the repo's common git directory,
 rebases again on the main it finds, and holds the lock through the check
-and fast-forward. The CLI reads the patch's check after rebasing.
+and fast-forward. The CLI reads worktree.json's check after rebasing.
 Other landings of that repo wait, even from
 other CLI processes; exiting releases it. Those waiting are queued in
 `threadbear-land-queue/` there, and the next holder checks them all
@@ -158,7 +162,7 @@ together with its own and lands them at once (docs/thread-worktrees.md,
 "Landing together"). A failed grouped check prints its exit code and the
 last 40 lines of output (up to 8,000 characters) before retrying smaller
 groups; it only refuses an individual landing if that landing's own check
-fails. A patch load error,
+fails. A worktree.json that can't be used,
 or a check that changes the branch or leaves changed or untracked files,
 stops the landing.
 The Land command action has an hour for its wait and check, rather than
@@ -191,8 +195,8 @@ worktree whose branch is on main
 (or has nothing of its own) is removed with its branch; otherwise both stay,
 with a `system.note` saying how to land or drop them. A thread whose
 worktree was removed gets a fresh one with its next message, made from main
-as a new thread's is (same branch name, the patch's setup run), with a note;
-only if none can be made (no patch asks for one, or making it fails, which
+as a new thread's is (same branch name, its setup run), with a note;
+only if none can be made (no worktree.json asks for one, or making it fails, which
 is said) does it carry on in the main checkout. One whose
 worktree stayed carries on in it, and its next turn says (to Mike and the
 agent) that the teardown ran, so what setup made may be gone.
@@ -205,13 +209,13 @@ panel rather than a file or a link (those are `pin` with `show`). It opens
 the panel, or brings it to the front wherever Mike put it. It never moves
 or resizes a panel that's open: Mike's layout is his.
 
-`panel` is `highlights`, `browser` (`threadbear.browser`) or `patches` (the thread's own; Patches only when
-it has patches), one of the thread's `panels` by id or title (any case),
+`panel` is `highlights`, `browser` (`threadbear.browser`) or `patches` (Setup and hooks, only when
+the thread's folder has either), one of the thread's `panels` by id or title (any case),
 or `usage`, `updates` or `connectors` (the app's Usage and Updates
 panels, and Settings > Connectors, which was a panel until 11 Dec 2026).
 `reload: true` loads a
 web panel's page afresh as it's shown, for an agent that has just changed
-it (a patch's page served from its folder, say). `where`
+it (a page served from its folder, say). `where`
 says where a closed one opens: `tab` (a tab beside the thread, which
 closes again when the main panel moves on, as a review's does), `left`,
 `right`, `top` or `bottom` (along that side of the window), or `window`
@@ -223,7 +227,7 @@ ignores `where`.
 ```ts
 type PanelRequest = {
   id: string            // the request's own id
-  panel: string         // "highlights", "patches", "usage", "updates", "connectors", or one of the thread's panels' ids
+  panel: string         // "highlights", "patches" (Setup and hooks), "usage", "updates", "connectors", or one of the thread's panels' ids
   title: string         // the panel's name: "Highlights", "Convex"
   where?: "tab" | "left" | "right" | "top" | "bottom" | "window"
   highlight?: string    // pin with show: the pin to open (panel is "highlights")
@@ -409,9 +413,26 @@ ignores `files` and answers `github.prFiles` with `-32601`, and the app
 keeps the files the first answer brought.
 
 `github.prStates` gives the state and title of each PR link in a transcript, for its pill or mark,
-one `gh pr list` per repo (its latest 300), kept a minute; `github.prAct`
-forgets that repo's states so the icons catch up. `github.repoPrs` lists a
-project's open (or all) pull requests across the GitHub repos resolved from
+one `gh pr list` per repo (its latest 300), kept a minute, and where that list
+is full one `gh api graphql` call for the older PRs asked about (up to 40);
+`github.prAct` forgets that repo's states so the icons catch up. A PR it can't
+read (no `gh`, signed out, offline, someone else's private repo) is left out
+of the answer, which isn't an error, and the app asks about it again after 10
+minutes at the soonest. Every PR title the runner reads is somebody else's
+text, so it's sent as one line of at most 256 characters with no control,
+zero-width or direction-changing ones, and shown as plain text.
+
+A link to a PR whose own title only says which PR it is (`owner/repo#84`,
+"PR #84", its address, or `github.com`, which a project's link added without a
+title gets) is shown with GitHub's title from that same answer: a pinned `pr`
+highlight, with `owner/repo#84` where its address was, and a project's link.
+The app does this as it draws. The highlight and the project keep the title
+they have, so a title changed meanwhile is never overwritten, and an agent, a
+tool or the librarian reading them never gets GitHub's words as the user's.
+No other link's page is read for a title. The phones and the website show
+neither Highlights nor a project's links.
+
+`github.repoPrs` lists a project's open (or all) pull requests across the GitHub repos resolved from
 its folders (through `safe-git.ts`'s `untrustedGitRunSync`, never executing
 repo hooks, and `gh pr list -R owner/repo` from the temp folder), cached 45
 seconds per repo and cleared on `github.prAct`; clicking one opens the normal

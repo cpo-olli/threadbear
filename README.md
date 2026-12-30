@@ -72,11 +72,11 @@ It all syncs through your own Convex deployment, so your phone keeps working whe
   <img src="site/public/screens/phone-approval.webp" width="260" alt="Approving a command from the iPhone">
 </p>
 
-### Patches
+### Plugins
 
-A patch is a little TypeScript file that adds panels and buttons, and your agent can write one for you.
+A plugin adds panels and buttons to your threads, and your agent can write one for you. Turning one on shows you everything it can do first.
 
-<p align="center"><img src="docs/readme/patches.gif" width="880" alt="Patch panels beside a thread: the Convex dashboard, a project's stats panel, then one of its buttons run from above the message box"></p>
+<p align="center"><img src="docs/readme/plugins.gif" width="880" alt="Panels beside a thread: the Convex dashboard, a plugin's stats panel, then one of its buttons run from above the message box"></p>
 
 ### Your own fork
 
@@ -156,8 +156,9 @@ account and deploys the backend and website to it, then builds and installs
 the runner and the desktop app (the first build takes 20 to 40 minutes and needs
 about 5 GB free; on a Mac it fetches the exact Rust it needs, without rustup). The app opens on a
 few setup cards. Messages go to that deployment; tool output stays on
-your computer unless you turn on full sync (`tb settings full on`), which sends that
-too (scrubbed first, not a guarantee) so your phone and other machines can show it. If something goes wrong, fix it and run setup
+your computer unless you turn on full sync (`tb settings full on`) or the Thread
+search experiment, which send that too (scrubbed first, not a guarantee) so your
+phone can show it, or your other machines can search it. If something goes wrong, fix it and run setup
 again: it only does what's missing. `./threadbear setup --dry-run` shows what
 it would do first.
 

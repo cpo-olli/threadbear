@@ -5,14 +5,16 @@
 //
 // What comes back is a login for their whole Fly account, so it's held in
 // memory only, for as long as it takes them to pick who pays. It makes one
-// app and a key that reaches that app alone, then it's revoked. Only the
-// app's key leaves here. No token or code is ever in a log line or an error.
+// app, a key that reaches that app alone and one for its threads' own Sprites
+// (sprites-mint.ts), then it's revoked. Only those two keys leave here. No
+// token or code is ever in a log line or an error.
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Clock, TimerHandle } from './clock.ts';
 import { realClock } from './clock.ts';
 import { onlyForApp } from './fly-key.ts';
+import { LeftOnFly, macaroonsOf, mintSpritesKey, spritesKeyWorks, type MintedSpritesKey, type Settle, type SpritesKey } from './sprites-mint.ts';
 
 const API = 'https://api.fly.io';
 /** How long Fly keeps a sign-in open. */
@@ -26,8 +28,13 @@ export type FlyState =
   | { step: 'signIn'; url: string }
   | { step: 'choose'; email: string; orgs: FlyOrg[] }
   | { step: 'failed'; message: string };
-/** `revoked` false: Fly still has the account login, for the person to remove themselves. */
-export type FlyApp = { app: string; org: FlyOrg; region: string; key: string; keyExpiresAt: number; revoked: boolean };
+/**
+ * `revoked` false: Fly still has the account login, for the person to remove
+ * themselves. `sprites`: the key for its threads' own Sprites, or
+ * `spritesProblem`, why there's none: Cloud works without. `settle` is always
+ * called, once it's known whether that's stored (sprites-mint.ts).
+ */
+export type FlyApp = { app: string; org: FlyOrg; region: string; key: string; keyExpiresAt: number; revoked: boolean; sprites?: SpritesKey; spritesProblem?: string; settle: Settle };
 
 type Deps = { fetch?: typeof fetch; clock?: Clock; changed?: () => void };
 type Going = { url: string; server: http.Server; timer: TimerHandle };
@@ -60,6 +67,9 @@ export function cloudAppName(orgId: string, runnerId: string, url: string): stri
 const CLOSING: Record<string, string> = {
   syd: 'sin', gru: 'sjc', lax: 'sjc', dfw: 'iad', ord: 'iad', ewr: 'iad', yyz: 'iad', jnb: 'fra', ams: 'fra', arn: 'fra', cdg: 'fra',
 };
+
+/** The only place Fly has Sprites, so Cloud lives next to them when it can use them. */
+const SPRITES_REGION = 'iad';
 
 /** The region to make a machine in, from the one Fly says is nearest. */
 export function openRegion(nearest: string | undefined): string {
@@ -219,48 +229,100 @@ export class FlyConnect {
    * on a private network of its own, with a key for that app alone. The
    * account login is revoked once the key is made; until then a failure
    * leaves it, so trying again doesn't mean signing in again.
+   *
+   * `prefix`: what its threads' Sprites are to be named with, for a key to
+   * them too. `renew`: new keys for that app, never another: this Mac may not be the one that made it.
    */
-  async createApp(orgId: string, runnerId: string, url: string): Promise<FlyApp> {
+  async createApp(orgId: string, runnerId: string, url: string, o: { prefix?: string; renew?: string } = {}): Promise<FlyApp> {
     this.picking?.cancel();
     try {
-      return await this.makeApp(orgId, runnerId, url);
+      return await this.makeApp(orgId, runnerId, url, o);
     } finally {
       if (this.login) this.waitForPick();
     }
   }
 
-  private async makeApp(orgId: string, runnerId: string, url: string): Promise<FlyApp> {
+  /** Which of the organizations they can pick has an app. None: that Fly account can't reach it, or it's gone. */
+  async orgOf(app: string): Promise<string | undefined> {
+    if (!this.login || this.now.step !== 'choose') throw new Error('Sign in to Fly first.');
+    const id = (await this.app(this.login, app))?.organization?.id;
+    return this.now.step === 'choose' ? this.now.orgs.find((o) => o.id === id)?.id : undefined;
+  }
+
+  private async app(token: string, name: string): Promise<{ internalNumericId?: number; organization?: { id?: string } } | null | undefined> {
+    return (await this.graphql<{ app?: { internalNumericId?: number; organization?: { id?: string } } | null }>(token, 'query($name: String!) { app(name: $name) { internalNumericId organization { id } } }', { name })).data?.app;
+  }
+
+  private async makeApp(orgId: string, runnerId: string, url: string, { prefix, renew }: { prefix?: string; renew?: string }): Promise<FlyApp> {
     const token = this.login;
     const org = this.now.step === 'choose' ? this.now.orgs.find((o) => o.id === orgId) : undefined;
     if (!token || !org) throw new Error('Sign in to Fly first.');
     if (!org.canPay) throw new Error(`${org.name} has no way to pay on Fly yet. Add a card there first.`);
-    const name = cloudAppName(orgId, runnerId, url);
-    const find = async () => (await this.graphql<{ app?: { internalNumericId?: number; organization?: { id?: string } } | null }>(token, 'query($name: String!) { app(name: $name) { internalNumericId organization { id } } }', { name })).data?.app;
-    let app = await find();
+    const name = renew ?? cloudAppName(orgId, runnerId, url);
+    let app = await this.app(token, name);
+    if (!app && renew) throw new Error(`Cloud's app isn't in ${org.name} any more.`);
     if (!app) {
       await this.graphql(token, 'mutation($input: CreateAppInput!) { createApp(input: $input) { app { id } } }', { input: { organizationId: orgId, name, network: name } });
       // Asked, not taken from the answer: one that got lost still made it.
-      app = await find();
+      app = await this.app(token, name);
     }
     if (app?.organization?.id !== orgId) throw new Error(`Fly couldn't make the app in ${org.name}. Try again.`);
     // Fly's nearest to this machine, which is where its owner is.
     const near = (await this.graphql<{ nearestRegion?: { code?: string } }>(token, 'query { nearestRegion { code } }')).data?.nearestRegion?.code;
-    const keyExpiresAt = (this.deps.clock ?? realClock).now() + APP_KEY_HOURS * 3600_000;
-    const made = await this.graphql<{ createLimitedAccessToken?: { limitedAccessToken?: { tokenHeader?: string } } }>(
-      token,
-      'mutation($input: CreateLimitedAccessTokenInput!) { createLimitedAccessToken(input: $input) { limitedAccessToken { tokenHeader } } }',
-      { input: { name: 'Threadbear cloud runner', organizationId: orgId, profile: 'deploy', profileParams: { app_id: name }, expiry: `${APP_KEY_HOURS}h` } });
-    const key = made.data?.createLimitedAccessToken?.limitedAccessToken?.tokenHeader;
-    if (typeof key !== 'string' || !/^FlyV1 fm2_\S+$/.test(key)) throw new Error("Fly didn't give a key for the app. Try again.");
+    const keyExpiresAt = this.time() + APP_KEY_HOURS * 3600_000;
+    const key = await this.limitedKey(token, { name: 'Threadbear cloud runner', organizationId: orgId, profile: 'deploy', profileParams: { app_id: name }, expiry: `${APP_KEY_HOURS}h` });
+    if (!key) throw new Error("Fly didn't give a key for the app. Try again.");
     const limited = onlyForApp(key, Number(app.internalNumericId));
     // Cancelled meanwhile: nothing has the key, and the app is empty.
     if (this.login !== token) throw new Error('The Fly sign-in was cancelled.');
+    let minted: MintedSpritesKey | undefined;
+    let spritesProblem: string | undefined;
+    let left: string | undefined;
+    if (prefix) {
+      try {
+        minted = await this.spritesKey(token, org, { prefix, slot: name.slice('threadbear-'.length).slice(0, 8) });
+      } catch (e) {
+        spritesProblem = e instanceof Error ? e.message : "The Sprites key couldn't be made.";
+        if (e instanceof LeftOnFly) left = e.left;
+      }
+    }
+    const cancelled = async () => new LeftOnFly('The Fly sign-in was cancelled.', minted ? await minted.settle() : left);
+    if (this.login !== token) throw await cancelled();
     const revoked = await this.revoke(token);
     // Or while Fly was ending the login: nobody wants a machine now.
-    if (this.login !== token) throw new Error('The Fly sign-in was cancelled.');
+    if (this.login !== token) throw await cancelled();
+    // It was made with the login that has just ended: it has to work without it.
+    if (minted && !(await spritesKeyWorks(minted.key, this.time(), this.deps.fetch))) {
+      left = await minted.settle();
+      minted = undefined;
+      spritesProblem = `The Sprites key Fly made stopped working when the sign-in ended, so it wasn't kept.${left ? ` ${left}` : ''}`;
+    }
+    if (this.login !== token) throw await cancelled();
     this.login = undefined;
     this.set({ step: 'idle' });
-    return { app: name, org, region: openRegion(near), key: limited, keyExpiresAt, revoked };
+    return {
+      app: name, org, region: minted ? SPRITES_REGION : openRegion(near), key: limited, keyExpiresAt, revoked,
+      ...(minted ? { sprites: minted.key } : {}), ...(spritesProblem ? { spritesProblem } : {}), settle: async (kept) => minted?.settle(kept),
+    };
+  }
+
+  private time(): number {
+    return (this.deps.clock ?? realClock).now();
+  }
+
+  private async limitedKey(token: string, input: object): Promise<string | undefined> {
+    const made = await this.graphql<{ createLimitedAccessToken?: { limitedAccessToken?: { tokenHeader?: string } } }>(
+      token, 'mutation($input: CreateLimitedAccessTokenInput!) { createLimitedAccessToken(input: $input) { limitedAccessToken { tokenHeader } } }', { input });
+    const key = made.data?.createLimitedAccessToken?.limitedAccessToken?.tokenHeader;
+    return typeof key === 'string' && /^FlyV1 fm2_\S+$/.test(key) ? key : undefined;
+  }
+
+  // Sprites takes an organization's own token, which the login may not have in
+  // it: flyctl asks for the same ten-minute one. The login's own are tried after it.
+  private async spritesKey(token: string, org: FlyOrg, of: { prefix: string; slot: string }): Promise<MintedSpritesKey> {
+    const own = await this.limitedKey(token, { name: 'Threadbear Sprites setup', organizationId: org.id, profile: 'deploy_organization', profileParams: {}, expiry: '10m' }).catch(() => undefined);
+    const logins = [own, token].flatMap((t) => (t && macaroonsOf(t)) || []);
+    return mintSpritesKey({ logins, org, ...of, now: () => this.time(), fetch: this.deps.fetch });
   }
 
   // Whether Fly has ended it. Asked a second time, as a login left behind reaches the whole account.

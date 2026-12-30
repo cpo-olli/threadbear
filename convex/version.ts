@@ -1003,4 +1003,57 @@
 //    (small, medium or large; none is small, as every one before was), and
 //    cloudHost:cloud says its `size`. A runner offers the choice, and sends
 //    it, only to 194 or later (CLOUD_SIZE_API_VERSION).
-export const API_VERSION = 194;
+// 195: whether a runner key's archive text is taken is its own user's to
+//    say: sync:heartbeat takes `sendsThreads`, true once they switched it on
+//    at that computer, and only that allows it (an older runner never says
+//    it; archive:allowTextUploads is gone). It ends an earlier no of the main
+//    Mac's. One allowed before stays so. archive:clearRunnerArchive refuses
+//    (`badArgs`) a runner that's sending.
+// 196: the owner's cloud runner keeps itself on a current release.
+//    cloudHost:offerRelease({ key, commit }), the owner's alone, says which
+//    release the main Mac runs; the backend moves the machine to it while
+//    it's asleep, and back if it doesn't come up. cloudHost:cloud says its
+//    `commit` and `failedCommit`, `updating` while it changes, and `error` when
+//    it can't be put back. A runner offers one only to 196 or later
+//    (CLOUD_RELEASE_API_VERSION).
+// 197: cloud.prepare takes the new thread's `id`, so Cloud gives it a copy
+//    of the repo of its own (docs/protocol/cloud-start.md). The main Mac
+//    always sends it: a backend before 197 drops it, and an older Cloud
+//    ignores it, and the thread then shares the one copy as before.
+// 198: Codex's sign-in on the owner's cloud runner. relay:queueCommand takes
+//    the `call` codex.signIn (start, check or cancel), the owner key's alone,
+//    whose answer carries ChatGPT's one-time code and never a token; start
+//    wakes it, as github.signIn's does. `attempt` and `replaces` say which go
+//    it's about. Either sign-in's answer is cleared from its command after two
+//    minutes, and one not taken by then fails (cloudRunner:tidySignIn). A
+//    runner sends it only to 198 or later (CLOUD_CODEX_API_VERSION).
+// 199: tidying a Cloud thread (archiving, hibernating to a time, starring,
+//    renaming, marking seen) shows at once and is said to be done, whether
+//    Cloud has done it yet or not (convex/cloudTidy.ts). sync:finishCommand
+//    takes `rowsSent`, Cloud's for an `update`: whether its thread's rows went
+//    since it did it; sync:setThreadIndex answers which rows it left out as too
+//    big (`skipped`); a Cloud thread's row can have `newsAt`; a heartbeat's
+//    `cloudIdle` has `changing` until Cloud is on the release it's moving to and
+//    has been given all it's to do; and Cloud is started when a hibernation until
+//    a set time runs out there (cloudRunner:due). A runner sends `rowsSent` and
+//    `newsAt` only to 199 or later.
+// 200: the owner's cloud runner can use Fly's Sprites, and moves.
+//    cloudHost:setUpCloud takes `sprites` (a key for its threads' own
+//    Sprites), cloudHost:renewCloudKeys puts new keys on one that's there in
+//    the turn cloudHost:keysTurn gives (both answer why the Sprites key
+//    wasn't kept, if so; keysTurn answers which one it has, for a runner that
+//    never heard),
+//    cloudHost:moveCloud asks for it to be moved to a region (or not to be),
+//    and cloudHost:cloudSprites lists its Sprites by name: all the owner's
+//    alone. cloudHost:spritesKey gives the key to that cloud runner's own
+//    key and to nobody else. cloudHost:cloud says `sprites` (never the key),
+//    `move` and `kept`. A runner uses any of it only with 200 or later
+//    (CLOUD_SPRITES_API_VERSION); a Cloud on an older release can be moved too.
+// 201: a runner key's storage being full is said. /runner/upload's 429 then
+//    carries `full` ({ held, limit }, bytes) beside `error`: an older runner
+//    keeps the picture and tries again, as for the hour's allowance. The
+//    owner's heartbeat answers `storageFull`, the runners whose pictures wait
+//    for room, and sync:storedFiles and sync:setStoredLimit (the owner's
+//    alone) see and set what each may keep, 150 MiB unless set. A runner asks
+//    for those only when `tb runner pictures` is run.
+export const API_VERSION = 201;

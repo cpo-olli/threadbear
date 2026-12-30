@@ -41,7 +41,7 @@ pub struct ActivityEvent {
     /// "main", "settings", "popover" or the window's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
-    /// The dock panel it happened in ("threads", a patch panel's id).
+    /// The dock panel it happened in ("threads", a plugin panel's id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
     /// The thread open at the time, or the one acted on.
@@ -221,7 +221,7 @@ fn key_name(key: &str) -> String {
 }
 
 /// A dock panel's id as the log names it: Threadbear's own without their
-/// `threadbear.`, a patch panel's as it is.
+/// `threadbear.`, a plugin panel's as it is.
 pub fn panel_name(id: &str) -> String {
     id.strip_prefix("threadbear.").unwrap_or(id).to_owned()
 }

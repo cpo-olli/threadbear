@@ -38,7 +38,7 @@ object ProjectPictures {
     private val order = ArrayDeque<String>()
     private val loading = HashSet<String>()
     /** When a URL last failed: tried again after [RETRY_MS], not never. */
-    private val failedAt = HashMap<String, Long>()
+    private val failedAt = mutableStateMapOf<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /** Two downloads at once, so a slow server can't hold up everything else on IO. */
     private val io = Dispatchers.IO.limitedParallelism(2)
@@ -74,14 +74,27 @@ object ProjectPictures {
             if (bitmap == null) {
                 failedAt[url] = SystemClock.elapsedRealtime()
             } else {
-                failedAt -= url
-                images[url] = bitmap
-                order.remove(url)
-                order.addLast(url)
-                while (order.size > KEEP) images.remove(order.removeFirst())
+                keep(url, bitmap)
             }
         }
         return null
+    }
+
+    /** The last try didn't get it, so something else should stand in. */
+    fun hasFailed(url: String): Boolean = failedAt.containsKey(url)
+
+    /** Tried again now, not after [RETRY_MS]: the connection's back. */
+    fun retry(url: String) {
+        if (url.startsWith("http")) failedAt.remove(url)
+    }
+
+    /** One this phone has already, as it's the one that sent it. */
+    fun keep(url: String, bitmap: ImageBitmap) {
+        failedAt.remove(url)
+        images[url] = bitmap
+        order.remove(url)
+        order.addLast(url)
+        while (order.size > KEEP) images.remove(order.removeFirst())
     }
 
     private fun fetch(url: String): ImageBitmap? {

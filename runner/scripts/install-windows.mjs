@@ -19,7 +19,7 @@
 // Scheduler's Threadbear folder, for this user, no admin rights),
 // <home>\runner (launch.mjs, releases, task.xml), and <home>\bin\tb.cmd on
 // this user's PATH. docs/on-your-mac.md lists them. Needs Git for Windows
-// (its bash runs patch actions, checks and tb land) and Claude Code.
+// (its bash runs buttons' commands, checks and tb land) and Claude Code.
 //
 // Started from Keith's (platima) install-windows.mjs: the PATH handling and
 // the tb.cmd text are his.

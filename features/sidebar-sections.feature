@@ -128,6 +128,10 @@ Feature: Section headings in the sidebar
     When I click "Threads" in the activity bar
     Then the sidebar is scrolled back to the top
     And the sidebar has no sticky header
+    When I click "Threads" in the activity bar
+    Then the Threads panel is folded away
+    When I click "Threads" in the activity bar
+    Then the Threads panel is showing
     When I scroll the sidebar to the bottom
     Then the sidebar pins the "Archived" sticky header
     When I click the sticky header to fold "Archived"

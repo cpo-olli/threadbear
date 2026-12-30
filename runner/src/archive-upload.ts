@@ -34,6 +34,7 @@ import type { Logger } from './log.ts';
 import type { Confirm, Hole, Refusal, UploadState } from './archive-index.ts';
 import { ARCHIVE_FORMAT, firstOwnSeq, seqsIn } from './archive-format.ts';
 import { SCRUB_RULES_VERSION } from './redaction.ts';
+import { HOW_TO_SEND } from './archive-share.ts';
 import { backfillFull, BACKFILL_SHARE, MAX_BLOCK, MAX_EVENT, ownUse } from './archive-limits.ts';
 
 // About this much text a file (a turn is about 90 KB of events; a file holds many).
@@ -65,10 +66,12 @@ const DROPS_A_LOOK = 50;
 // dropText takes out a page of files a call (convex/archive.ts DROP_ROWS):
 // called until it says there's no more, at most this many times.
 const DROP_CALLS = 1000;
-// Not allowed yet: nothing sent for this long. At the limit: no new text
+// Nothing taken from this computer: nothing sent for this long. At the limit: no new text
 // for this long, while text Convex held before goes again (a re-send).
 // Drops go every look whatever: they never wait behind a send.
 const PAUSE_MS = 15 * 60_000;
+// Until the heartbeat has told Convex that the user turned it on here.
+const SOON_MS = 60_000;
 // After a failure: 30 s, doubling, up to half an hour.
 const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -132,8 +135,8 @@ type TextFile = { storageId: string; sha256: string; first?: number; last?: numb
 export type AddText = { threadId: string; fromSeq: number; toSeq: number; rules: number; format: number; events: number; files: TextFile[]; gap?: boolean };
 // `stale`: the backend's mark is past fromSeq (an answer lost, or another
 // runner's mark): its mark; `going` (178), a drop of its text isn't done
-// yet, so nothing of it is taken for now. `notAllowed`: a runner key the owner hasn't
-// allowed. `over`: past the cap or the allowance now. `refused`: for good,
+// yet, so nothing of it is taken for now. `notAllowed`: nothing is taken from this
+// computer (`untaken`). `over`: past the cap or the allowance now. `refused`: for good,
 // for this thread (not its own, or a stretch it can't take).
 export type AddTextAnswer = ({ ok: true; throughSeq: number; usage?: ArchiveUsage } & MarkExtra) | { closed: true } | ({ stale: true; throughSeq: number; going?: true } & MarkExtra) | { refused: string } | { notAllowed: true } | { over: true };
 // `more`: there's more to take out, in another call. `refused`: not this runner's thread.
@@ -142,6 +145,8 @@ export type AddTextAnswer = ({ ok: true; throughSeq: number; usage?: ArchiveUsag
 export type DropAnswer = ({ throughSeq: number; more: boolean; taken?: number } & MarkExtra) | { refused: string };
 // A thread's mark (-1: none), asked before anything of it goes; or why it won't take any.
 export type TextThreadAnswer = ({ throughSeq: number; rules?: number } & MarkExtra) | { refused: string } | { closed: true };
+/** Why Convex takes nothing from this computer: a backend from before API 195, the user never turned it on here (archive-share.ts), or they did and it's about to. */
+export type Untaken = 'tooOld' | 'notChosen' | 'soon';
 /** convex/archive.ts, as ConvexSync gives it (sync.ts archiveText). */
 export type ArchiveTextBackend = {
   // `resend`: a file of a stretch up to the thread's `high` (the backend
@@ -176,6 +181,9 @@ export type ArchiveTextBackend = {
   report?(r: Report | { cant: Cant } | null, taken?: number, after?: number): Promise<{ at: number } | { stale: number | null } | null>;
   // Threads that came to this runner in a move, and when, for marks that don't say so (178).
   movedIn?(threads: { threadId: string; at: number }[]): Promise<void>;
+  // On a runner key of its own: which (a hash's start), and why Convex would take nothing from it now, if it doesn't.
+  keyId?: string;
+  untaken?: Untaken;
   // At 169 on a runner key of its own: none, as Convex takes them only from the owner key yet.
   segmentsOwnerOnly?: true;
 };
@@ -233,6 +241,8 @@ export type UploadStatus = {
   named?: number | 'unlisted';
   usage?: ArchiveUsage;
   error?: string;
+  // With `notAllowed`.
+  untaken?: Untaken;
   retryAt?: string;
   // Convex has marks of more threads than are read at once (MARK_PAGES): how many were.
   tooManyMarks?: number;
@@ -249,7 +259,7 @@ export type KeptMarks = { v: 1; where: string; at: number; wholeAt: number; take
 // `since`: when its first text not sent yet came; `turnEnded`: its turn is over.
 type Live = { since: number; turnEnded: boolean };
 
-// What stops the sending: not allowed yet (a clean pause, not a failure).
+// What stops the sending: Convex takes nothing from this computer (a clean pause, not a failure).
 class NotAllowed extends Error {}
 // The limit reached. `all`: every send waits, not only new text (a re-send
 // past even its margin, or too many uploads this hour).
@@ -407,6 +417,9 @@ export class ArchiveUploader {
     this.marks = undefined;
     this.waiting.clear();
     this.sweep = 0;
+    this.pausedUntil = 0;
+    // What it was paused for is asked again, so it isn't said till then.
+    if (this.stat.state === 'notAllowed') this.stat = { ...this.stat, state: 'starting', untaken: undefined, retryAt: undefined };
   }
 
   /** The archive's limit was set (tb archive limits): how much there's room for is asked again now, not once a pause at the old one is over. */
@@ -567,14 +580,16 @@ export class ArchiveUploader {
     // Marks read again hourly. The usage alone (all of it, before 152) after
     // a pause, and while the backfill is stopped every PAUSE_MS, so a limit
     // raised (or room made, or the upload allowed) is seen without a restart.
-    // As often by one that shares by the main Mac's leave, with nothing to
-    // send too: it may have been cleared and shared again meanwhile.
+    // As often by one on a key of its own, with nothing to send too: it may
+    // have been cleared meanwhile.
     const stale = this.now() - this.marksAt;
     if (!this.marks || stale > MARKS_MS || (this.marksSoon && this.now() >= this.marksSoon)) await this.loadMarks(b, this.marksSoon !== 0 || this.wantWhole);
-    else if ((this.marksDue && this.now() >= Math.max(this.pausedUntil, this.overUntil)) || ((this.backfillStopped() || this.byLeave()) && this.now() - this.usageAt > PAUSE_MS)) await this.loadUsage(b);
+    else if ((this.marksDue && this.now() >= Math.max(this.pausedUntil, this.overUntil)) || ((this.backfillStopped() || this.ownAllowance()) && this.now() - this.usageAt > PAUSE_MS)) await this.loadUsage(b);
     // Something was taken out there that this hasn't heard of (tb runner archive clear, say): what's left is asked for before anything goes.
     if (this.marksComplete && this.known !== undefined && (this.stat.usage?.taken ?? 0) > Math.max(this.known, ...this.heard)) await this.loadMarks(b, true);
-    const marks = this.marks!;
+    // Forgotten while Convex was asked (switched off and on): looked at afresh.
+    const { marks } = this;
+    if (!marks) return void (this.again = true);
     const now = this.now();
     for (const [id, until] of this.refused) {
       if (until > now) continue;
@@ -639,7 +654,7 @@ export class ArchiveUploader {
       this.stat = { ...this.stat, behind: behind() };
       return;
     }
-    // A runner key the owner hasn't allowed: drops only, nothing new goes.
+    // Nothing is taken from this computer (`untaken`): drops only, nothing new goes.
     if (this.stat.usage?.allowance === 0) return this.pause('notAllowed', behind());
     // The index waiting for a value missing at its start: drops only, no
     // question to Convex and nothing built, until then.
@@ -727,12 +742,14 @@ export class ArchiveUploader {
   // Not allowed, or a re-send past its margin (`all`): nothing sent for a
   // while. At the limit: no new text for a while.
   private pause(state: 'notAllowed' | 'over', behind: number, error?: string, all = state === 'notAllowed'): void {
-    const until = this.now() + PAUSE_MS;
+    const b = state === 'notAllowed' ? this.deps.backend() : undefined;
+    const untaken = b && b !== 'tooOld' ? b.untaken : undefined;
+    const until = this.now() + (untaken === 'soon' ? SOON_MS : PAUSE_MS);
     if (all) this.pausedUntil = until;
     else this.overUntil = until;
     // Read again once the pause is over: the marks' usage says whether it may go on.
     this.marksDue = true;
-    this.stat = { ...this.stat, state, behind, error, retryAt: new Date(until).toISOString(), ...(all && state === 'over' ? { all: true as const } : {}) };
+    this.stat = { ...this.stat, state, behind, error, untaken, retryAt: new Date(until).toISOString(), ...(all && state === 'over' ? { all: true as const } : {}) };
     if (!all || state !== 'over') delete this.stat.all;
   }
 
@@ -744,7 +761,7 @@ export class ArchiveUploader {
   }
 
   // On an allowance of its own, by the last usage heard: the main Mac's has all of the limit.
-  private byLeave(): boolean {
+  private ownAllowance(): boolean {
     const u = this.stat.usage;
     return u?.limit !== undefined && u.allowance !== u.limit;
   }
@@ -1313,7 +1330,7 @@ export class ArchiveUploader {
   private async loadUsage(b: ArchiveTextBackend): Promise<void> {
     if (!b.usage) return this.loadMarks(b);
     const usage = await b.usage();
-    // Allowed (again): while it wasn't, all it had there may have been
+    // Taken (again): while it wasn't, all it had there may have been
     // cleared (tb runner archive), so what Convex holds is asked for too.
     if (this.stat.usage?.allowance === 0 && usage.allowance !== 0) return this.loadMarks(b, true);
     this.stat.usage = usage;
@@ -1385,6 +1402,12 @@ function isThreadFault(e: unknown): boolean {
   return kind === 'tooMany' || kind === 'badArgs';
 }
 
+const NOT_TAKEN: Record<Untaken, string> = {
+  tooOld: "waiting, as your Convex is too old to take this computer's threads. Update Threadbear on your main Mac, which updates it",
+  notChosen: `off (${HOW_TO_SEND})`,
+  soon: 'starting, within a minute or two',
+};
+
 /** tb status's line. */
 export function formatArchiveUpload(s: UploadStatus): string {
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MiB`;
@@ -1409,7 +1432,7 @@ export function formatArchiveUpload(s: UploadStatus): string {
     case 'held':
       return `  archive upload: waiting until ${s.retryAt ?? 'soon'} for secret values still being read since the start (drops still go); ${sent}`;
     case 'notAllowed':
-      return `  archive upload: waiting, the main Mac hasn't said this computer shares its threads (tb runner archive on that Mac)${named}`;
+      return `  archive upload: ${NOT_TAKEN[s.untaken ?? 'notChosen']}${named}`;
     case 'over':
       if (s.all) return `  archive upload: paused until ${s.retryAt ?? 'later'} (${s.error ?? "at the archive's limit"}), re-sends too, drops go on${own ? '' : ' (tb archive limits raises the limit)'}; ${sent}${usage}`;
       if (own) return `  archive upload: new text paused, as this computer's archive has reached what it may hold, looked at again at ${s.retryAt ?? 'a later time'}; re-sends and drops go on; ${sent}${usage}`;

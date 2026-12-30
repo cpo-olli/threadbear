@@ -202,6 +202,19 @@ export class LimitRecheck {
     this.schedulePendingRetries();
   }
 
+  // One login's room now, by this runner's own read of it, or of another
+  // folder here signed in as the same person (readOne passes it on).
+  async readNow(accountId: string): Promise<void> {
+    const accounts = this.deps.accounts();
+    const one = accounts.find((a) => a.id === accountId);
+    if (this.stopped || !one) return;
+    const same = accounts.filter((a) => a.provider === one.provider && !a.signedOut && !a.planEnded && (a.id === one.id || (one.email && a.email?.toLowerCase() === one.email.toLowerCase())));
+    await Promise.all(same.map((a) => {
+      const adapter = this.deps.adapters[a.provider];
+      return adapter?.readLimits && this.readOne(a, adapter, true);
+    }));
+  }
+
   private schedulePendingRetries(): void {
     const accounts = this.deps.accounts();
     for (const [id, at] of this.retryAt) {

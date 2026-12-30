@@ -11,11 +11,11 @@ import { cleanUpWorktree, land, landTargetFromGit, lockHolderCommand, makeWorktr
 import { RpcServer } from '../../src/rpc.ts';
 import { readToken } from '../../src/config.ts';
 import { nullLogger } from '../../src/log.ts';
-import { PATCH, addBorrowScript, capture, commit, harness, isLocked, makeBranch, makeRepo, notes, runTb, sh, threadWithWorktree, until, write } from '../helpers/worktrees-harness.ts';
+import { WORKTREE, addBorrowScript, capture, commit, harness, isLocked, makeBranch, makeRepo, notes, repoWithButton, runTb, sh, threadWithWorktree, until, write } from '../helpers/worktrees-harness.ts';
 
 
-test('tb land outside a thread goes by git: the thread/ branch, main\'s checkout and the patch\'s check', async () => {
-  const { main } = makeRepo(PATCH(`{ check: "echo checking in $PWD" }`));
+test('tb land outside a thread goes by git: the thread/ branch, main\'s checkout and the repo\'s check', async () => {
+  const { main } = makeRepo(WORKTREE({ check: "echo checking in $PWD" }));
   const t = makeBranch(main);
   commit(t.path, { 'runner/b.ts': '2\n' }, 'Add b');
   const env = { THREADBEAR_THREAD_ID: undefined, THREADBEAR_HOME: fs.realpathSync(tmpDir()), THREADBEAR_URL: 'ws://127.0.0.1:9/rpc' };
@@ -37,7 +37,7 @@ test('tb land outside a thread goes by git: the thread/ branch, main\'s checkout
 });
 
 test('borrow-worktree.sh hands out a thread/ branch tb land takes, and --give-back deletes it and makes a spare', async () => {
-  const { main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { main } = makeRepo(WORKTREE({ check: "true" }));
   addBorrowScript(main);
   const wt = sh(main, './borrow-worktree.sh 2>/dev/null');
   assert.equal(wt, path.join(path.dirname(main), 'proj-threads', 'slot-1'));
@@ -65,7 +65,7 @@ test('borrow-worktree.sh hands out a thread/ branch tb land takes, and --give-ba
 });
 
 test('a borrowed spare is never given to a new thread until it is given back', async () => {
-  const { root, main } = makeRepo(PATCH(`{ setup: "touch .setup-ran", keep: ["app/.build"] }`));
+  const { root, main } = makeRepo(WORKTREE({ setup: "touch .setup-ran", keep: ["app/.build"] }));
   addBorrowScript(main);
   const patch = (await findWorktreePatch(main, root))!;
   const slot1 = path.join(root, 'proj-threads', 'slot-1');
@@ -137,7 +137,7 @@ test('a thread brought back never carries on in a borrowed worktree made where i
 });
 
 test("borrow-worktree.sh's --give-back refuses a slot that's a spare already or someone else's now", async () => {
-  const { root, main } = makeRepo(PATCH(`{ setup: "touch .setup-ran", keep: ["app/.build"] }`));
+  const { root, main } = makeRepo(WORKTREE({ setup: "touch .setup-ran", keep: ["app/.build"] }));
   addBorrowScript(main);
   const patch = (await findWorktreePatch(main, root))!;
   const wt = sh(main, './borrow-worktree.sh 2>/dev/null');
@@ -152,7 +152,7 @@ test("borrow-worktree.sh's --give-back refuses a slot that's a spare already or 
 });
 
 test('a borrow and a new thread at once never take the same spare', async () => {
-  const { root, main } = makeRepo(PATCH(`{ setup: "touch .setup-ran", keep: ["app/.build"] }`));
+  const { root, main } = makeRepo(WORKTREE({ setup: "touch .setup-ran", keep: ["app/.build"] }));
   addBorrowScript(main);
   const patch = (await findWorktreePatch(main, root))!;
   for (let i = 0; i < 3; i++) {
@@ -186,13 +186,13 @@ test("archiving whose branch can't be deleted after the folder went still counts
   assert.equal(h.adapter.last.opts.cwd, path.join(main, 'runner'), 'not the folder made again');
 });
 
-test("archiving waits for a patch action that's running in the worktree", async () => {
-  const { main } = makeRepo(`export default { worktree: { setup: "true" }, actions: [{ title: "Go", run: "sleep 1; touch ran-here" }] };\n`);
-  const h = harness();
+test("archiving waits for a plugin's button that's running in the worktree", async () => {
+  const { main, h } = repoWithButton('sleep 1; touch ran-here');
   const { id, w } = await threadWithWorktree(h, main);
   commit(w.path, { 'runner/b.ts': '2\n' }, 'Landed work');
   assert.equal(await land({ path: w.path, branch: w.branch, mainCheckout: main }, capture().opts), 0);
-  const action = h.runner.runAction(id, 'checks.go');
+  await h.runner.patchesIdle();
+  const action = h.runner.runAction(id, 'plugin.tools.go');
   const threads = (h.runner as unknown as { threads: Map<string, { rt: { runningActions?: Set<unknown> } }> }).threads;
   await until(() => threads.get(id)?.rt.runningActions?.size === 1, 'the action to start');
   h.runner.update({ threadId: id, archived: true });
@@ -203,21 +203,20 @@ test("archiving waits for a patch action that's running in the worktree", async 
 });
 
 test("an action never runs in a removed worktree's folder made again for someone else", async () => {
-  const { main } = makeRepo(`export default { worktree: { setup: "true" }, actions: [{ title: "Go", run: "touch ran-here" }] };\n`);
-  const h = harness();
+  const { main, h } = repoWithButton('touch ran-here');
   const { id, w } = await threadWithWorktree(h, main);
   commit(w.path, { 'runner/b.ts': '2\n' }, 'Landed work');
   assert.equal(await land({ path: w.path, branch: w.branch, mainCheckout: main }, capture().opts), 0);
   h.runner.update({ threadId: id, archived: true });
   await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup');
   sh(main, `git worktree add -q --detach ${w.path} main`);
-  await assert.rejects(h.runner.runAction(id, 'checks.go'), /was removed when it was archived/);
+  await assert.rejects(h.runner.runAction(id, 'plugin.tools.go'), /was removed when it was archived/);
   assert.ok(!fs.existsSync(path.join(w.path, 'ran-here')));
   assert.ok(!fs.existsSync(path.join(w.path, 'runner', 'ran-here')));
 });
 
 test("tb land in a thread refuses another thread's thread/<id8> branch, but takes its own and borrowed ones", async () => {
-  const { main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { main } = makeRepo(WORKTREE({ check: "true" }));
   const other = makeBranch(main, 'abcd1234');
   const refused = await landTargetFromGit(other.path, 'eeeeeeee-1111');
   assert.equal(refused.target, undefined);
@@ -235,7 +234,7 @@ test("tb land in a thread refuses another thread's thread/<id8> branch, but take
 // THREADBEAR_THREAD_ID: tb land there went for the parent's worktree
 // (GPUI port thread, 11 Nov). The folder you're in wins.
 test("tb land in another worktree lands that one, not the thread's", async () => {
-  const { main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { main } = makeRepo(WORKTREE({ check: "true" }));
   const h = harness();
   const server = new RpcServer({ host: '127.0.0.1', port: 0, token: readToken(h.home), runner: h.runner, log: nullLogger });
   const { port } = await server.listen();
@@ -285,7 +284,7 @@ test("tb land in another worktree lands that one, not the thread's", async () =>
 });
 
 test('tb land inside a thread asks the runner where its worktree is, wherever it runs', async () => {
-  const { main } = makeRepo(PATCH(`{ check: "test -f runner/b.ts" }`));
+  const { main } = makeRepo(WORKTREE({ check: "test -f runner/b.ts" }));
   const h = harness();
   const server = new RpcServer({ host: '127.0.0.1', port: 0, token: readToken(h.home), runner: h.runner, log: nullLogger });
   const { port } = await server.listen();

@@ -209,6 +209,23 @@ test('a job waiting for Mike to press Done is never called quiet', async () => {
   assert.equal(state(), undefined);
 });
 
+test('a job waiting for Mike is not working, whatever it wrote first, and works once he is done', async () => {
+  const { h, probe, states, began, state, iso, shell, wrote } = setUp();
+  wrote('Sign in - Fly is in front of the user.\nWaiting for them to finish.\n', began);
+  probe.bySession = [shell(0.2, { command: 'node /x/browserbear handoff t1 --wait --until-text Apps --timeout 3600' })];
+  await states.look();
+  assert.equal(state(), undefined);
+  h.clock.advance(20 * MIN);
+  await states.look();
+  assert.equal(state(), undefined);
+  const done = h.clock.now();
+  h.clock.advance(MIN);
+  wrote('Done. Deploying...\n');
+  probe.bySession = [shell(1, { command: 'node deploy.mjs' })];
+  await states.look();
+  assert.deepEqual(state(), { is: 'working', since: iso(done) });
+});
+
 test('a look that changes nothing sends nothing, and a new turn takes the states off', async () => {
   const { h, probe, states, thread, state, shell, wrote } = setUp();
   probe.bySession = [shell(0.1)];

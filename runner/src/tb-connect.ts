@@ -253,8 +253,8 @@ export function newTbClient(cfg: Config, url: string = runnerUrl(cfg), opts: Run
 // connection under another runner's thread itself (peer.ts, ForeignPeer; on
 // Windows by its thread's job); there tb also asks first, for a plainer
 // refusal.
-// A thread id with no key (a CLI from before thread keys, or a patch's
-// action) can't ask, so it's refused.
+// A thread id with no key (a CLI from before thread keys, or the
+// Land chip's command) can't ask, so it's refused.
 function crossHome(home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): { key?: string; threadId: string; mine: string } | undefined {
   const key = env.THREADBEAR_THREAD_KEY;
   const threadId = env.THREADBEAR_THREAD_ID;
@@ -319,7 +319,7 @@ export type CallerDeps = {
 export async function tbCaller(env: NodeJS.ProcessEnv = process.env, deps: CallerDeps = {}): Promise<TbCaller> {
   const keys: ThreadKeyFound[] = [];
   // Under a CLI from before thread keys (an id with no key variable beside
-  // it; a patch's action has the variable, empty): a thread's, with no key
+  // it; the Land chip has the variable, empty): a thread's, with no key
   // to say which, so no answer (Daybreak finding 177's reviews).
   let keyless = false;
   const take = (text: string) => {

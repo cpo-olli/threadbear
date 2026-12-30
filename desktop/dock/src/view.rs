@@ -945,7 +945,7 @@ impl DockView {
     ) -> AnyElement {
         let avail = available.clone();
         let is_available = move |p: &str| avail.contains(p);
-        // Children with nothing to show right now (a thread's patch panel,
+        // Children with nothing to show right now (a thread's own panel,
         // moved to a side of its own, while a thread without it is on show)
         // are left out and their room shared among the rest, as unavailable
         // tabs are within a group. The layout keeps them, so they're back

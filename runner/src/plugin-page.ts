@@ -1,6 +1,6 @@
 // What a plugin's author says about it for its page (docs/protocol/plugins.md,
 // "The page"): screenshots, what it's for, how it's used and how it works, an
-// icon, and made-up rows for its panel. Read as data and never a reason to refuse the plugin: a part that
+// icon, and made-up rows for its panels and sections. Read as data and never a reason to refuse the plugin: a part that
 // can't be used is left out, and `tb plugin check` says why.
 //
 // None of it is on the list you approve. That's Threadbear's own words, from
@@ -11,6 +11,7 @@ import { imageBudget } from './image-budget.ts';
 import { badgeCount, panelItem, summaryText } from './patches.ts';
 import { shownLine, type PluginUi } from './plugin-ui.ts';
 import type { PanelItem } from './protocol.ts';
+import { cutWhole } from './safe-cut.ts';
 
 const MAX_PAGE_BYTES = 64 * 1024;
 const ABOUT_MAX = 600;
@@ -94,16 +95,18 @@ export function readPluginPage(section: unknown, ui: PluginUi | undefined, readF
   }
   const about = shownLine(raw.about, ABOUT_MAX + 1);
   if (about) {
-    page.about = about.slice(0, ABOUT_MAX);
+    page.about = cutWhole(about, ABOUT_MAX);
     if (about.length > ABOUT_MAX) left(`about is cut at ${ABOUT_MAX} characters`);
   } else if (raw.about !== undefined) left('about is a paragraph of text');
   if (raw.use !== undefined) {
     if (!Array.isArray(raw.use)) left('use is a list');
     else {
       if (raw.use.length > USE_MAX) left(`use has over ${USE_MAX} lines, and only the first ${USE_MAX} are shown`);
-      const use = (raw.use as unknown[]).slice(0, USE_MAX).flatMap((u) => {
-        const text = isObject(u) ? shownLine(u.text, USE_TEXT_MAX) : undefined;
-        if (!text) return left('each line of use needs its text'), [];
+      const use = (raw.use as unknown[]).slice(0, USE_MAX).flatMap((u, i) => {
+        const whole = isObject(u) ? shownLine(u.text, USE_TEXT_MAX + 1) : undefined;
+        if (!whole) return left('each line of use needs its text'), [];
+        if (whole.length > USE_TEXT_MAX) left(`line ${i + 1} of use is cut at ${USE_TEXT_MAX} characters`);
+        const text = whole.slice(0, USE_TEXT_MAX);
         const icon = (u as { icon?: unknown }).icon;
         const bad = icon === undefined ? undefined : iconProblem(icon);
         if (bad) left(`“${text}” has no icon: an ${bad}`);
@@ -120,7 +123,7 @@ export function readPluginPage(section: unknown, ui: PluginUi | undefined, readF
         const text = shownLine(words, HOW_TEXT_MAX + 1);
         if (!text) return left('each paragraph of how is text'), [];
         if (text.length > HOW_TEXT_MAX) left(`paragraph ${i + 1} of how is cut at ${HOW_TEXT_MAX} characters`);
-        return [text.slice(0, HOW_TEXT_MAX)];
+        return [cutWhole(text, HOW_TEXT_MAX)];
       });
       if (how.length) page.how = how;
     }
@@ -140,14 +143,14 @@ export function readPluginPage(section: unknown, ui: PluginUi | undefined, readF
     }
   }
   if (raw.sample !== undefined) {
-    if (!isObject(raw.sample)) left("sample gives each panel's id its rows");
+    if (!isObject(raw.sample)) left("sample gives each panel's or section's id its rows");
     else {
-      const panels = new Map((ui?.contributions ?? []).filter((c) => c.kind === 'panel').map((c) => [c.id, c]));
+      const panels = new Map((ui?.contributions ?? []).filter((c) => c.kind === 'panel' || c.kind === 'section').map((c) => [c.id, c]));
       const sample: PageSample[] = [];
       for (const [id, v] of Object.entries(raw.sample)) {
         const panel = panels.get(id);
         if (!panel || !isObject(v)) {
-          left(`sample has "${shownLine(id, 40) ?? '?'}", which isn't one of its panels`);
+          left(`sample has "${shownLine(id, 40) ?? '?'}", which isn't one of its panels or sections`);
           continue;
         }
         if (sample.length === SAMPLES_MAX) break;

@@ -1,5 +1,6 @@
 // The quilt's one look back through old events (quilt.ts): when the user first
-// wrote from the phone or the website, and when a thread first wrote a patch.
+// wrote from the phone or the website, and when a thread first wrote a plugin
+// (or a patch, which plugins replaced).
 // Neither is on a thread's record, and a long history is gigabytes, so it's
 // read a piece at a time, away from the event loop, and only once.
 import fs from 'node:fs';
@@ -9,22 +10,19 @@ const PIECE = 1 << 20;
 // A line longer than this is passed over (the longest of Mike's was 360 KB on 22 Dec 2026).
 const MAX_LINE = 8 << 20;
 
-const PATCH = /(?:^|[\\/])\.threadbear[\\/]patches[\\/].+\.ts$/;
+const PLUGIN = /(?:^|[\\/])\.threadbear[\\/](?:plugins[\\/][^\\/]+[\\/].+|patches[\\/].+\.ts)$/;
 
 /** A message sent from the phone or the website, which share one origin. */
 export function fromAway(e: PersistedEvent): boolean {
   return e.type === 'user.message' && e.origin === 'phone';
 }
 
-/**
- * A patch written with an edit tool. Plugins replace patches, and aren't
- * built yet (22 Dec 2026): the square is theirs too once they are.
- */
+/** A plugin's file written with an edit tool, or an old patch's: the look back is mostly at those. */
 export function writesPlugin(e: PersistedEvent): boolean {
-  if (e.type === 'edit.diff') return PATCH.test(e.path);
+  if (e.type === 'edit.diff') return PLUGIN.test(e.path);
   if (e.type !== 'tool.call' || (e.kind !== 'edit' && e.kind !== 'write')) return false;
   const file = e.input.file_path ?? e.input.path;
-  return typeof file === 'string' && PATCH.test(file);
+  return typeof file === 'string' && PLUGIN.test(file);
 }
 
 export type Firsts = { away?: string; plugin?: string };

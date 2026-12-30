@@ -44,7 +44,7 @@ export function readRelease(root = CODE_ROOT): ReleaseJson | undefined {
 }
 
 // The Threadbear checkout this runner's code came from: the release's
-// record of it, else the checkout it's running from. Its own patches are
+// record of it, else the checkout it's running from. Its own worktree setup is
 // always trusted (patch-trust.ts).
 export function ownCheckout(root = CODE_ROOT): string {
   return readRelease(root)?.checkout ?? path.dirname(root);

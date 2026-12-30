@@ -49,6 +49,22 @@ object PhotoPrep {
         return maxOf(1, Math.round(width * scale).toInt()) to maxOf(1, Math.round(height * scale).toInt())
     }
 
+    /** How big a person's picture is each way (PhotoPrep.swift's portraitPixels). */
+    const val PORTRAIT_PIXELS = 512
+
+    /** A photo drawn at `width` by `height`, and the square of it to keep. */
+    data class Square(val width: Int, val height: Int, val left: Int, val top: Int, val side: Int)
+
+    /** The middle square of a photo, for a person's picture: [PORTRAIT_PIXELS] each way, or its own short side if that's less. */
+    fun portrait(width: Int, height: Int): Square {
+        val short = minOf(width, height)
+        val scale = minOf(1.0, PORTRAIT_PIXELS.toDouble() / short)
+        val side = minOf(short, PORTRAIT_PIXELS)
+        val w = maxOf(side, Math.round(width * scale).toInt())
+        val h = maxOf(side, Math.round(height * scale).toInt())
+        return Square(w, h, (w - side) / 2, (h - side) / 2, side)
+    }
+
     private val gate = Semaphore(2)
 
     /**

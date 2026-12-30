@@ -2,7 +2,8 @@
 /**
  * Worktree slots and fresh-worktree patch trust, as implemented on
  * 4 Dec 2026 (HEAD 78cbf0b3e). Notes and every finding:
- * spec/notes/worktree-trust.md.
+ * spec/notes/worktree-trust.md. Patch files, and `patch-imports.ts`, went on
+ * 29 Dec 2026: the setup is in `.threadbear/worktree.json` now.
  *
  * WHAT IT MODELS
  *  A runner making per-thread git worktrees ("slots") of one trusted repo

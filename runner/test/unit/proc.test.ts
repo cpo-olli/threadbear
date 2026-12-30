@@ -46,6 +46,15 @@ async function until(fn: () => boolean, ms = PATIENCE_MS): Promise<boolean> {
 // time moves when the clock is stepped (WSL, 17 Nov), so records there also
 // keep the boot id and /proc's start ticks, which don't. lstart stays in them
 // for older releases, and records older runners wrote still match.
+// 0 is what a half-written pid file reads as, and it's our own group; 1 made
+// negative is everything of yours. Asked with signal 0, which only looks.
+test('a group that was misread is never signalled, nor said to be there', () => {
+  for (const id of [0, 1, -1, NaN]) {
+    assert.equal(killGroup(id, 0 as unknown as NodeJS.Signals), false, String(id));
+    assert.equal(groupAlive(id), false, String(id));
+  }
+});
+
 test("a process's recorded start doesn't depend on the clock, and older records still match", skipOnWindows("lstart is ps's, and Windows records its own start time"), () => {
   const info = processInfo(process.pid)!;
   const ps = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim().replace(/\s+/g, ' ');

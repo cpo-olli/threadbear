@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpDir } from '../helpers/tmp.ts';
 import { reachOf } from '../../src/script-trust.ts';
-import { followOptions } from '../../src/patch-trust.ts';
+import { followOptions } from '../../src/module-scan.ts';
 import { IS_WINDOWS, skipOnWindows } from '../helpers/platform.ts';
 
 // The finder is for the Mac and Linux shell scripts, and these tests run it with
@@ -114,13 +114,13 @@ test('a script that fails to find one stops, and says what it needs', { skip: IS
   assert.match(r.stderr, /Node 24 or newer/);
 });
 
-// Patch trust follows what a script runs (worktree-setup.sh runs by itself
+// Threadbear follows what a script runs (worktree-setup.sh runs by itself
 // when a thread starts). The finder must never be what it can't follow: no
 // command named by a variable, no node -e, no process substitution. The
 // scripts that source it each had a problem of their own before it (check.sh
 // runs "$NODE", worktree-setup.sh a package script after a cd), so what's
 // checked for them is that it's followed and hashed, and adds nothing.
-test('patch trust follows find-node.sh all the way, and it adds no problem to the scripts that source it', () => {
+test('Threadbear follows find-node.sh all the way, and it adds no problem to the scripts that source it', () => {
   const r = reachOf(FINDER, { ...followOptions(REPO), folder: REPO });
   assert.equal(r.problem, undefined, r.problem ?? "");
   for (const script of ['worktree-setup.sh', 'check.sh', 'runner/scripts/deploy-runner.sh']) {

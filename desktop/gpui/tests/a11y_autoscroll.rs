@@ -1,8 +1,4 @@
 #![cfg(feature = "automation")]
-#![expect(
-    clippy::unwrap_used,
-    reason = "test helpers: a failure there is the test failing"
-)]
 
 // Debug builds abort on a repeated accessibility id.
 

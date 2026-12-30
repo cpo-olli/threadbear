@@ -1,5 +1,9 @@
 # Threadbear: the look, and the patches (2026-10-27)
 
+History. The bear and the look below are still how the app is drawn, and its
+pictures are used from here. The patches aren't: plugins took their place and
+they were taken out on 29 Dec 2026 (`docs/plugins-plan.md`).
+
 Where this came from: Mike wasn't sold on "Threadbare" as a name but
 liked "Threadbear", wanted the app to be whimsical, and hadn't found the
 thing that makes it special. The cat pass (`docs/cat-herder/`) gave it a

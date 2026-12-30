@@ -6,13 +6,15 @@ import { denySecrets, protectedRunnerPaths } from '../../src/secrets-guard.ts';
 import { autoModeRules } from '../../src/auto-mode-rules.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FakeClock } from '../../src/clock.ts';
 import { nullLogger } from '../../src/log.ts';
 import { SignInState, ENDING_SOON_MS } from '../../src/sign-in-state.ts';
-import { TOKEN_FILE, TOKEN_LIFETIME_MS, readYearToken, onYearToken, useYearTokenHome, getYearTokenPath } from '../../src/year-token.ts';
+import { TOKEN_FILE, TOKEN_LIFETIME_MS, readYearToken, onYearToken, useYearTokenHome, getYearTokenPath, yearTokenRemover } from '../../src/year-token.ts';
 import { cliEnv } from '../../src/adapters/claude/adapter.ts';
 import { AccountRegistry, discoverAccounts } from '../../src/accounts.ts';
 import type { Account } from '../../src/protocol.ts';
@@ -238,4 +240,61 @@ test('a dev runner leaves the live login alone', () => {
   useYearTokenHome({ home: folder(), claudeMainDir: main }, false);
   assert.equal(readYearToken(main), undefined);
   assert.ok(fs.existsSync(path.join(main, TOKEN_FILE)));
+});
+
+// A token's name were the disk's device number different in its low bits.
+function strayPath(home: string, dir: string, flip: bigint): string {
+  const st = fs.statSync(dir, { bigint: true });
+  const key = `${fs.realpathSync.native(dir).normalize('NFC')}:${st.dev ^ flip}:${st.ino}`;
+  return path.join(home, 'secrets', `claude-year-${createHash('sha256').update(key).digest('hex')}.json`);
+}
+
+// bruce's restart on 22 Dec gave its disk another device number (229, then
+// 234), and its three Claude logins' tokens were never found again.
+test("a token named with the disk's old device number is found after a restart", () => {
+  const home = folder();
+  const main = folder();
+  const other = folder();
+  const secrets = path.join(home, 'secrets');
+  const put = (file: string, token: string, madeAt: string) => fs.writeFileSync(file, JSON.stringify({ token, madeAt }), { mode: 0o600 });
+  fs.mkdirSync(secrets);
+  useYearTokenHome({ home, claudeMainDir: main }, false);
+  try {
+    assert.equal(readYearToken(main), undefined);
+    const before = strayPath(home, main, 7n);
+    put(before, TOKEN, MADE);
+    assert.equal(readYearToken(other), undefined, "never another login's");
+    assert.deepEqual(readYearToken(main), { token: TOKEN, madeAt: MADE });
+    assert.deepEqual(fs.readdirSync(secrets), [path.basename(getYearTokenPath(main))], 'renamed to the name every release reads');
+    // Two, after a new token was made before the runner looked: the newer wins.
+    const newer = 'sk-ant-oat01-' + 'd'.repeat(90);
+    put(strayPath(home, main, 0x300n), newer, '2026-12-01T00:00:00.000Z');
+    assert.equal(readYearToken(main)?.token, newer);
+    put(before, TOKEN, MADE);
+    assert.equal(readYearToken(main)?.token, newer);
+    assert.deepEqual(fs.readdirSync(secrets), [path.basename(getYearTokenPath(main))]);
+    // Taking the login away takes a stray with it, after its folder moved.
+    put(before, TOKEN, MADE);
+    const remove = yearTokenRemover(main);
+    fs.renameSync(main, main + '-aside');
+    remove();
+    assert.deepEqual(fs.readdirSync(secrets), []);
+  } finally {
+    useYearTokenHome(undefined);
+  }
+});
+
+test("the desktop app's helper writes the file the runner reads", { skip: process.platform === 'win32' || !fs.existsSync('/usr/bin/python3') }, () => {
+  const home = folder();
+  const main = folder();
+  const cli = path.join(home, 'claude');
+  fs.writeFileSync(cli, `#!/bin/sh\necho ${TOKEN}\n`, { mode: 0o755 });
+  useYearTokenHome({ home, claudeMainDir: main });
+  try {
+    execFileSync('/usr/bin/python3', ['-I', path.join(import.meta.dirname, '../../../desktop/core/src/claude_token.py'), cli, main, path.join(home, 'secrets')], { stdio: ['ignore', 'ignore', 'inherit'] });
+    assert.ok(fs.existsSync(getYearTokenPath(main)));
+    assert.equal(readYearToken(main)?.token, TOKEN);
+  } finally {
+    useYearTokenHome(undefined);
+  }
 });

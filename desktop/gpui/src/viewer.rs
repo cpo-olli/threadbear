@@ -1151,7 +1151,7 @@ pub(crate) fn viewer_command(
 }
 
 /// The thread's action chips, for the thread pane to draw over the composer
-/// (the chips live with the patches, patches.rs).
+/// (the chips live with the panels, panels.rs).
 pub(crate) fn action_chips(
     thread: &threadbear_core::inbox::ThreadSummary,
     room: f32,

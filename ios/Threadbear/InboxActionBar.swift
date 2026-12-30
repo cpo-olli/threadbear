@@ -17,6 +17,9 @@ struct InboxActionBar: View {
     /// The bar and New are the same height, so they read as one row. The
     /// Tasks page's bar (TasksThumbBar) is too.
     static let height: CGFloat = 62
+    private static let margin: CGFloat = 8
+    /// What it takes off the bottom of the page.
+    static let room = height + 2 * margin
 
     var body: some View {
         let shown = model.tasksRunner
@@ -55,7 +58,7 @@ struct InboxActionBar: View {
         }
         .frame(maxWidth: 380)
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, Self.margin)
     }
 
     private func shortcut(_ title: String, symbol: String, count: Int = 0, late: Bool = false, pills: [PhoneTaskBadgeCount]? = nil, action: @escaping () -> Void) -> some View {

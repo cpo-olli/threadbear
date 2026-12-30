@@ -164,7 +164,7 @@ pub(crate) fn open_web_page(url: &str, cx: &mut App) {
     .detach();
 }
 
-/// Any link from a thread, a page, a patch or a pin: a web page in the
+/// Any link from a thread, a page, a plugin or a pin: a web page in the
 /// browser (or an agent's tab already on it), a file through `open_file` (a relative one from `cwd`), anything
 /// else only once Mike says yes to it.
 pub(crate) fn open_link(url: &str, origin: Origin, cwd: &str, cx: &mut App) {
@@ -414,7 +414,7 @@ fn signed_as(path: &str, requirement: &str) -> Result<std::path::PathBuf, ()> {
 }
 
 /// The picture panel's fixed destination, as in Swift's ImagePanel. Nothing
-/// from a patch can choose a program or supply arguments here.
+/// from a plugin can choose a program or supply arguments here.
 pub(crate) fn open_simulator(cx: &mut App) {
     if scripted_opens("application com.apple.iphonesimulator") {
         return;
@@ -1104,7 +1104,7 @@ pub(crate) fn read_icon(path: &Path, origin: Origin) -> Result<CheckedIcon, std:
 /// NSWorkspace's icon for it, which can register the bundle with Launch
 /// Services, so a folder's .app claiming Chrome's id could be the one a
 /// launch by that id starts (Daybreak 112, 13 Nov 2026). An app whose icon
-/// is only in an asset catalog shows its patch's symbol instead.
+/// is only in an asset catalog shows its plugin's symbol instead.
 #[cfg(target_os = "macos")]
 fn application_icon(bundle: &Path) -> Result<CheckedIcon, std::io::Error> {
     extern "C" {
@@ -1184,7 +1184,7 @@ fn checked_icon_file(real: &Path, wanted: &str) -> Result<CheckedIcon, std::io::
     Ok(CheckedIcon(file, meta.len()))
 }
 
-/// PNG bytes for a checked patch icon, on a worker (ImageIO and
+/// PNG bytes for a checked plugin's icon, on a worker (ImageIO and
 /// CoreGraphics). AppKit never sees the application.
 #[cfg(target_os = "macos")]
 pub(crate) fn icon_png(icon: CheckedIcon) -> Result<Vec<u8>, std::io::Error> {

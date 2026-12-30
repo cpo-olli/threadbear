@@ -240,6 +240,15 @@ export function inRunnerHome(file: string): boolean {
   }
 }
 
+/** Whether a file is in a folder once every link on the way to both is followed. False for one that isn't there. */
+export function isReallyIn(file: string, dir: string): boolean {
+  try {
+    return fs.realpathSync(file).startsWith(fs.realpathSync(dir) + path.sep);
+  } catch {
+    return false;
+  }
+}
+
 // Opens a file to read only if, once open, it's a plain file of at most max
 // bytes, and not one of the runner's secrets (isRunnerSecret). A path an agent named can be swapped between a stat and an open
 // for a named pipe (the open would block the runner) or /dev/zero (a read

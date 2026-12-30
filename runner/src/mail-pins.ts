@@ -39,7 +39,7 @@ import { peekRunnerJson } from './config.ts';
 import { decisionPaths, mailDecisionFiles, mailScriptProtection } from './secrets-guard.ts';
 
 // A ctime and the runner's clock can be a little apart (a write lands just
-// after a tool's result is read, a coarse disk rounds), as for patch trust.
+// after a tool's result is read, a coarse disk rounds), as for Threadbear.
 const SLACK_MS = 2000;
 // What one folder of scripts can hold before the rest isn't fingerprinted.
 const MAX_FILES = 2000;

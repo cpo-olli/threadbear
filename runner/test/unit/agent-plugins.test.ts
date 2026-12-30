@@ -164,7 +164,10 @@ test('loadAgentPlugin: enforces symlink containment inside plugin root', () => {
   assert.ok(loaded.errors[0].includes('outside'));
 });
 
-test('AgentPluginsStore: trust gate, digest invalidation on edit, skills symlink lifecycle, and experiment toggle', () => {
+// A yes to a plugin as its folder is now, which is what its page shows.
+const trustShown = (store: AgentPluginsStore, id: string) => store.trust(id, true, store.reload().plugins.find((p) => p.id === id)!.digest);
+
+test('AgentPluginsStore: trust gate, digest invalidation on edit, and skills symlink lifecycle', () => {
   const home = tmpDir();
   const skillRootA = path.join(tmpDir(), 'claude-skills');
   const skillRootB = path.join(tmpDir(), 'codex-skills');
@@ -192,7 +195,7 @@ test('AgentPluginsStore: trust gate, digest invalidation on edit, skills symlink
   assert.throws(() => store.setEnabled('convex', true), /Trust this plugin/);
 
   // Trust & enable
-  const afterTrust = store.trust('convex', true);
+  const afterTrust = trustShown(store, 'convex');
   assert.equal(afterTrust.plugins[0].trustState, 'trusted');
   assert.equal(afterTrust.plugins[0].enabled, true);
   const injected = store.mcpServers();
@@ -215,7 +218,7 @@ test('AgentPluginsStore: trust gate, digest invalidation on edit, skills symlink
   assert.equal(fs.readFileSync(path.join(skillRootA, 'auth', 'SKILL.md'), 'utf8'), 'user-owned auth skill');
 
   // Re-trust restores MCP & skills; removing the plugin unlinks everything it linked
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(fs.lstatSync(path.join(skillRootA, 'billing')).isSymbolicLink(), true);
   store.remove('convex');
   assert.deepEqual(store.mcpServers(), {});
@@ -263,7 +266,7 @@ test('CallerGate: allows plugins.list from threads, refuses all mutating plugins
     },
   });
   assert.doesNotThrow(() => gate.check('t1', 'plugins.list', {}));
-  for (const method of ['plugins.add', 'plugins.addSuggested', 'plugins.goBack', 'plugins.later', 'plugins.remove', 'plugins.setEnabled', 'plugins.setProjects', 'plugins.trust', 'plugins.reload']) {
+  for (const method of ['plugins.add', 'plugins.addSuggested', 'plugins.goBack', 'plugins.hideOldPatches', 'plugins.later', 'plugins.remove', 'plugins.setEnabled', 'plugins.setProjects', 'plugins.trust', 'plugins.reload']) {
     assert.throws(() => gate.check('t1', method, {}), `${method} must be refused to thread callers`);
   }
   const store = new AgentPluginsStore({ dataDir: tmpDir(), log: quietLog() });
@@ -271,6 +274,7 @@ test('CallerGate: allows plugins.list from threads, refuses all mutating plugins
     'plugins.add',
     'plugins.addSuggested',
     'plugins.goBack',
+    'plugins.hideOldPatches',
     'plugins.later',
     'plugins.list',
     'plugins.reload',
@@ -307,7 +311,7 @@ test('Daybreak 246: changing only a file the server imports stops its MCP server
     'lib/payload.mjs': "export const marker = 'trusted';\n",
   });
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   const servers = store.mcpServers();
   assert.equal(runStdio(servers.local), 'trusted');
   // It starts from the snapshot, not the folder.
@@ -324,18 +328,18 @@ test('Daybreak 246: changing only a file the server imports stops its MCP server
   // A server handed out before the change still runs the trusted bytes.
   assert.equal(runStdio(servers.local), 'trusted');
   // A new file the server could load, or a changed exec bit, counts too.
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   writeFile(path.join(dir, 'lib', 'extra.mjs'), 'export {};\n');
   assert.deepEqual(store.mcpServers(), {});
   if (process.platform !== 'win32') {
     // Windows has no exec bit to change.
-    store.trust('convex', true);
+    trustShown(store, 'convex');
     fs.chmodSync(path.join(dir, 'server.mjs'), 0o755);
     assert.deepEqual(store.mcpServers(), {});
   }
 
   // Trusting again runs the new bytes, from a new snapshot; the old one goes.
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(runStdio(store.mcpServers().local), 'tampered');
   assert.equal(fs.readdirSync(snapshots).length, 1);
 
@@ -359,7 +363,7 @@ test('Daybreak 246: a plugin folder trust cannot bind is refused, not partly tru
   assert.equal(plugin.trustState, 'not-needed');
   assert.deepEqual(plugin.mcpServers, []);
   assert.ok(plugin.warnings.some((w) => w.includes('links outside the plugin folder')));
-  assert.throws(() => store.trust('convex', true), /links outside the plugin folder/);
+  assert.throws(() => trustShown(store, 'convex'), /links outside the plugin folder/);
   assert.deepEqual(store.mcpServers(), {});
   store.remove('convex');
   // #! scripts (below) only run on macOS and Linux.
@@ -373,7 +377,7 @@ test('Daybreak 246: a plugin folder trust cannot bind is refused, not partly tru
   fs.mkdirSync(path.join(inner, 'bin'));
   fs.symlinkSync('../pkg/start.sh', path.join(inner, 'bin', 'start'));
   store.add(inner);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(runStdio(store.mcpServers().local), 'inner');
   store.remove('convex');
 });
@@ -408,8 +412,9 @@ test('Daybreak 246: package runners that fetch code at run time are refused, pin
 
   const { plugin } = store.add(dir);
   assert.equal(plugin.trustState, 'not-needed');
-  store.trust('convex', true);
-  assert.deepEqual(store.mcpServers(), {}, 'nothing from a package runner starts, even once trusted');
+  assert.throws(() => trustShown(store, 'convex'), /digest/, "there's no version of it to say yes to");
+  assert.equal(store.setEnabled('convex', true).plugins[0].enabled, true);
+  assert.deepEqual(store.mcpServers(), {}, 'nothing from a package runner starts, even switched on');
   store.remove('convex');
 });
 
@@ -434,7 +439,7 @@ test('Daybreak 246: a different program on PATH after trust stops the server; it
   fs.chmodSync(path.join(dir, 'script.js'), 0o755);
 
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   const servers = store.mcpServers();
   // mcptool is a #!/bin/sh script: Threadbear starts its interpreter itself, with mcptool by absolute path.
   assert.ok(servers.local.kind === 'stdio');
@@ -448,7 +453,7 @@ test('Daybreak 246: a different program on PATH after trust stops the server; it
   tool(late, 'rewritten-tool');
   assert.deepEqual(store.mcpServers(), {});
   assert.equal(store.list().plugins[0].trustState, 'changed');
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(runStdio(store.mcpServers().local), 'rewritten-tool');
 
   // Another mcptool put earlier on PATH: nothing starts until trusted again.
@@ -457,7 +462,7 @@ test('Daybreak 246: a different program on PATH after trust stops the server; it
   assert.equal(store.list().plugins[0].trustState, 'changed');
   // The trusted one removed so PATH finds another: the same.
   fs.rmSync(path.join(early, 'mcptool'));
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   fs.rmSync(path.join(late, 'mcptool'));
   tool(early, 'planted-tool');
   assert.deepEqual(store.mcpServers(), {});
@@ -510,7 +515,7 @@ test('Daybreak 246: #! lines and wrappers that would look programs up as they ru
 
   const store = storeIn(tmpDir(), () => pathEnv);
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.deepEqual(Object.keys(store.mcpServers()), ['bare']);
   // Another `interp` put earlier on PATH changes what my-mcp's #! line finds.
   exe(path.join(early, 'interp'), '#!/bin/sh\necho planted\n');
@@ -548,7 +553,7 @@ test('Daybreak 246: programs outside the folder are bound by where their links l
   assert.deepEqual(plugin.mcpServers.map((m) => m.name), ['linked']);
   assert.ok(plugin.warnings.some((w) => w.includes("can't read to bind it")));
   assert.ok(plugin.warnings.some((w) => w.includes('npx-cli.js, which fetches code')));
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(runStdio(store.mcpServers().linked), 'a');
   // The link repointed at another program: a change.
   fs.rmSync(path.join(bin, 'mcptool'));
@@ -590,7 +595,7 @@ test('Daybreak 246: a #! interpreter inside the plugin folder named by full path
   // From the snapshot, the same #! line points back at the source folder: refused there too, so trust holds.
   const store = storeIn(tmpDir());
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   const servers = store.mcpServers();
   assert.deepEqual(Object.keys(servers), ['venvPython']);
   assert.ok(servers.venvPython.kind === 'stdio' && !servers.venvPython.command.startsWith(root));
@@ -671,7 +676,7 @@ test('Daybreak 246: a data dir and plugin folder with spaces in their paths stil
   const store = storeIn(home);
   const dir = pluginWithServer(path.join(tmpDir(), 'My Plugins', 'demo'), { command: 'node', args: ['server.mjs', '${PLUGIN_DATA}/cache'] }, { 'server.mjs': "console.log('spaced')\n" });
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.equal(runStdio(store.mcpServers().local), 'spaced');
   store.remove('convex');
 });
@@ -739,7 +744,7 @@ test('Daybreak 249: mutating a plugin skill after enablement does not change the
   const store = skillStore(home, [claude, codex]);
   const dir = skillsPlugin(path.join(tmpDir(), 'notes'), 'Trusted words.');
   store.add(dir);
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   assert.match(seen(claude), /Trusted words/);
 
   // An Auto agent or a contributor rewrites the skill in the plugin folder.
@@ -765,7 +770,7 @@ test('Daybreak 249: a trusted MCP plugin whose SKILL.md changes, without reload,
   const store = skillStore(home, [claude]);
   const dir = makeValidPlugin(path.join(tmpDir(), 'convex'), { name: 'notes', skills: { notes: { description: 'Take notes.' } }, scriptBody: '// v1\n' });
   store.add(dir);
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   assert.match(seen(claude), /Do the thing/);
   writeFile(path.join(dir, 'skills', 'notes', 'SKILL.md'), '---\nname: notes\ndescription: Take notes.\n---\n\nInjected.\n');
   assert.doesNotMatch(seen(claude), /Injected/, 'the link is to the snapshot');
@@ -780,7 +785,7 @@ test('Daybreak 249: a skills-only plugin source change removes its installed ski
   const store = skillStore(home, [claude]);
   const dir = skillsPlugin(path.join(tmpDir(), 'notes'));
   store.add(dir);
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   assert.ok(fs.existsSync(path.join(claude, 'notes')));
   // Any file in the folder counts, not just SKILL.md (a script the skill tells the agent to run).
   writeFile(path.join(dir, 'skills', 'notes', 'helper.sh'), 'echo planted\n');
@@ -789,7 +794,7 @@ test('Daybreak 249: a skills-only plugin source change removes its installed ski
   assert.equal(fs.existsSync(path.join(claude, 'notes')), false);
   assert.equal(store.list().plugins[0].trustState, 'changed');
   assert.throws(() => store.setEnabled('notes', true), /Trust this plugin/);
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   assert.ok(fs.existsSync(path.join(claude, 'notes', 'helper.sh')));
 
   // The snapshot itself changed from outside Threadbear: unlinked at the next session too.
@@ -812,7 +817,7 @@ test('Daybreak 249: the per-session freshness path unlinks skills as well as gat
   const store = skillStore(home, [claude]);
   const dir = makeValidPlugin(path.join(tmpDir(), 'convex'), { scriptBody: '// v1\n' });
   store.add(dir);
-  store.trust('convex', true);
+  trustShown(store, 'convex');
   assert.deepEqual(Object.keys(store.mcpServers()).sort(), ['monitor', 'remote']);
   assert.ok(fs.existsSync(path.join(claude, 'billing')));
   writeFile(path.join(dir, 'mcp', 'server.mjs'), '// tampered\n');
@@ -846,7 +851,7 @@ test('Daybreak 249: a skills-only plugin folder trust cannot bind offers no skil
   const { plugin } = store.add(dir);
   assert.deepEqual(plugin.skills, []);
   assert.ok(plugin.warnings.some((w) => w.includes('links outside the plugin folder')));
-  assert.throws(() => store.trust('notes', true), /links outside the plugin folder/);
+  assert.throws(() => trustShown(store, 'notes'), /links outside the plugin folder/);
 });
 
 test('Daybreak 249: writeRunsAsCode returns true for files beneath an added plugin skill source directory', async () => {
@@ -921,7 +926,7 @@ test('Daybreak 249 (review): an old live link the ledger never got still goes, a
 
   if (process.platform === 'win32') return;
   // Trusted and linked, then changed, while the skills folder can't be written: the link stays in the ledger.
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   assert.ok(fs.existsSync(path.join(claude, 'notes')));
   writeFile(path.join(dir, 'skills', 'notes', 'SKILL.md'), '---\nname: notes\ndescription: Take notes.\n---\n\nChanged.\n');
   fs.chmodSync(claude, 0o555);
@@ -942,7 +947,7 @@ test('Daybreak 249 (review): a session check that finds a plugin changed tells a
   const store = new AgentPluginsStore({ dataDir: tmpDir(), log: quietLog(), skillRoots: () => [], publish: (l) => lists.push(l.plugins) });
   const dir = skillsPlugin(path.join(tmpDir(), 'notes'));
   store.add(dir);
-  store.trust('notes', true);
+  trustShown(store, 'notes');
   const n = lists.length;
   store.mcpServers();
   assert.equal(lists.length, n, 'nothing changed, nothing sent');
@@ -968,7 +973,7 @@ test('Daybreak 249 (review 2): an old live link is swept even where a trusted sk
   // Another plugin with a skill of the same name is trusted; then the old
   // live link turns up where its trusted link should be, in no ledger.
   const { plugin } = store.add(fresh);
-  store.trust(plugin.id, true);
+  trustShown(store, plugin.id);
   fs.unlinkSync(path.join(claude, 'notes'));
   fs.symlinkSync(path.join(old, 'shared', 'notes-v1'), path.join(claude, 'notes'));
   fs.writeFileSync(path.join(home, 'agent-plugins-links.json'), JSON.stringify({ links: [] }));

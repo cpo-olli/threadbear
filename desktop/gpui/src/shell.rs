@@ -28,7 +28,7 @@ pub(crate) const MAIN: &str = "threadbear.thread";
 const SIDE_GROUP: &str = "pane";
 pub(crate) const HIGHLIGHTS: &str = "threadbear.highlights";
 pub(crate) const FILES: &str = "threadbear.files";
-pub(crate) const PATCHES: &str = "threadbear.patches";
+pub(crate) const SETUP_HOOKS: &str = threadbear_core::panel_requests::SETUP_HOOKS;
 pub(crate) const BROWSER: &str = crate::agent_browser::BROWSER;
 pub(crate) const USAGE: &str = "threadbear.usage";
 pub(crate) const TERMINAL: &str = "threadbear.terminal";
@@ -301,6 +301,9 @@ impl DockContent for Panels {
             if let Some(review_icon) = t.review_panel_icon(panel, cx) {
                 return Some(review_icon);
             }
+            if let Some(app_icon) = t.app_panel_icon(panel, 13., Some(color)) {
+                return Some(app_icon);
+            }
         }
         if let Some(symbol) = panel_symbol(panel) {
             return Some(
@@ -310,10 +313,10 @@ impl DockContent for Panels {
                     .into_any_element(),
             );
         }
-        // A patch's panel: its own picture or symbol, as on the rail.
-        let (found, thread) = self.patch_panel(panel, cx)?;
+        // A plugin's panel or a built-in: its own picture or symbol, as on the rail.
+        let (found, thread) = self.thread_panel(panel, cx)?;
         let symbol = threadbear_core::highlights::panel_symbol(&found).to_owned();
-        let icon = crate::patch_icons::patch_icon(
+        let icon = crate::panel_icons::own_icon(
             found.icon_file.as_deref(),
             &symbol,
             13.,
@@ -329,14 +332,14 @@ impl DockContent for Panels {
     }
 
     fn badge(&self, panel: &str, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        // Where a patch's panel came from, over its icon's corner, smaller
+        // Where a panel came from, over its icon's corner, smaller
         // than the rail's (`PanelOriginBadge(side: 11)` on a tab).
-        let (found, thread) = self.patch_panel(panel, cx)?;
+        let (found, thread) = self.thread_panel(panel, cx)?;
         let origin = threadbear_core::highlights::PanelOrigin::of_panel(&found, &thread.patches());
         let icons = self.app.upgrade()?.read(cx).sidebar.project_icons.clone();
-        crate::patch_icons::origin_badge(
+        crate::panel_icons::origin_badge(
             &origin,
-            crate::patch_icons::project_mark(&origin, &thread, &icons),
+            crate::panel_icons::project_mark(&origin, &thread, &icons),
             10.,
             cx,
         )
@@ -391,6 +394,10 @@ impl DockContent for Panels {
         if crate::review_window::review_panel_thread(panel).is_some() {
             return app.update(cx, |t, cx| t.review_panel_buttons(panel, cx));
         }
+        // A panel in no thread: a page's buttons, or Refresh (app_panels.rs).
+        if app.read(cx).app_panels.get(panel).is_some() {
+            return app.update(cx, |t, cx| t.app_panel_buttons(panel, cx));
+        }
         // The Usage panel: its settings in a menu (usage.rs).
         if panel == USAGE {
             return app.update(cx, |t, cx| t.usage_panel_buttons(cx));
@@ -423,7 +430,7 @@ impl DockContent for Panels {
             .is_some_and(|app| app.read(cx).panels_collapsed)
     }
 
-    /// Pin on a thread's patch panel, Unpin on a pinned one (pinned_panels.rs).
+    /// Pin on one of a thread's panels, Unpin on a pinned one (pinned_panels.rs).
     fn menu_items(&self, panel: &str, cx: &App) -> Vec<threadbear_dock::DockMenuItem> {
         let Some(app) = self.app.upgrade() else {
             return vec![];
@@ -455,14 +462,15 @@ impl DockContent for Panels {
             .or_else(|| t.pr_panel_tip(panel, cx))
             .or_else(|| t.file_panel_tip(panel, cx))
             .or_else(|| t.folder_panel_tip(panel, cx))
+            .or_else(|| t.app_panel_tip(panel))
             .map(SharedString::from)
     }
 }
 
 /// `WindowDock.symbol(of:)`: the icon on a panel's tab.
 impl Panels {
-    /// The open thread's patch panel with this id, and the thread.
-    fn patch_panel(
+    /// The open thread's panel with this id, and the thread.
+    fn thread_panel(
         &self,
         panel: &str,
         cx: &App,
@@ -492,7 +500,7 @@ fn panel_symbol(panel: &str) -> Option<&'static str> {
         FILES => "folder",
         BROWSER => "globe",
         LIVE_PAGES => "macwindow",
-        PATCHES => "square.dashed",
+        SETUP_HOOKS => "lock.shield",
         // A thread in a panel of its own, as the main panel's.
         _ if crate::thread_panels::pinned_thread(panel).is_some() => "text.alignleft",
         _ => return None,
@@ -805,6 +813,7 @@ impl Threadbear {
             .or_else(|| self.file_panel_title(panel, cx))
             .or_else(|| self.folder_panel_title(panel, cx))
             .or_else(|| self.review_panel_title(panel, cx))
+            .or_else(|| self.app_panels.get(panel).map(|p| p.title.clone()))
         {
             return title;
         }
@@ -823,7 +832,7 @@ impl Threadbear {
             FILES => "Files".into(),
             BROWSER => "Browser".into(),
             LIVE_PAGES => threadbear_core::live_pages::TITLE.into(),
-            PATCHES => "Patches".into(),
+            SETUP_HOOKS => threadbear_core::highlights::setup_hooks::TITLE.into(),
             _ => {
                 let titled = |t: &ThreadSummary| {
                     t.panels
@@ -924,6 +933,10 @@ impl Threadbear {
         if panel == TASK_DETAIL {
             return self.active_task_detail().is_some();
         }
+        // One in no thread, whichever is open (app_panels.rs).
+        if self.app_panels.get(panel).is_some() {
+            return true;
+        }
         // GitHub PR, file and folder panels are always available while open in the dock.
         if threadbear_core::pull_requests::panel_url(panel).is_some()
             || threadbear_core::highlights::is_preview_panel(panel)
@@ -936,7 +949,10 @@ impl Threadbear {
         // A project page has only its folders' panels.
         let project_page = self.projects.open.is_some();
         let Some(thread) = self.pane_thread() else {
-            return !project_page;
+            // A plugin's that no thread has was in none, and its plugin is off:
+            // it isn't a thread that's missing.
+            let of_plugin = threadbear_core::plugin_sections::is_plugin_key(panel);
+            return !project_page && (!of_plugin || self.some_thread_has(panel));
         };
         match panel {
             HIGHLIGHTS | FILES => !project_page,
@@ -944,13 +960,20 @@ impl Threadbear {
             BROWSER => !project_page && self.browser_rail(&thread.id, cx).is_some(),
             // While the thread's in a project with a page, as the rail's button.
             LIVE_PAGES => self.live_pages_panel_count() > 0,
-            PATCHES => thread.patches.as_ref().is_some_and(|p| !p.is_empty()),
+            SETUP_HOOKS => thread.has_setup_or_hooks(),
             other => thread
                 .panels
                 .iter()
                 .flatten()
                 .any(|p| p["id"].as_str() == Some(other)),
         }
+    }
+
+    fn some_thread_has(&self, panel: &str) -> bool {
+        self.threads
+            .values()
+            .flat_map(|t| t.panels.iter().flatten())
+            .any(|p| p["id"].as_str() == Some(panel))
     }
 
     pub(crate) fn is_panel_showing(&self, panel: &str, cx: &App) -> bool {
@@ -1227,7 +1250,7 @@ impl Threadbear {
         self.settings.saved.dock_layout =
             serde_json::to_value(self.layout_for_save(&layout, cx)).ok();
         self.save_settings_soon(cx);
-        // A patch panel come into sight goes in ⌘K's Recent.
+        // A thread's panel come into sight goes in ⌘K's Recent.
         self.note_panels_shown(&layout, cx);
         self.pinned_panels_layout_changed(&layout);
         cx.notify();
@@ -2842,7 +2865,8 @@ impl Threadbear {
         // On a project's page, the panels it borrows from one of its threads.
         // What the tour and the intros watch for (tour.rs).
         self.tour_watch(window, cx);
-        let has_rail = self.pane_thread().is_some();
+        // With no thread there's still a rail for the panels that are in none.
+        let has_rail = self.pane_thread().is_some() || !self.app_panels.on().is_empty();
         let rail = has_rail.then(|| self.render_right_rail(cx));
         let root = div()
             .id("threadbear-shell")
@@ -3034,8 +3058,12 @@ impl Threadbear {
             _ if crate::review_window::review_panel_thread(panel).is_some() => {
                 self.review_panel_view(panel, ghost, cx)
             }
-            // Highlights, Files, Patches and a patch's own panels are sections of
-            // the one pane beside the thread (highlights.rs), each its own panel
+            // A plugin's panel that's in no thread (app_panels.rs).
+            _ if self.app_panels.get(panel).is_some() => {
+                self.app_panel_view(panel, ghost, window, cx)
+            }
+            // Highlights, Files, Setup and hooks and a thread's own panels are
+            // sections of the one pane beside the thread (highlights.rs), each its own panel
             // in the dock, as in the Swift app.
             _ if !ghost && self.is_side_section(panel) => {
                 self.render_side_section(panel, window, cx)
@@ -3051,6 +3079,10 @@ impl Threadbear {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // A scripted window often can't be seen, and has only made-up rows.
+        if self.mode == SidebarMode::Inbox && (window.is_visible() || crate::scripted::scripted()) {
+            self.ask_plugin_sections(cx);
+        }
         let view = match self.mode {
             SidebarMode::Inbox => self.render_sidebar(cx).into_any_element(),
             SidebarMode::Scheduled => self.render_scheduled_list(cx),
@@ -3169,9 +3201,9 @@ impl Threadbear {
     }
 
     /// Whether a panel is one of the side pane's sections: Highlights, Files,
-    /// Patches or one of the thread's patch panels (highlights.rs).
+    /// Setup and hooks or one of the thread's panels (highlights.rs).
     fn is_side_section(&self, panel: &str) -> bool {
-        matches!(panel, HIGHLIGHTS | FILES | PATCHES | BROWSER)
+        matches!(panel, HIGHLIGHTS | FILES | SETUP_HOOKS | BROWSER)
             || self.pane_thread().is_some_and(|t| {
                 t.panels
                     .iter()

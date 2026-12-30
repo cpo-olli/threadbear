@@ -8,12 +8,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { call, load, memoryBackend, outcome, THREAD_BASICS } from '../helpers/convex-memory.ts';
+import { letSend } from '../helpers/archive-memory.ts';
 import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
 import { nullLogger } from '../../src/log.ts';
 import type { TaskBadgeCount } from '../../src/task-badge.ts';
-import { BACKEND_API_VERSION, ConvexSync, PARSE_VIEW_API_VERSION, PARSE_VIEW_STALE_MS, PR_STATES_API_VERSION, PR_STATES_STALE_MS, ASK_TASK_API_VERSION, ASK_TASK_STALE_MS, POOL_FOLDER_KEPT_API_VERSION, TASK_BADGES_API_VERSION, TASK_VIEWS_API_VERSION, THREAD_SEARCH_API_VERSION, type ThreadSearchHere, USER_PREFS_API_VERSION, validateUserPrefsPatch } from '../../src/sync.ts';
+import { ARCHIVE_BY_USER_API_VERSION, BACKEND_API_VERSION, ConvexSync, PARSE_VIEW_API_VERSION, PARSE_VIEW_STALE_MS, PR_STATES_API_VERSION, PR_STATES_STALE_MS, ASK_TASK_API_VERSION, ASK_TASK_STALE_MS, POOL_FOLDER_KEPT_API_VERSION, TASK_BADGES_API_VERSION, TASK_VIEWS_API_VERSION, THREAD_SEARCH_API_VERSION, type SyncDeps, type ThreadSearchHere, USER_PREFS_API_VERSION, validateUserPrefsPatch } from '../../src/sync.ts';
 import { RpcError, ErrorCode } from '../../src/protocol.ts';
 import type { Notification } from '../../src/runner.ts';
+import { archiveSwitches } from '../../src/archive-share.ts';
+import { loadConfig, readRunnerJson } from '../../src/config.ts';
+import { SettingsService } from '../../src/settings.ts';
 
 const OWNER = 'owner-key';
 const MINI_KEY = 'tbr_mac-mini';
@@ -22,6 +26,7 @@ const MINI = 'cb921b2447ea';
 const { sha256 } = load('lib') as { sha256: (s: string) => Promise<string> };
 const syncFn = load('sync');
 const phoneFn = load('phone');
+const archiveFn = load('archive');
 
 async function backendSetup() {
   process.env.RUNNER_KEY = OWNER;
@@ -570,7 +575,7 @@ test('phone:parseView checks what it queues, only for a runner that reads views,
   assert.deepEqual(await call(s.ctx, phoneFn.command, { token: s.token, commandId: bad }), { state: 'failed', note: 'current.filter.all[0] is not a clause or group a view can hold.' });
 });
 
-function parseViewSync(apiVersion: number, opts: { workspace?: boolean; parseView?: (p: Record<string, unknown>) => Promise<unknown>; prStates?: (urls: string[]) => Promise<unknown>; askTask?: (p: Record<string, unknown>) => Promise<unknown>; applyTaskChanges?: (p: Record<string, unknown>) => unknown; threadSearch?: () => ThreadSearchHere } = {}) {
+function parseViewSync(apiVersion: number, opts: { workspace?: boolean; parseView?: (p: Record<string, unknown>) => Promise<unknown>; prStates?: (urls: string[]) => Promise<unknown>; askTask?: (p: Record<string, unknown>) => Promise<unknown>; applyTaskChanges?: (p: Record<string, unknown>) => unknown; threadSearch?: SyncDeps['threadSearch'] } = {}) {
   const h = makeHarness();
   const posted: { fn: string; args: Record<string, unknown> }[] = [];
   let pushCommands: ((value: unknown) => void) | undefined;
@@ -627,21 +632,87 @@ test("the runner says it reads views only to a backend that takes it, with Tasks
   assert.equal((await flag(PARSE_VIEW_API_VERSION, {})).parseView, undefined, 'no way to read them (a box)');
 });
 
-test('the runner says how far thread search is on here, as it is at each heartbeat, and only to a backend that takes it', async () => {
-  for (const [apiVersion, want] of [[THREAD_SEARCH_API_VERSION, ['here', 'shared']], [THREAD_SEARCH_API_VERSION - 1, [undefined, undefined]]] as const) {
-    let here: ThreadSearchHere = 'here';
-    const r = parseViewSync(apiVersion, { threadSearch: () => here });
+test('the runner says how far thread search is on here, and that its user turned on sending, as it is at each heartbeat, each only to a backend that takes it', async () => {
+  for (const [apiVersion, want] of [
+    [ARCHIVE_BY_USER_API_VERSION, [['here', undefined], ['shared', undefined], ['shared', true]]],
+    [ARCHIVE_BY_USER_API_VERSION - 1, [['here', undefined], ['shared', undefined], ['shared', undefined]]],
+    [THREAD_SEARCH_API_VERSION - 1, [[undefined, undefined], [undefined, undefined], [undefined, undefined]]],
+  ] as const) {
+    let [here, byUser]: [ThreadSearchHere, boolean] = ['here', false];
+    const r = parseViewSync(apiVersion, { threadSearch: { here: () => here, byUser: () => byUser } });
     const beat = async () => {
       await r.h.clock.advance(60_000);
       await tick();
-      return (r.posted.filter((c) => c.fn === 'sync:heartbeat').at(-1)?.args.runner as { threadSearch?: string }).threadSearch;
+      const said = r.posted.filter((c) => c.fn === 'sync:heartbeat').at(-1)?.args.runner as { threadSearch?: string; sendsThreads?: boolean };
+      return [said.threadSearch, said.sendsThreads];
     };
     r.sync.start();
     await tick();
-    const first = await beat();
+    const said = [await beat()];
     here = 'shared';
-    assert.deepEqual([first, await beat()], want);
+    said.push(await beat());
+    byUser = true;
+    said.push(await beat());
+    assert.deepEqual(said, want, `${apiVersion}`);
     await r.sync.stop();
+  }
+});
+
+test('Thread search switched: Convex is told in seconds, once, and by no other setting', async () => {
+  let [here, byUser]: [ThreadSearchHere, boolean] = ['shared', false];
+  const r = parseViewSync(ARCHIVE_BY_USER_API_VERSION, { threadSearch: { here: () => here, byUser: () => byUser } });
+  const beats = () => r.posted.flatMap((c) => (c.fn === 'sync:heartbeat' ? [c.args.runner as { threadSearch?: string; sendsThreads?: boolean }] : []));
+  const changed = () => r.h.runner.publish({ method: 'settings.updated', params: { settings: {} } } as never);
+  r.sync.start();
+  await tick();
+  await r.h.clock.advance(60_000);
+  await tick();
+  const n = beats().length;
+  changed();
+  await r.h.clock.advance(5000);
+  assert.equal(beats().length, n, 'nothing of it changed');
+  // Off and on in a moment.
+  here = 'off';
+  changed();
+  [here, byUser] = ['shared', true];
+  changed();
+  await r.h.clock.advance(5000);
+  await tick();
+  assert.deepEqual(beats().slice(n).map((b) => [b.threadSearch, b.sendsThreads]), [['shared', true]]);
+  // As it was by the time it would be told.
+  here = 'off';
+  changed();
+  here = 'shared';
+  changed();
+  await r.h.clock.advance(5000);
+  assert.equal(beats().length, n + 1);
+  await r.sync.stop();
+});
+
+test("a computer the main Mac never let send, or said no to, starts by its user's switch alone: older and newer runner, older and newer backend, on the real functions", async () => {
+  // What runner.json holds, and what the user or something else then does to thread search there.
+  const files = { 'no old key': {}, 'the old key off': { archiveShare: false }, 'the old key carried over as on': { archiveShare: true } };
+  const acts = { nothing: undefined, 'a thread': { user: false }, 'a recipe': undefined, 'the user': { user: true } } as const;
+  for (const said of [undefined, false]) for (const [file, old] of Object.entries(files)) for (const [who, by] of Object.entries(acts)) for (const runner of ['older', 'newer']) for (const apiVersion of [ARCHIVE_BY_USER_API_VERSION - 1, ARCHIVE_BY_USER_API_VERSION]) {
+    const home = tmpDir();
+    fs.writeFileSync(path.join(home, 'runner.json'), JSON.stringify({ experiments: { archiveSearch: true, ...old } }));
+    const settings = new SettingsService({ config: loadConfig({ THREADBEAR_HOME: home }, { readOnly: true }), publish: () => undefined });
+    if (who !== 'nothing') for (const archiveSearch of [false, true]) settings.update({ experiments: { archiveSearch } }, by);
+    const switches = archiveSwitches(home, false);
+    // One of 24 to 28 Dec 2026 takes a missing key for on, and says nothing of who chose it.
+    const older = { here: () => (readRunnerJson(home).experiments?.archiveShare === false ? ('here' as const) : ('shared' as const)), byUser: () => false };
+    const r = parseViewSync(apiVersion, { threadSearch: runner === 'newer' ? switches : older });
+    r.sync.start();
+    await tick();
+    await r.h.clock.advance(60_000);
+    await tick();
+    const beat = r.posted.filter((c) => c.fn === 'sync:heartbeat').at(-1)!.args.runner as Record<string, unknown>;
+    await r.sync.stop();
+    const s = await backendSetup();
+    if (said !== undefined) await letSend(s, MINI, said);
+    await call(s.ctx, syncFn.heartbeat, { key: MINI_KEY, runner: { ...beat, runnerId: MINI } });
+    const takes = (await outcome(call(s.ctx, archiveFn.textUploadUrl, { key: MINI_KEY, runnerId: MINI }))) !== 'forbidden';
+    assert.equal(takes, who === 'the user' && runner === 'newer' && apiVersion === ARCHIVE_BY_USER_API_VERSION, `${file}, ${who}, main Mac's ${said}, ${runner} runner, API ${apiVersion}`);
   }
 });
 

@@ -18,7 +18,8 @@
       </ul>
 
       <h2>Adding extra Claude Code or Codex logins</h2>
-      <p>Create a folder under <code>accounts</code> in Threadbear's data directory (for example <code>claude-1</code> or <code>codex-1</code>) and sign in using the official CLI:</p>
+      <p>To add a Claude login on a Mac, open Usage and click <strong>Add a Claude account</strong> at the bottom of the Claude card. It opens Terminal to sign in, then makes a token so the login lasts a year.</p>
+      <p>For a Codex login, or on Windows and Linux, create a folder under <code>accounts</code> in Threadbear's data directory (for example <code>claude-1</code> or <code>codex-1</code>) and sign in using the official CLI:</p>
       <pre><code>CLAUDE_CONFIG_DIR=~/Library/Application\ Support/Threadbear/accounts/claude-1 claude</code></pre>
       <p>Run <code>/login</code> inside Claude Code (or <code>CODEX_HOME=&lt;folder&gt; codex login</code> for Codex). The new login appears in Threadbear's account menu and Usage panel within seconds. If you already keep a separate Claude folder such as <code>~/.claude-personal</code>, you can point <code>claudeLogins</code> in <code>runner.json</code> at it directly instead of moving it.</p>
 

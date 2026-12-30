@@ -42,6 +42,7 @@ export const FAMILIES: Record<string, string> = {
 const NOT_YET = { no: 'Not drawn yet.' };
 const RULE_AS_WORDS = { no: "Not drawn yet: the ask's own words say the same change, whole, as one sentence." };
 const CURRENT_ASK_CARD = { no: 'These clients show the current mirrored card. The Mac uses this field to keep the card in place on a background wake.' };
+const PLUGIN_SECTION = { no: "Plugins are the desktop app's alone so far, and a section's rows never leave the computer that read them." };
 
 export const DRAWN: Record<string, DrawRow> = {
   'task.receipt': { what: 'A task a reply names or changed, as a pill', ios: NOT_YET, android: NOT_YET, web: NOT_YET },
@@ -114,6 +115,7 @@ export const DRAWN: Record<string, DrawRow> = {
   'section.running': { what: 'Running section', ios: 'yes', android: 'yes', web: 'yes', sign: { android: 'RUNNING' } },
   'section.hibernating': { what: 'Hibernating section', ios: 'yes', android: 'yes', web: 'yes', sign: { android: 'HIBERNATING' } },
   'section.archived': { what: 'Archived section', ios: 'yes', android: 'yes', web: 'yes', sign: { android: 'ARCHIVED' } },
+  'section.plugin': { what: "A section a plugin adds, with rows of its own", ios: PLUGIN_SECTION, android: PLUGIN_SECTION, web: PLUGIN_SECTION },
   'status.Time': { what: 'Last activity time', ios: 'yes', android: 'yes', web: 'yes', sign: { ios: 'RelativeTime', android: 'RelativeTime', web: 'lastActivityMs' } },
   'status.Working': { what: 'Working spinner and timer', ios: 'yes', android: 'yes', web: 'yes', sign: { ios: 'workingLabel', android: 'workingLabel', web: 'busy' } },
   'status.Background': { what: 'Background work and what runs', ios: 'yes', android: 'yes', web: NOT_YET, sign: { ios: 'working', android: 'doing' } },

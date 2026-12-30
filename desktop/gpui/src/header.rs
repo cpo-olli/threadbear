@@ -20,6 +20,7 @@ use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use threadbear_core::inbox::ThreadSummary;
 use threadbear_core::navigation::history_tip;
 use threadbear_core::reducer::{RowContent, TurnCompletion, TurnErrorKind, TurnOutcome};
@@ -2383,50 +2384,21 @@ impl Threadbear {
     /// The CLI's path is the runner's (Codex is often Threadbear's own copy,
     /// not on the PATH), asked for now so it's the one in use.
     pub(crate) fn sign_in(&mut self, account: SignInAccount, cx: &mut Context<Self>) {
-        self.sign_in_as(account, false, cx);
+        self.sign_in_as(account, SignInKind::Plain, cx);
     }
 
     /// Sign in…, then a year-long token for the same Claude login in the
     /// same Terminal window: the setup cards' Sign in… and Add.
     pub(crate) fn sign_in_for_a_year(&mut self, account: SignInAccount, cx: &mut Context<Self>) {
-        self.sign_in_as(account, true, cx);
+        self.sign_in_as(account, SignInKind::ForAYear, cx);
     }
 
-    fn sign_in_as(&mut self, account: SignInAccount, year: bool, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let command = self.logins.login_command(&account.provider).to_owned();
-        let name = self.logins.provider_title(&account.provider);
+    fn sign_in_as(&mut self, account: SignInAccount, kind: SignInKind, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let clis = call(client, "clis.list", json!({})).await.ok();
-            let path = clis
-                .as_ref()
-                .and_then(|v| v["clis"].as_array())
-                .and_then(|list| {
-                    list.iter()
-                        .find(|c| c["provider"].as_str() == Some(account.provider.as_str()))
-                })
-                .and_then(|c| c["path"].as_str())
-                .unwrap_or("")
-                .to_owned();
-            let file = std::env::temp_dir().join(format!(
-                "threadbear-sign-in-{}.command",
-                sign_in::file_safe(&account.id)
-            ));
-            let script = if year {
-                sign_in::sign_in_for_a_year_script(
-                    &account,
-                    &path,
-                    &command,
-                    &name,
-                    &threadbear_client::config::RunnerConfig::from_env().home,
-                )
-            } else {
-                sign_in::script_named(&account, &path, &command, &name)
-            };
-            let written = write_script(&file, &script);
+            let written = write_sign_in(&this, &account, kind, cx).await;
             this.update(cx, |this, cx| match written {
                 // The script this app just wrote, every word of it quoted.
-                Ok(()) => crate::open_gate::open_own(&file, cx),
+                Ok(file) => crate::open_gate::open_own(&file, cx),
                 Err(e) => this.show_error(format!("Couldn't open Terminal to sign in: {e}"), cx),
             })
             .ok();
@@ -3316,6 +3288,67 @@ fn icon(name: &str, size: f32, color: Hsla) -> Icon {
 /// `abbreviatingHome`, for tooltips.
 fn abbreviate(path: &str) -> String {
     threadbear_core::new_thread::abbreviate_home(path, &crate::files::home_dir())
+}
+
+/// What a sign-in's script does besides the CLI's own sign-in.
+pub(crate) enum SignInKind {
+    Plain,
+    ForAYear,
+    /// For a year too, holding this marker of the new login's (add_login.rs).
+    NewLogin(std::path::PathBuf),
+}
+
+/// Writes a sign-in's script and says where. Each run has a file of its own,
+/// which it takes away as it starts, so a Terminal slow to open never runs a
+/// later one's.
+pub(crate) async fn write_sign_in(
+    this: &WeakEntity<Threadbear>,
+    account: &SignInAccount,
+    kind: SignInKind,
+    cx: &mut AsyncApp,
+) -> Result<std::path::PathBuf, String> {
+    static RUNS: AtomicU64 = AtomicU64::new(1);
+    let (client, command, name) = this
+        .read_with(cx, |this, _| {
+            (
+                this.client.clone(),
+                this.logins.login_command(&account.provider).to_owned(),
+                this.logins.provider_title(&account.provider),
+            )
+        })
+        .map_err(|e| e.to_string())?;
+    let clis = call(client, "clis.list", json!({})).await.ok();
+    let path = clis
+        .as_ref()
+        .and_then(|v| v["clis"].as_array())
+        .and_then(|list| {
+            list.iter()
+                .find(|c| c["provider"].as_str() == Some(account.provider.as_str()))
+        })
+        .and_then(|c| c["path"].as_str())
+        .unwrap_or("");
+    let file = std::env::temp_dir().join(format!(
+        "threadbear-sign-in-{}-{}-{}.command",
+        sign_in::file_safe(&account.id),
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let home = threadbear_client::config::RunnerConfig::from_env().home;
+    let script = match kind {
+        SignInKind::Plain => sign_in::once(
+            &sign_in::script_named(account, path, &command, &name),
+            &file,
+        ),
+        SignInKind::ForAYear => sign_in::once(
+            &sign_in::sign_in_for_a_year_script(account, path, &command, &name, &home),
+            &file,
+        ),
+        SignInKind::NewLogin(marker) => {
+            sign_in::sign_in_new_login_script(account, path, &command, &name, &home, &marker, &file)
+        }
+    };
+    write_script(&file, &script).map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 /// The sign-in script, readable and runnable by Mike only, written whole:

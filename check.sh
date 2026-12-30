@@ -63,7 +63,7 @@
 # something they cover changed from main: runner/scripts/*.{mjs,sh},
 # launch.mjs, the launcher, the tests themselves, or the runner/src modules
 # those scripts import (convex-admin, platform, rpc-auth, safe-git,
-# secure-url, startup-env, system-tools, trusted-fs). They stay out of
+# secure-url, system-tools, trusted-fs). They stay out of
 # --runner so self-update checks can still run on a Linux host. The iPhone app's ThreadbearKit
 # tests run with any of the options when ios/ or shared/cases changed
 # (IOS_NEEDS, below), --quick included, so
@@ -128,7 +128,7 @@ E2E=0
 LOCAL=0
 ONLY=""
 PART=""
-# tb land runs whatever command the repo's patch names as its check, so it
+# tb land runs whatever command .threadbear/worktree.json names as its check, so it
 # asks for --only through the environment; from here on it's the option, which
 # is what reaches a check host.
 if [ -n "${THREADBEAR_CHECK_ONLY:-}" ]; then
@@ -410,7 +410,7 @@ skip() {
 # Swift's test modules (XCTest, Testing) come with Xcode, not the Command
 # Line Tools: with only those, swift test can't build a test target, so its
 # steps are skipped and say why.
-# (An if, not a case: patch trust follows check.sh, and it reads no case.)
+# (An if, not a case: Threadbear's trust follows check.sh, and it reads no case.)
 XCODE_DIR="${DEVELOPER_DIR:-}"
 if [ -z "$XCODE_DIR" ]; then XCODE_DIR="$(xcode-select -p 2>/dev/null || true)"; fi
 NO_XCODE=""
@@ -1224,7 +1224,7 @@ runner_unit_tests
 if [ "$RUNNER_ONLY" = 0 ] && in_part "runner deploy tests"; then
   if [ "$(uname -s)" != Darwin ]; then
     printf 'skip  %-20s (%s)\n' "runner deploy tests" "macOS only: uses plutil and codesign"
-  elif needed '^runner/(scripts/[^/]*\.(mjs|sh)$|launch\.mjs$|launcher/|test/deploy/|src/(convex-admin|platform|rpc-auth|safe-git|secure-url|startup-env|system-tools|trusted-fs)\.ts$)'; then
+  elif needed '^runner/(scripts/[^/]*\.(mjs|sh)$|launch\.mjs$|launcher/|test/deploy/|src/(convex-admin|platform|rpc-auth|safe-git|secure-url|system-tools|trusted-fs)\.ts$)'; then
     step "runner deploy tests" "$ROOT/runner" bash test/deploy/run.sh
   else
     skip "runner deploy tests" "nothing they cover changed"

@@ -1,4 +1,4 @@
-// A patch's web panel and the Convex panel (features/web-panels.feature): the
+// A thread's web panel and the Convex panel (features/web-panels.feature): the
 // page beside the thread, kept between visits, its links to other sites
 // opening outside it, the bar's Back, Reload and Open in browser, and the
 // Convex dashboard given its deploy key.

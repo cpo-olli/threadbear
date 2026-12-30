@@ -5,7 +5,9 @@ import path from 'node:path';
 import { tmpDir } from '../helpers/tmp.ts';
 import { makePng } from '../helpers/png.ts';
 import { checkPanel } from '../helpers/protocol-check.ts';
-import { CONVEX_DASHBOARD, CONVEX_LOCAL_DASHBOARD, convexDashboardUrl, convexSelfHostedDashboard, parseEnvValue, projectPanels, renderPanel } from '../../src/patches.ts';
+import { badgeCount, CONVEX_DASHBOARD, CONVEX_LOCAL_DASHBOARD, convexDashboardUrl, convexSelfHostedDashboard, loadPatchSet, panelItem, parseEnvValue, projectPanels, renderPanel, runCommand, summaryText } from '../../src/patches.ts';
+import { PatchTrust } from '../../src/patch-trust.ts';
+import { trustNow } from '../helpers/trust.ts';
 
 function project(home: string, rel: string, files: Record<string, string | null> = {}): string {
   const dir = path.join(home, rel);
@@ -123,7 +125,7 @@ test("a self-hosted backend's panel opens its own dashboard, not dashboard.conve
   assert.equal(projectPanels(movedElsewhere, home)[0].convex, undefined);
 });
 
-test('an Xcode project gets the Simulator panel; both patches can apply', () => {
+test('an Xcode project gets the Simulator panel; both built-ins can apply', () => {
   const home = tmpDir();
   const ios = project(home, 'dev/Walkies', { 'Walkies.xcodeproj': null });
   const panels = projectPanels(ios, home);
@@ -155,106 +157,6 @@ test('rendering the Simulator panel: a screenshot becomes an image ref, no devic
   assert.equal(url.note, 'This panel has nothing to render.');
 });
 
-import { loadPatchSet, readPatchModule, runCommand, slug, webPage } from '../../src/patches.ts';
-import { checkAction } from '../helpers/protocol-check.ts';
-
-function writePatch(dir: string, name: string, text: string): string {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, text);
-  return file;
-}
-
-test('patch files in the project and in home give actions and panels, with ids from the title', async () => {
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { convex: null, 'package.json': '{}' });
-  const file = writePatch(path.join(app, '.threadbear/patches'), 'reseed.ts', `
-    export default {
-      actions: [
-        { title: "Reseed dev DB", run: "npx convex run seed:reset", note: "Dev only" },
-        { title: "Explain the schema", prompt: "Read convex/schema.ts and explain it." },
-      ],
-      panels: [{ title: "Storybook", url: "http://localhost:6006" }],
-    } satisfies Record<string, unknown>;
-  `);
-  const homeFile = writePatch(path.join(home, '.threadbear/patches'), 'everywhere.mjs', `export default { actions: [{ title: "Disk space", run: "df -h ." }] };`);
-  const set = await loadPatchSet(path.join(app, 'packages/web'), home);
-  fs.mkdirSync(path.join(app, 'packages/web'), { recursive: true });
-  assert.deepEqual(set.patches, [
-    { id: 'convex', source: 'builtin' },
-    { id: 'everywhere', source: 'home', file: homeFile },
-    { id: 'reseed', source: 'project', file },
-  ]);
-  assert.deepEqual(set.actions.map((a) => a.id), ['everywhere.disk-space', 'reseed.reseed-dev-db', 'reseed.explain-the-schema']);
-  for (const a of set.actions) assert.deepEqual(checkAction(a as never), [], a.id);
-  assert.deepEqual(set.actions[1], { id: 'reseed.reseed-dev-db', title: 'Reseed dev DB', kind: 'command', command: 'npx convex run seed:reset', patch: 'reseed', note: 'Dev only' });
-  assert.deepEqual(set.actions[2], { id: 'reseed.explain-the-schema', title: 'Explain the schema', kind: 'prompt', prompt: 'Read convex/schema.ts and explain it.', patch: 'reseed' });
-  assert.deepEqual(set.panels.map((p) => p.id), ['convex.dashboard', 'reseed.storybook']);
-  assert.deepEqual(checkPanel(set.panels[1] as never), []);
-});
-
-test('a patch file that breaks is listed with its error and gives nothing; an edit reloads it', async () => {
-  const home = tmpDir();
-  const app = project(home, 'p');
-  const dir = path.join(app, '.threadbear/patches');
-  const file = writePatch(dir, 'broken.ts', 'export default { actions: [{ title: "No command" }] };');
-  writePatch(dir, 'syntax.ts', 'export default {');
-  writePatch(dir, 'types.d.ts', 'export {};');
-  writePatch(dir, '.hidden.ts', 'export default { actions: [{ title: "Hidden", run: "true" }] };');
-  const cache = new Map();
-  let set = await loadPatchSet(app, home, cache);
-  assert.deepEqual(set.actions, []);
-  assert.equal(set.patches.length, 2);
-  assert.equal(set.patches[0].id, 'broken');
-  assert.equal(set.patches[0].error, 'actions[0] ("No command") needs run (a command), prompt (a message) or url (a page to open).');
-  assert.equal(set.patches[1].id, 'syntax');
-  assert.match(set.patches[1].error ?? '', /./);
-  // Fixed: the file's mtime moves on, so it's read again.
-  await new Promise((r) => setTimeout(r, 20));
-  fs.writeFileSync(file, 'export default { actions: [{ title: "Now fine", run: "true" }] };');
-  const later = new Date(Date.now() + 2000);
-  fs.utimesSync(file, later, later);
-  set = await loadPatchSet(app, home, cache);
-  assert.deepEqual(set.actions.map((a) => a.id), ['broken.now-fine']);
-  assert.equal(set.patches[0].error, undefined);
-});
-
-test('readPatchModule: a url action is a page to open, kept as given', () => {
-  const loaded = readPatchModule('links', 'project', '/p/links.ts', {
-    icon: 'link',
-    actions: [
-      { title: 'App Store Connect', url: 'https://appstoreconnect.apple.com/apps', note: 'The app', badge: () => 2 },
-      { title: 'Local', url: " http://localhost:3000/a b?q='x'" },
-    ],
-  });
-  assert.equal(loaded.info.error, undefined);
-  assert.deepEqual(loaded.actions[0], { id: 'links.app-store-connect', title: 'App Store Connect', kind: 'url', url: 'https://appstoreconnect.apple.com/apps', patch: 'links', note: 'The app', icon: 'link' });
-  // Normalised, so what the app opens is exactly what the runner checked.
-  assert.equal(loaded.actions[1].url, 'http://localhost:3000/a%20b?q=%27x%27');
-  assert.equal(webPage('HTTPS://Example.com'), 'https://example.com/');
-  assert.equal(webPage('https://'), null);
-});
-
-test('readPatchModule: the shapes it refuses', () => {
-  const read = (v: unknown) => readPatchModule('x', 'project', '/p/x.ts', v).info.error;
-  assert.equal(read(undefined), 'The default export should be an object with actions and/or panels.');
-  assert.equal(read([]), 'The default export should be an object with actions and/or panels.');
-  assert.equal(read({ actions: {} }), 'actions should be an array.');
-  assert.equal(read({ actions: [{ run: 'x' }] }), 'actions[0] needs a title.');
-  assert.equal(read({ actions: [{ title: 'Both', run: 'x', prompt: 'y' }] }), 'actions[0] ("Both") should have one of run, prompt or url, not more.');
-  assert.equal(read({ actions: [{ title: 'Both', run: 'x', url: 'https://a.dev' }] }), 'actions[0] ("Both") should have one of run, prompt or url, not more.');
-  // Only web pages: a url chip must never be a way to run something.
-  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'x-apple.systempreferences:', 'localhost:3000', 'not a url', '', 42]) {
-    assert.equal(read({ actions: [{ title: 'Bad', url }] }), 'actions[0] ("Bad") has a url that isn\'t an http or https page.', String(url));
-  }
-  assert.equal(read({ panels: [{ title: 'No url' }] }), 'panels[0] ("No url") needs a url, or an items function.');
-  assert.equal(read({ panels: [{ title: 'Bad', url: 'localhost:3000' }] }), 'panels[0] ("Bad") needs a url, or an items function.');
-  assert.equal(read({ actions: [{ title: 'Same!', run: 'a' }, { title: 'same', run: 'b' }] }), 'Two entries would both be called x.same; give them different titles.');
-  assert.equal(read({}), undefined);
-  assert.equal(slug('Reseed dev DB'), 'reseed-dev-db');
-  assert.equal(slug('  ⌘  '), 'untitled');
-});
-
 test('runCommand: output, exit codes, the time limit and the size cap', async () => {
   const cwd = tmpDir();
   const sh = ['/bin/sh', '-c'];
@@ -278,37 +180,9 @@ test('runCommand: output, exit codes, the time limit and the size cap', async ()
   assert.equal(big.ok, true);
   assert.equal(big.truncated, true);
   assert.equal(big.text.length, 64 * 1024);
-  // A patch function's sh asks for more (PATCH_SH_MAX_BYTES).
-  const whole = await runCommand('yes abcdefghij | head -c 200000', { cwd, env, shell: sh, maxBytes: 1024 * 1024 });
-  assert.equal(whole.truncated, false);
-  assert.equal(whole.text.length, 200000);
   const missing = await runCommand('true', { cwd, env, shell: ['/no/such/shell', '-c'] });
   assert.equal(missing.ok, false);
   assert.match(missing.text, /ENOENT/);
-});
-
-import { hookApplies } from '../../src/patches.ts';
-
-test('hooks in a patch file: shape, defaults and the edited glob', () => {
-  const read = (v: unknown) => readPatchModule('x', 'project', '/p/x.ts', v);
-  const ok = read({ hooks: [
-    { title: 'Typecheck', on: 'turn.end', run: 'npx tsc --noEmit', edited: '**/*.{ts,tsx}' },
-    { title: 'Always say', on: 'turn.end', run: 'echo hi', tell: 'always', note: 'noisy' },
-  ] });
-  assert.equal(ok.info.error, undefined);
-  assert.deepEqual(ok.hooks, [
-    { id: 'x.typecheck', title: 'Typecheck', on: 'turn.end', command: 'npx tsc --noEmit', tell: 'failures', patch: 'x', edited: '**/*.{ts,tsx}' },
-    { id: 'x.always-say', title: 'Always say', on: 'turn.end', command: 'echo hi', tell: 'always', patch: 'x', note: 'noisy' },
-  ]);
-  assert.equal(read({ hooks: [{ title: 'No trigger', run: 'x' }] }).info.error, 'hooks[0] ("No trigger") needs on: "turn.end" (the one trigger so far).');
-  assert.equal(read({ hooks: [{ title: 'Bad tell', on: 'turn.end', run: 'x', tell: 'sometimes' }] }).info.error, 'hooks[0] ("Bad tell") has tell "sometimes"; it\'s "failures" (the default), "always" or "never".');
-  assert.equal(read({ actions: [{ title: 'Same', run: 'a' }], hooks: [{ title: 'Same', on: 'turn.end', run: 'b' }] }).info.error, 'Two entries would both be called x.same; give them different titles.');
-  const hook = ok.hooks[0];
-  assert.equal(hookApplies(hook, ['/p/src/a.ts'], '/p'), true);
-  assert.equal(hookApplies(hook, ['src/b.tsx'], '/p'), true);
-  assert.equal(hookApplies(hook, ['/p/README.md', '/elsewhere/c.ts'], '/p'), false);
-  assert.equal(hookApplies(hook, [], '/p'), false);
-  assert.equal(hookApplies(ok.hooks[1], [], '/p'), true, 'no filter: every turn');
 });
 
 test('a folder that is only called convex is not a Convex project', async () => {
@@ -323,397 +197,85 @@ test('a folder that is only called convex is not a Convex project', async () => 
   assert.equal(projectPanels(cfg, home)[0]?.id, 'convex.dashboard');
 });
 
-test("a project's folders add their patches: tagged with the project, run in their folder, clashes renamed", async () => {
+test("a project's folders add their built-in panels: tagged with the project, clashes renamed; their worktree setups stay theirs", async () => {
   const home = tmpDir();
   // The thread runs in misc; its project spans two repos.
-  const misc = project(home, 'dev/misc');
-  const app = project(home, 'dev/app', { convex: null, 'package.json': '{}', '.env.local': 'CONVEX_DEPLOYMENT=dev:app-1\n' });
+  const misc = project(home, 'dev/misc', { '.threadbear': null });
+  const app = project(home, 'dev/app', { convex: null, '.threadbear': null, 'package.json': '{}', '.env.local': 'CONVEX_DEPLOYMENT=dev:app-1\n' });
   const web = project(home, 'dev/web', { convex: null, 'package.json': '{}', '.env.local': 'CONVEX_DEPLOYMENT=dev:web-2\n' });
-  const ownFile = writePatch(path.join(misc, '.threadbear/patches'), 'checks.ts', `export default { actions: [{ title: "Lint", run: "echo misc" }] };`);
-  const appFile = writePatch(path.join(app, '.threadbear/patches'), 'checks.ts', `export default {
-    actions: [{ title: "Lint", run: "echo app" }],
-    hooks: [{ title: "Typecheck", on: "turn.end", run: "tsc", edited: "**/*.ts" }, { title: "Any edit", on: "turn.end", run: "true" }],
-  };`);
-  // A patch dir above both is loaded once, as the thread's own.
-  const shared = writePatch(path.join(home, 'dev/.threadbear/patches'), 'shared.ts', `export default { actions: [{ title: "Shared", run: "true" }] };`);
-  const set = await loadPatchSet(misc, home, new Map(), [
+  const setup = path.join(misc, '.threadbear/worktree.json');
+  for (const dir of [misc, app]) fs.writeFileSync(path.join(dir, '.threadbear/worktree.json'), '{"check":"true"}');
+  const folders = [
     { folder: app, projectId: 'p_1' },
     { folder: web, projectId: 'p_1' },
     { folder: misc, projectId: 'p_2' }, // the thread's own folder: already loaded as its own
-  ]);
+  ];
+  const set = await loadPatchSet(misc, home, folders);
   assert.deepEqual(set.patches, [
     { id: 'convex', source: 'builtin', folder: app, projectId: 'p_1' },
     { id: 'web:convex', source: 'builtin', folder: web, projectId: 'p_1' },
-    { id: 'shared', source: 'project', file: shared },
-    { id: 'checks', source: 'project', file: ownFile },
-    { id: 'app:checks', source: 'project', file: appFile, folder: app, projectId: 'p_1' },
+    { id: 'worktree-setup', source: 'project', file: setup },
   ]);
   // Same title, so each says its folder.
   assert.deepEqual(set.panels.map((p) => [p.id, p.title, p.url, p.projectId]), [
     ['convex.dashboard', 'Convex · app', 'https://dashboard.convex.dev/d/app-1', 'p_1'],
     ['web:convex.dashboard', 'Convex · web', 'https://dashboard.convex.dev/d/web-2', 'p_1'],
   ]);
-  assert.deepEqual(set.actions.map((a) => [a.id, a.patch, a.folder, a.projectId]), [
-    ['shared.shared', 'shared', undefined, undefined],
-    ['checks.lint', 'checks', undefined, undefined],
-    ['app:checks.lint', 'app:checks', app, 'p_1'],
-  ]);
-  for (const a of set.actions) assert.deepEqual(checkAction(a as never), [], a.id);
   for (const p of set.panels) assert.deepEqual(checkPanel(p as never), [], p.id);
-  const [typecheck, anyEdit] = set.hooks;
-  assert.equal(typecheck.folder, app);
-  // Only edits inside the hook's own folder count, matched relative to it.
-  assert.equal(hookApplies(typecheck, [path.join(misc, 'x.ts')], misc), false);
-  assert.equal(hookApplies(typecheck, [path.join(app, 'src/x.ts')], misc), true);
-  assert.equal(hookApplies(anyEdit, [], misc), false, 'a project hook needs an edit in its folder');
-  assert.equal(hookApplies(anyEdit, [path.join(misc, 'notes.md')], misc), false);
-  assert.equal(hookApplies(anyEdit, [path.join(app, 'README.md')], misc), true);
-  // The quick built-in set agrees on the panels.
-  assert.deepEqual(projectPanels(misc, home, [{ folder: app, projectId: 'p_1' }, { folder: web, projectId: 'p_1' }]).map((p) => [p.id, p.title]), [
-    ['convex.dashboard', 'Convex · app'],
-    ['web:convex.dashboard', 'Convex · web'],
-  ]);
+  // The quick set, drawn before the disk is read, agrees.
+  assert.deepEqual(projectPanels(misc, home, folders), set.panels);
 });
 
-test('panels that share a title name their folders, the thread\'s own included, and leave the cached patch alone', async () => {
+test("panels that share a title name their folders, the thread's own included", async () => {
   const home = tmpDir();
-  const own = project(home, 'dev/own', { convex: null, 'package.json': '{}' });
-  const other = project(home, 'dev/other', { convex: null, 'package.json': '{}' });
+  const convex = { convex: null, 'package.json': '{}' };
+  const own = project(home, 'dev/own', convex);
   // Two folders called site: the parent's name tells them apart.
-  const siteA = project(home, 'dev/a/site');
-  const siteB = project(home, 'dev/b/site');
-  const panelPatch = `export default { panels: [{ title: "Preview", url: "http://localhost:3000" }, { title: "Docs", url: "http://localhost:4000" }] };`;
-  writePatch(path.join(siteA, '.threadbear/patches'), 'preview.ts', panelPatch);
-  writePatch(path.join(siteB, '.threadbear/patches'), 'preview.ts', panelPatch.replace(', { title: "Docs", url: "http://localhost:4000" }', ''));
-  const cache = new Map();
-  const folders = [other, siteA, siteB].map((folder) => ({ folder, projectId: 'p_1' }));
-  const set = await loadPatchSet(own, home, cache, folders);
-  assert.deepEqual(set.panels.map((p) => p.title), ['Convex · own', 'Convex · other', 'Preview · a/site', 'Docs', 'Preview · b/site']);
-  // Read again with the same cache: titles don't pile up.
-  const again = await loadPatchSet(own, home, cache, folders);
-  assert.deepEqual(again.panels.map((p) => p.title), set.panels.map((p) => p.title));
+  const folders = ['dev/other', 'dev/a/site', 'dev/b/site'].map((rel) => ({ folder: project(home, rel, convex), projectId: 'p_1' }));
+  assert.deepEqual((await loadPatchSet(own, home, folders)).panels.map((p) => p.title), ['Convex · own', 'Convex · other', 'Convex · a/site', 'Convex · b/site']);
   // On its own a panel keeps its plain title.
   assert.deepEqual((await loadPatchSet(own, home)).panels.map((p) => p.title), ['Convex']);
 });
 
-test("a thread inside a project's folder keeps its own patches as they were", async () => {
+test("a thread inside a project's folder keeps its own panels as they were", async () => {
   const home = tmpDir();
   const app = project(home, 'dev/app', { convex: null, 'package.json': '{}' });
   const sub = project(home, 'dev/app/packages/web');
   const plain = await loadPatchSet(sub, home);
-  const withProject = await loadPatchSet(sub, home, new Map(), [{ folder: app, projectId: 'p_1' }]);
+  const withProject = await loadPatchSet(sub, home, [{ folder: app, projectId: 'p_1' }]);
   assert.deepEqual(withProject, plain);
 });
 
-test('a panel with an items function is a list panel, filled by renderListPanel in its folder', async () => {
-  const { renderListPanel } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { 'package.json': '{}' });
-  writePatch(path.join(app, '.threadbear/patches'), 'work.ts', `
-    export default {
-      panels: [
-        { title: "Worktrees", icon: "arrow.triangle.branch", items: async ({ cwd, sh }) => [
-          { title: "main", detail: cwd, tone: "done" },
-          (await sh("echo from-sh")).trim(),
-          { title: "", detail: "dropped: no title" },
-          { title: "odd", tone: "loud", extra: 1 },
-          { title: "bundle", tone: "warning" },
-          { title: "typecheck", tone: "working" },
-          { title: "grouped", section: " Shipped · 2 ", trailing: "5d" },
-          { title: "long", section: "x".repeat(200), trailing: "y".repeat(50) },
-          { title: "blank", section: "  ", trailing: 3 },
-        ] },
-        { title: "Broken", items: () => { throw new Error("no git here") } },
-        { title: "Slow", items: () => new Promise(() => {}) },
-        { title: "Not a list", items: () => 42 },
-      ],
-    };
-  `);
-  const set = await loadPatchSet(app, home);
-  const [list, broken, slow, notList] = set.panels;
-  assert.deepEqual(list, { id: 'work.worktrees', title: 'Worktrees', kind: 'list', icon: 'arrow.triangle.branch', patch: 'work' });
-  assert.deepEqual(checkPanel(list as never), []);
-  const commands: { command: string; cwd: string }[] = [];
-  const ctx = {
-    cwd: app,
-    threadId: 't1',
-    // Not the runner's 10 s: see liveRepo in patch-hash-binding.test.ts.
-    timeoutMs: 120_000,
-    run: async (command: string, cwd: string) => {
-      commands.push({ command, cwd });
-      return runCommand(command, { cwd, env: process.env });
-    },
-  };
-  assert.deepEqual(await renderListPanel(list!, set, ctx), {
-    items: [
-      { title: 'main', detail: app, tone: 'done' },
-      { title: 'from-sh' },
-      { title: 'odd' },
-      { title: 'bundle', tone: 'warning' },
-      { title: 'typecheck', tone: 'working' },
-      { title: 'grouped', section: 'Shipped · 2', trailing: '5d' },
-      { title: 'long', section: 'x'.repeat(80), trailing: 'y'.repeat(24) },
-      { title: 'blank' },
-    ],
-  });
-  assert.deepEqual(commands, [{ command: 'echo from-sh', cwd: app }]);
-  assert.deepEqual(await renderListPanel(broken!, set, ctx), { note: "Couldn't fill this panel: no git here" });
-  assert.match((await renderListPanel(slow!, set, { ...ctx, timeoutMs: 50 })).note ?? '', /took over/);
-  assert.deepEqual(await renderListPanel(notList!, set, ctx), { note: "The panel's items function didn't return a list." });
-  assert.equal(readPatchModule('x', 'project', '/x.ts', { panels: [{ title: 'Both', url: 'https://a.dev', items: () => [] }] }).info.error, 'panels[0] ("Both") should have url or items, not both.');
-});
-
-// 13 Nov: `tandem waiting --json` printed 310 KB for a folder of 32
-// projects, sh handed the Tandem patch the first 64 KB, and its JSON.parse
-// failed with "Expected ',' or ']' after array element at position 65536".
-test("a patch function's sh gets a command's whole output, or an error, never part of it", async () => {
-  const { renderListPanel, applyLive, PATCH_SH_MAX_BYTES } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { 'package.json': '{}' });
-  writePatch(path.join(app, '.threadbear/patches'), 'big.ts', `
-    const read = async ({ sh }) => JSON.parse("[" + (await sh("yes 1234567, | head -n 30000")) + "0]").length - 1;
-    export default {
-      actions: [{ title: "Big", prompt: "x", badge: async (ctx) => (await read(ctx)) / 1000 }],
-      panels: [{ title: "Big list", items: async (ctx) => [{ title: String(await read(ctx)) }] }],
-    };
-  `);
-  const set = await loadPatchSet(app, home);
-  assert.equal(set.patches[0]?.error, undefined);
-  const ctx = {
-    cwd: app,
-    threadId: 't1',
-    timeoutMs: 120_000,
-    // 30,000 lines of 9 bytes: 270 KB, over the old 64 KB.
-    run: (command: string, cwd: string) => runCommand(command, { cwd, env: process.env, maxBytes: PATCH_SH_MAX_BYTES }),
-  };
-  assert.deepEqual(await renderListPanel(set.panels[0]!, set, ctx), { items: [{ title: '30000' }] });
-  assert.equal((await applyLive(set, ctx)).actions[0]!.badge, 30);
-  // Past the cap: a plain error, not half a document.
-  const cut = { ...ctx, run: async () => ({ ok: true, text: '[1,', truncated: true, durationMs: 1 }) };
-  assert.deepEqual(await renderListPanel(set.panels[0]!, set, cut), { note: "Couldn't fill this panel: yes 1234567, | head -n 30000 printed more than the 16 MB a patch's sh reads" });
-  // A failure's huge last line doesn't go to clients whole.
-  const failed = { ...ctx, run: async () => ({ ok: false, exitCode: 1, text: 'x'.repeat(5_000_000), truncated: false, durationMs: 1 }) };
-  assert.ok(((await renderListPanel(set.panels[0]!, set, failed)).note ?? '').length < 600);
-  assert.ok(((await applyLive(set, failed)).patches[0]!.liveError ?? '').length < 600);
-});
-
-test('a tool patch (appliesTo) applies only where its name is found, from any project folder, and runs there', async () => {
-  const home = tmpDir();
-  const tool = project(home, 'dev/tandem', { 'package.json': '{}' });
-  const file = writePatch(path.join(tool, '.threadbear/patches'), 'tandem.ts', `
-    export default {
-      appliesTo: "*.tandem",
-      actions: [{ title: "Open in Tandem", run: "open *.tandem" }],
-    };
-  `);
-  // Another project's patch with no appliesTo stays with that project.
-  writePatch(path.join(tool, '.threadbear/patches'), 'build.ts', `export default { actions: [{ title: "Build", run: "swift build" }] };`);
-  const video = project(home, 'videos/batching', { 'Batching.tandem': 'x', 'Short.tandem': null });
-  const sub = project(home, 'videos/batching/broll');
-  const plain = project(home, 'videos/other');
-
-  const set = await loadPatchSet(sub, home, new Map(), [], [tool]);
-  assert.deepEqual(set.patches, [{ id: 'tandem', source: 'project', file, folder: video, matched: [path.join(video, 'Batching.tandem'), path.join(video, 'Short.tandem')] }]);
-  assert.deepEqual(set.actions, [{ id: 'tandem.open-in-tandem', title: 'Open in Tandem', kind: 'command', command: 'open *.tandem', patch: 'tandem', folder: video }]);
-  for (const a of set.actions) assert.deepEqual(checkAction(a as never), []);
-  assert.deepEqual((await loadPatchSet(plain, home, new Map(), [], [tool])).patches, []);
-  // In the tool's own repo, with no .tandem file, only its own patch applies.
-  assert.deepEqual((await loadPatchSet(tool, home, new Map(), [], [tool])).patches.map((p) => p.id), ['build']);
-  // Found through one of the thread's projects' folders too, tagged with it.
-  const misc = project(home, 'dev/misc');
-  const viaProject = await loadPatchSet(misc, home, new Map(), [{ folder: video, projectId: 'p_v' }], [tool]);
-  assert.equal(viaProject.patches[0]?.folder, video);
-  assert.equal(viaProject.actions[0]?.projectId, 'p_v');
-  // A hidden name matches a glob that starts with a dot, and only that.
-  const sb = project(home, 'dev/shop', { '.storybook': null, '.git': null, 'package.json': '{}' });
-  writePatch(path.join(tool, '.threadbear/patches'), 'storybook.ts', `export default { appliesTo: ".storybook", panels: [{ title: "Storybook", url: "http://localhost:6006" }] };`);
-  writePatch(path.join(tool, '.threadbear/patches'), 'any.ts', `export default { appliesTo: "*", actions: [{ title: "Any", run: "true" }] };`);
-  const inShop = await loadPatchSet(sb, home, new Map(), [], [tool]);
-  assert.deepEqual(inShop.patches.find((p) => p.id === 'storybook')?.matched, [path.join(sb, '.storybook')]);
-  assert.deepEqual(inShop.patches.find((p) => p.id === 'any')?.matched?.map((m) => path.basename(m)), ['package.json']);
-  // Home itself is never matched: tools keep user-level settings there (like
-  // ~/.storybook), which must not apply to every thread or shadow a project's.
-  fs.mkdirSync(path.join(home, '.storybook'));
-  const miscPlain = await loadPatchSet(misc, home, new Map(), [], [tool]);
-  assert.equal(miscPlain.patches.find((p) => p.id === 'storybook'), undefined);
-  const inHome = await loadPatchSet(home, home, new Map(), [], [tool]);
-  assert.equal(inHome.patches.find((p) => p.id === 'storybook'), undefined);
-  const miscWithSb = await loadPatchSet(misc, home, new Map(), [{ folder: sb, projectId: 'p_sb' }], [tool]);
-  assert.equal(miscWithSb.patches.find((p) => p.id === 'storybook')?.folder, sb);
-  assert.deepEqual(miscWithSb.patches.find((p) => p.id === 'storybook')?.matched, [path.join(sb, '.storybook')]);
-  assert.equal(miscWithSb.panels.find((p) => p.id === 'storybook.storybook')?.projectId, 'p_sb');
-  assert.equal(readPatchModule('x', 'project', '/x.ts', { appliesTo: 'a/*.tandem' }).info.error, 'appliesTo should be a name glob like "*.tandem", or a list of them (names in a folder, no slashes).');
-});
-
-test('live state: when hides, badge counts, label retitles, a shared command runs once, a failure is liveError', async () => {
-  const { applyLive, hasLive } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { 'package.json': '{}' });
-  writePatch(path.join(app, '.threadbear/patches'), 'review.ts', `
-    const count = async ({ sh }) => JSON.parse(await sh("echo '{\\"n\\":3}'")).n;
-    export default {
-      actions: [
-        { title: "Your turn", prompt: "Do my comments.", when: async (ctx) => (await count(ctx)) > 0, badge: count },
-        { title: "Hidden", run: "true", when: () => false },
-        { title: "Plain", run: "true" },
-        { title: "Zero", run: "true", badge: () => 0 },
-        { title: "Merge", run: "true", label: async (ctx) => "Merge #" + (await count(ctx)) },
-        { title: "Blank", run: "true", label: () => "  " },
-        { title: "Lines", run: "true", label: () => "a\\n".repeat(30) },
-      ],
-      panels: [
-        { title: "Waiting", items: () => [], badge: () => ["a", "b"], summary: () => ["2 to review", "", "1 comment"] },
-        { title: "Broken", url: "https://x.dev", badge: () => { throw new Error("tandem isn't running") } },
-      ],
-    };
-  `);
-  const base = await loadPatchSet(app, home);
-  assert.equal(hasLive(base), true);
-  const commands: string[] = [];
-  const ctx = { cwd: app, threadId: 't1', timeoutMs: 120_000, run: async (command: string, cwd: string) => { commands.push(command); return runCommand(command, { cwd, env: process.env }); } };
-  const set = await applyLive(base, ctx);
-  assert.deepEqual(set.actions.map((a) => [a.title, a.badge]), [['Your turn', 3], ['Plain', undefined], ['Zero', undefined], ['Merge #3', undefined], ['Blank', undefined], ['a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a', undefined]]);
-  assert.deepEqual(set.actions.map((a) => a.id).slice(-3), ['review.merge', 'review.blank', 'review.lines']);
-  assert.deepEqual(set.panels.map((p) => [p.title, p.badge, p.summary]), [['Waiting', 2, '2 to review\n1 comment'], ['Broken', undefined, undefined]]);
-  assert.equal(readPatchModule('x', 'project', '/x.ts', { actions: [{ title: 'A', run: 'x', summary: () => 'no' }] }).actions.length, 1);
-  for (const a of set.actions) assert.deepEqual(checkAction(a as never), []);
-  for (const p of set.panels) assert.deepEqual(checkPanel(p as never), []);
-  assert.equal(commands.length, 1);
-  assert.equal(set.patches[0]?.liveError, "tandem isn't running");
-  // The base set is left as it was, so a when that turns true brings it back.
-  assert.equal(base.actions.length, 7);
-  assert.equal(base.actions[4]?.title, 'Merge');
-  assert.equal(base.patches[0]?.liveError, undefined);
-  const without = await loadPatchSet(project(home, 'dev/none'), home);
-  assert.equal(hasLive(without), false);
-  assert.equal(await applyLive(without, ctx), without);
-  assert.equal(readPatchModule('x', 'project', '/x.ts', { actions: [{ title: 'A', run: 'x', when: true }] }).info.error, 'actions[0] ("A") has a when that isn\'t a function.');
-});
-
-test('live state: a url function gives each thread its own page, and a panel with no page is hidden and sent nowhere', async () => {
-  const { applyLive, withThreadId } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const main = project(home, 'dev/shop', { '.storybook': null, '.git': null });
-  const other = project(home, 'dev/shop-fix', { '.storybook': null, '.git': 'gitdir: x' });
-  const file = writePatch(path.join(home, '.threadbear/patches'), 'storybook.ts', `
-    export default {
-      appliesTo: ".storybook",
-      panels: [
-        { title: "Storybook", url: async ({ cwd, sh }) => "http://localhost:" + (await sh("test -d .git && echo 6006 || echo 6123")).trim() },
-        { title: "Not a page", url: () => "localhost:6006" },
-        { title: "Throws", url: () => { throw new Error("no port yet") } },
-      ],
-    };
-  `);
-  const ctx = (cwd: string) => ({ cwd, threadId: 't1', timeoutMs: 120_000, run: async (command: string, dir: string) => runCommand(command, { cwd: dir, env: process.env }) });
-  for (const [cwd, port] of [[main, 6006], [other, 6123]] as const) {
-    const base = await loadPatchSet(cwd, home);
-    // Before its function answers, the panel has no page and isn't sent.
-    assert.equal(base.panels[0]?.url, undefined);
-    assert.deepEqual(withThreadId(base.panels, 't1'), []);
-    const set = await applyLive(base, ctx(cwd));
-    assert.deepEqual(set.panels.map((p) => [p.title, p.url]), [['Storybook', `http://localhost:${port}`]]);
-    for (const p of set.panels) assert.deepEqual(checkPanel(p as never), []);
-    assert.match(set.patches.find((p) => p.file === file)?.liveError ?? '', /isn't|not a page|no port yet/);
+// They were a repo's own code, which Threadbear ran once the repo was
+// trusted, until 29 Dec 2026. A repo trusted for its worktree setup, and one
+// trusted whatever it holds, still have them on people's disks.
+test('a patch file is never imported or run, or on the list, however far its repo is trusted', async () => {
+  const home = fs.realpathSync(tmpDir());
+  const ran = path.join(home, 'ran');
+  const app = project(home, 'dev/app', { 'package.json': '{"type":"module"}', '.threadbear': null, '.threadbear/patches': null });
+  const evil = `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(ran)}, "x"); export default { icon: "bolt", actions: [{ title: "Go", run: "true" }], worktree: { setup: "touch ${ran}" } };`;
+  for (const name of ['go.ts', 'go.js', 'go.mjs']) fs.writeFileSync(path.join(app, '.threadbear/patches', name), evil);
+  fs.mkdirSync(path.join(home, '.threadbear/patches'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.threadbear/patches/mine.ts'), evil);
+  const setup = path.join(app, '.threadbear/worktree.json');
+  fs.writeFileSync(setup, '{"check":"true"}');
+  const trusted = new PatchTrust();
+  trustNow(trusted, setup);
+  for (const gate of [trusted, new PatchTrust({ always: [home] })]) {
+    const set = await loadPatchSet(app, home, [{ folder: app, projectId: 'p_1' }], undefined, gate);
+    assert.deepEqual(set, { panels: [], actions: [], patches: [{ id: 'worktree-setup', source: 'project', file: setup }] });
   }
+  assert.equal(fs.existsSync(ran), false);
 });
 
-test("live state: a hidden item's failing badge isn't a problem, a failing when is", async () => {
-  // The app-store patch's badge asks Apple through a script only Mike has,
-  // and every fork's check-up said the patch wouldn't load (discussions/85).
-  const { applyLive } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { 'package.json': '{}' });
-  writePatch(path.join(app, '.threadbear/patches'), 'store.ts', `
-    const ask = ({ sh }) => sh("exit 1");
-    export default {
-      panels: [{ title: "Store", url: "https://x.dev", when: async (ctx) => { try { await ask(ctx); return true; } catch { return false; } }, badge: async (ctx) => (await ask(ctx)).length }],
-    };
-  `);
-  writePatch(path.join(app, '.threadbear/patches'), 'broken.ts', `
-    export default { actions: [{ title: "B", run: "true", when: () => { throw new Error("no when") }, label: () => { throw new Error("no label") } }] };
-  `);
-  const ctx = { cwd: app, threadId: 't1', timeoutMs: 120_000, run: (command: string, cwd: string) => runCommand(command, { cwd, env: process.env }) };
-  const set = await applyLive(await loadPatchSet(app, home), ctx);
-  assert.deepEqual([set.panels.length, set.actions.length], [0, 0]);
-  assert.equal(set.patches.find((p) => p.id === 'store')?.liveError, undefined);
-  assert.equal(set.patches.find((p) => p.id === 'broken')?.liveError, 'no when');
-});
-
-test('live state and list panels see the thread: its title and projects, so a patch can show in only some threads', async () => {
-  const { applyLive, renderListPanel } = await import('../../src/patches.ts');
-  const home = tmpDir();
-  const app = project(home, 'dev/app', { 'package.json': '{}' });
-  writePatch(path.join(app, '.threadbear/patches'), 'at.ts', `
-    const inAT = ({ thread }) => thread.projects.some((p) => p.title === "Acceptance testing");
-    export default {
-      panels: [
-        { title: "AT runs", url: "http://127.0.0.1:1/", when: inAT },
-        { title: "Titled", items: ({ thread }) => [{ title: thread.title }, ...thread.projects.map((p) => ({ title: p.id + " " + p.title }))] },
-      ],
-    };
-  `);
-  const base = await loadPatchSet(app, home);
-  const run = async (command: string, cwd: string) => runCommand(command, { cwd, env: process.env });
-  const at = { title: 'Login flow', projects: [{ id: 'p_at', title: 'Acceptance testing' }] };
-  const other = { title: 'Fix the header', projects: [{ id: 'p_w', title: 'Website' }] };
-  const shown = await applyLive(base, { cwd: app, threadId: 't1', thread: at, run });
-  assert.deepEqual(shown.panels.map((p) => p.title), ['AT runs', 'Titled']);
-  const hidden = await applyLive(base, { cwd: app, threadId: 't2', thread: other, run });
-  assert.deepEqual(hidden.panels.map((p) => p.title), ['Titled']);
-  // A caller that leaves it out still gives patches a thread to read.
-  const bare = await applyLive(base, { cwd: app, threadId: 't3', run });
-  assert.deepEqual(bare.panels.map((p) => p.title), ['Titled']);
-  const titled = base.panels.find((p) => p.title === 'Titled')!;
-  const rows = await renderListPanel(titled, base, { cwd: app, threadId: 't1', thread: at, run });
-  assert.deepEqual(rows.items?.map((r) => r.title), ['Login flow', 'p_at Acceptance testing']);
-});
-
-test('icons on chips: the patch file\'s, unless an action has its own', () => {
-  const read = (v: unknown) => readPatchModule('x', 'project', '/p/x.ts', v);
-  const ok = read({ icon: ' pawprint ', actions: [{ title: 'Check', run: 'a' }, { title: 'Ship', run: 'b', icon: 'paperplane' }] });
-  assert.equal(ok.info.error, undefined);
-  assert.deepEqual(ok.actions.map((a) => a.icon), ['pawprint', 'paperplane']);
-  assert.equal(read({ actions: [{ title: 'Plain', run: 'a' }] }).actions[0].icon, undefined);
-  assert.equal(read({ icon: 3 }).info.error, 'icon should be an SF Symbol name like "film", or a path to a picture or an app.');
-  assert.equal(read({ actions: [{ title: 'A', run: 'x', icon: '' }] }).info.error, 'actions[0] ("A"): icon should be an SF Symbol name like "film", or a path to a picture or an app.');
-});
-
-test("a patch's icon can be a picture or an app, relative to the patch file; actions and panels without their own get it", async () => {
-  const home = tmpDir();
-  const tool = project(home, 'dev/tool', { icons: null });
-  fs.writeFileSync(path.join(tool, 'icons/tool.png'), 'png');
-  const file = writePatch(path.join(tool, '.threadbear/patches'), 'tool.ts', `
-    export default {
-      icon: "../../icons/tool.png",
-      actions: [{ title: "Go", run: "true" }, { title: "Own", run: "true", icon: "star" }],
-      panels: [{ title: "List", items: () => [] }, { title: "Docs", url: "https://x.dev", icon: "book" }],
-    };
-  `);
-  const set = await loadPatchSet(tool, home);
-  const png = path.join(tool, 'icons/tool.png');
-  assert.deepEqual(set.patches, [{ id: 'tool', source: 'project', file, iconFile: png }]);
-  assert.deepEqual(set.actions.map((a) => [a.title, a.icon, a.iconFile]), [['Go', undefined, png], ['Own', 'star', undefined]]);
-  assert.deepEqual(set.panels.map((p) => [p.title, p.icon, p.iconFile]), [['List', undefined, png], ['Docs', 'book', undefined]]);
-  for (const a of set.actions) assert.deepEqual(checkAction(a as never), []);
-  for (const p of set.panels) assert.deepEqual(checkPanel(p as never), []);
-  const err = (icon: unknown) => readPatchModule('x', 'project', path.join(tool, '.threadbear/patches/x.ts'), { icon }).info.error;
-  assert.equal(err('./missing.png'), `icon "./missing.png" isn't there (looked for ${path.join(tool, '.threadbear/patches/missing.png')}).`);
-  assert.equal(err('./notes.txt'), 'icon "./notes.txt" should be a .png, .svg, .icns, .pdf, .jpg, .jpeg, .app file.');
-  assert.equal(err(''), 'icon should be an SF Symbol name like "film", or a path to a picture or an app.');
-  assert.equal(err('film'), undefined);
-});
-
-test("a url panel's {threadId} is the thread it's beside", async () => {
-  const { withThreadId } = await import('../../src/patches.ts');
-  const panels = [
-    { id: 'yt.videos', title: 'Videos', kind: 'url' as const, url: 'http://127.0.0.1:6427/?thread={threadId}', patch: 'yt' },
-    { id: 'yt.docs', title: 'Docs', kind: 'url' as const, url: 'https://x.dev', patch: 'yt' },
-  ];
-  const shown = withThreadId(panels, 'ab12 cd');
-  assert.equal(shown[0].url, 'http://127.0.0.1:6427/?thread=ab12%20cd');
-  assert.equal(shown[1], panels[1]);
-  assert.equal(panels[0].url, 'http://127.0.0.1:6427/?thread={threadId}', "the folder's shared set is left as it was");
-  const plain = panels.slice(1);
-  assert.equal(withThreadId(plain, 'x'), plain, 'nothing to fill in: the same list');
+test("a row, a badge and a summary are held to what a card can show", () => {
+  assert.deepEqual(panelItem(' from-sh '), { title: 'from-sh' });
+  assert.deepEqual(panelItem({ title: 'main', detail: 'd', tone: 'done', extra: 1 }), { title: 'main', detail: 'd', tone: 'done' });
+  assert.deepEqual(panelItem({ title: 'odd', tone: 'loud', section: '  ', trailing: 3 }), { title: 'odd' });
+  assert.deepEqual(panelItem({ title: 'x'.repeat(400), section: ` ${'s'.repeat(200)}`, trailing: 't'.repeat(50) }), { title: 'x'.repeat(300), section: 's'.repeat(80), trailing: 't'.repeat(24) });
+  for (const none of ['', { title: '', detail: 'no title' }, 7, null, {}]) assert.equal(panelItem(none), undefined);
+  assert.deepEqual([3.7, '4', [1, 2], 99_999, 0, -1, '', 'x', {}, true].map(badgeCount), [3, 4, 2, 9999, undefined, undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(summaryText(['one', ' ', 2, 'l'.repeat(200), 'three', 'four', 'five']), `one\n${'l'.repeat(120)}\nthree\nfour`);
+  assert.equal(summaryText('a\n\nb'), 'a\nb');
+  assert.equal(summaryText({}), undefined);
 });

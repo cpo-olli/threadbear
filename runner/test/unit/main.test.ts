@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
@@ -12,6 +14,7 @@ import { RpcServer } from '../../src/rpc.ts';
 import { RunnerClient } from '../../src/client.ts';
 import { writeDrainInfo } from '../../src/handover.ts';
 import { nullLogger } from '../../src/log.ts';
+import { BACKEND_API_VERSION } from '../../src/sync.ts';
 import { PatchTrust } from '../../src/patch-trust.ts';
 import { checkStateFile } from '../../src/schedule-check.ts';
 import { Scheduler } from '../../src/schedules.ts';
@@ -20,7 +23,7 @@ import { appRestartsPath } from '../../src/app-restarts.ts';
 
 const RUNNER_DIR = path.join(import.meta.dirname, '..', '..');
 
-function startRunner(home: string, port = 0): { proc: ChildProcess; out: () => string; listening: Promise<number>; exited: Promise<number | null> } {
+function startRunner(home: string, port = 0, env: NodeJS.ProcessEnv = {}): { proc: ChildProcess; out: () => string; listening: Promise<number>; exited: Promise<number | null> } {
   let out = '';
   const proc = spawn(process.execPath, ['src/main.ts'], {
     cwd: RUNNER_DIR,
@@ -37,6 +40,7 @@ function startRunner(home: string, port = 0): { proc: ChildProcess; out: () => s
       THREADBEAR_CODEX_MAIN_DIR: path.join(home, 'no-codex-main'),
       THREADBEAR_TOKEN_STATS_LIMITS: path.join(home, 'no-limits.json'),
       THREADBEAR_CLI_UPDATES: 'off',
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -118,8 +122,9 @@ test('a thread waiting on an app restart gets its summary while the runner start
 
 async function connectOwner(port: number, token: string): Promise<RunnerClient> {
   // Under load the runner's peer process lookup can time out and close with
-  // 4503 ("try again"); retry until PATIENCE_MS as error-restart.test.ts does.
-  const end = Date.now() + PATIENCE_MS;
+  // 4503 ("try again"); retry as error-restart.test.ts does, for longer: a try can take
+  // seconds to be closed, and a minute ran out beside a landing's check (21 Dec).
+  const end = Date.now() + 3 * PATIENCE_MS;
   for (;;) {
     let client: RunnerClient | undefined;
     try {
@@ -206,5 +211,68 @@ for (const createdAway of [false, true]) test(`the production scheduler runs a d
     await oldServer.close();
     oldProcess.kill('SIGTERM');
     await oldExited;
+  }
+});
+
+test("a runner tells Convex of thread search as runner.json has it, and that its user turned sending on only where they did", async () => {
+  // A Convex that answers each heartbeat, and nothing else.
+  const beats: Record<string, unknown>[] = [];
+  const convex = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      const { path: fn, args } = JSON.parse(body || '{}') as { path?: string; args?: { runner: Record<string, unknown> }[] };
+      if (fn === 'sync:heartbeat') beats.push([args].flat()[0]!.runner);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ status: 'success', value: fn === 'sync:heartbeat' ? { apiVersion: BACKEND_API_VERSION } : null }));
+    });
+  });
+  await new Promise<void>((r) => convex.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(convex.address() as AddressInfo).port}`;
+  try {
+    for (const [experiments, want] of [
+      [{ archiveSearch: true }, ['here', undefined]],
+      [{ archiveSearch: true, archiveShare: true }, ['shared', undefined]],
+      [{ archiveSearch: true, archiveShare: true, archiveShareByUser: true }, ['shared', true]],
+    ] as const) {
+      beats.length = 0;
+      const home = tmpDir();
+      fs.writeFileSync(path.join(home, 'runner.json'), JSON.stringify({ experiments: { ...experiments, taskWorkspace: true }, sync: { url, runnerId: 'mini00000001' } }));
+      fs.mkdirSync(path.join(home, 'secrets'));
+      fs.writeFileSync(path.join(home, 'secrets', 'convex-key'), 'tbr_test');
+      // check.sh turns sync off for every test (THREADBEAR_SYNC); this one's goes to the Convex above alone.
+      const r = startRunner(home, 0, { THREADBEAR_SYNC: 'on', THREADBEAR_SYNC_URL: url });
+      const heard = async (cond: () => boolean, what: string) => {
+        await patiently(cond);
+        assert.ok(cond(), `${what}; heartbeats: ${JSON.stringify(beats)}\n${r.out()}\n${fs.readFileSync(path.join(home, 'runner.log'), 'utf8').slice(-4000)}`);
+      };
+      try {
+        await r.listening;
+        await heard(() => beats.length > 0, 'no heartbeat');
+        // The first goes before Convex's version is known, so it says neither: an urgent task brings the next forward.
+        const client = await connectOwner(await r.listening, readToken(home)!);
+        await client.call('tasks.create', { projectId: 'unfiled', title: 'Now', priority: 'urgent' });
+        await heard(() => beats.length > 1, 'no second heartbeat');
+        assert.deepEqual([beats.at(-1)!.threadSearch, beats.at(-1)!.sendsThreads], want);
+        // Switched off: noted as it's written, not at the next minute's look, and Convex is told in seconds.
+        const note = path.join(home, 'archive-search', 'shared');
+        if (want[1]) {
+          await client.call('runner.status', {});
+          await heard(() => fs.existsSync(note), 'no note of what Convex was told');
+          assert.equal(fs.readFileSync(note, 'utf8'), 'held');
+          const at = performance.now();
+          await client.call('settings.update', { experiments: { archiveSearch: false } });
+          assert.equal(fs.readFileSync(note, 'utf8'), 'telling');
+          await heard(() => beats.at(-1)!.threadSearch === 'off', 'not told it is off');
+          assert.ok(performance.now() - at < 30_000);
+        }
+        client.close();
+      } finally {
+        r.proc.kill('SIGTERM');
+        await r.exited;
+      }
+    }
+  } finally {
+    convex.close();
   }
 });

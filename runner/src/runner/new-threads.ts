@@ -4,7 +4,7 @@
 // is the Runner; runner.ts puts them on its prototype.
 import type { Runner } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
-import { SAMPLE_THREADS, WELCOME_PATCH } from '../samples.ts';
+import { SAMPLE_THREADS } from '../samples.ts';
 import type { Account, EffortLevel, ImageRef, MessageOrigin, PermissionMode, Provider, ThreadStartedBy, ThreadSummary } from '../protocol.ts';
 import { CARRY_ON_GONE, CARRY_ON_MOVING, ErrorCode, LIMITS, PERSISTENT_EFFORT, RpcError } from '../protocol.ts';
 import type { CloudStart, ThreadRecord } from '../store.ts';
@@ -13,6 +13,7 @@ import { experimentOn } from '../experiments.ts';
 import { isDirectory } from '../fsutil.ts';
 import { ceilingMode, higherMode, LOWERED_SINCE, raises } from '../access.ts';
 import { poolLoginNote } from '../place-notes.ts';
+import { noneOn, SPRITE_CLAUDE_ONLY, SPRITE_ONE_THREAD } from '../cloud-sprites.ts';
 import { poolAccounts, standInFor } from '../pools.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,12 +21,12 @@ import crypto from 'node:crypto';
 import type { SendOptions, ThreadState } from '../runner.ts';
 import { checkImages, checkVideos, oneLine, titleFrom, userMessage } from './messages.ts';
 import type { PhoneVideoInput } from '../media.ts';
-import { effortTitle, explicitModelKind, modelRow, modelTitle, ModelListsPending, nativeModelProvider } from './models.ts';
+import { effortTitle, explicitModelKind, modelRow, modelTitle, ModelListsPending, nativeModelProvider, worksInSprite } from './models.ts';
 import { newRuntime } from './runtime.ts';
 import { providerInfo, providerName } from '../providers.ts';
 import { cutSafely } from '../safe-cut.ts';
+import { lostSetup } from '../old-patches.ts';
 import type { Spare } from './warm-start.ts';
-import { heldMode } from './outside.ts';
 import { keptElsewhere, keptFrom } from './pools.ts';
 
 // A message from the main Mac's queue for a thread on this cloud runner
@@ -105,8 +106,8 @@ async function startFollowUpOnce(r: Runner, params: { threadId: string; index: n
       ...(rec.poolId ? { poolId: rec.poolId, provider: rec.provider } : { accountId: rec.accountId }),
       ...(rec.model ? { model: rec.model } : {}),
       ...(rec.effort ? { effort: rec.effort } : {}),
-      permissionMode: heldMode(rec),
-      creatorMode: heldMode(rec),
+      permissionMode: r.reach(rec),
+      creatorMode: r.reach(rec),
       ...(projectIds.length ? { projectIds } : {}),
       ...(outside ? { outside } : {}),
       ...keptFrom(r, rec),
@@ -126,6 +127,9 @@ async function startFollowUpOnce(r: Runner, params: { threadId: string; index: n
   }
   return { thread: made.thread };
 }
+
+// The repos whose old patches a new thread has said something of.
+const lostSaid = new Set<string>();
 
 export const newThreadsPart = {
   // The Done card's "Start it in a new thread" (threads.carryOn; a phone's
@@ -289,7 +293,7 @@ export const newThreadsPart = {
   checkCreator(this: Runner, threadId: string | undefined, creatorMode: PermissionMode | undefined): void {
     if (!threadId || creatorMode === undefined) return;
     const st = this.threads.get(threadId);
-    const now = st && !st.rt.deleted ? heldMode(st.rec) : (this.modeElsewhere?.(threadId) ?? 'ask');
+    const now = st && !st.rt.deleted ? this.reach(st.rec) : (this.modeElsewhere?.(threadId) ?? 'ask');
     if (raises(ceilingMode(creatorMode), ceilingMode(now))) throw new RpcError(ErrorCode.notAllowed, LOWERED_SINCE);
   },
 
@@ -300,29 +304,22 @@ export const newThreadsPart = {
   // one it doesn't know (deleted meanwhile) counts as Ask, as for a creator.
   checkSender(this: Runner, sender: { threadId: string; mode: PermissionMode }): void {
     const st = this.threads.get(sender.threadId);
-    const now = st && !st.rt.deleted ? heldMode(st.rec) : (this.modeElsewhere?.(sender.threadId) ?? (this.draining ? undefined : 'ask'));
+    const now = st && !st.rt.deleted ? this.reach(st.rec) : (this.modeElsewhere?.(sender.threadId) ?? (this.draining ? undefined : 'ask'));
     if (now !== undefined && raises(ceilingMode(sender.mode), ceilingMode(now))) throw new RpcError(ErrorCode.notAllowed, LOWERED_SINCE);
   },
 
   // The tour's sample threads (docs/protocol.md, threads.samples; samples.ts):
   // made up exchanges written as finished turns, in the
-  // folder the app gives (~/ThreadbearThreads/Welcome, where its example patch
-  // is), so someone new has threads to hibernate, archive and look round.
+  // folder the app gives (~/ThreadbearThreads/Welcome), so someone new has threads to hibernate, archive and look round.
   // Asking again makes them afresh; remove deletes them all, archived and
   // hibernating ones too.
   samples(this: Runner, params: { cwd: string; remove?: boolean }): { threads: ThreadSummary[] } {
     // Any there are go first, made fresh each time: ones left by a tour that
-    // didn't finish could be hibernating, archived, in another folder, or
-    // from a runner that didn't trust the patch yet (Tinker Desk, 30 Oct).
+    // didn't finish could be hibernating, archived or in another folder.
     for (const st of [...this.threads.values()].filter((st) => st.rec.sample)) this.delete(st.rec.id);
     if (params.remove) return { threads: [] };
-    // The folder and its example patch, written here and trusted as written:
-    // one changed since is someone's code, and waits like any other.
     const cwd = path.resolve(expandHome(params.cwd));
-    const patchFile = path.join(cwd, '.threadbear', 'patches', 'welcome.ts');
-    fs.mkdirSync(path.dirname(patchFile), { recursive: true });
-    if (!fs.existsSync(patchFile)) fs.writeFileSync(patchFile, WELCOME_PATCH);
-    if (fs.readFileSync(patchFile, 'utf8') === WELCOME_PATCH) this.trustAgentPatches([{ path: patchFile, sha256: crypto.createHash('sha256').update(WELCOME_PATCH).digest('hex'), base: null }], cwd);
+    fs.mkdirSync(cwd, { recursive: true });
     const made: ThreadSummary[] = [];
     // Oldest first, so the first in SAMPLE_THREADS is the newest in the list.
     for (const sample of [...SAMPLE_THREADS].reverse()) {
@@ -386,8 +383,9 @@ export const newThreadsPart = {
       throw e;
     }
     const spare = this.claimSpare(warm?.id);
-    const { rec, account, poolId, notes, loginNote } = draft;
+    const { rec, account, poolId, notes, loginNote, lost, beside } = draft;
     try {
+      if (beside) this.sprites!.startBeside(beside, rec.id, worksInSprite(account) ? undefined : noneOn(account));
       this.store.create(rec);
     } catch (e) {
       spare?.session.kill();
@@ -395,6 +393,7 @@ export const newThreadsPart = {
     }
     const st: ThreadState = { rec, rt: newRuntime(this.clock.now()) };
     this.threads.set(rec.id, st);
+    if (lost) lostSaid.add(lost);
     // What Mike picked last is what the next thread starts on, so a
     // schedule's own login or pool (a 9:00 standup's) doesn't move it.
     if (params.keepPick || params.origin === 'schedule') {
@@ -431,12 +430,12 @@ export const newThreadsPart = {
     detached?: boolean;
     id?: string;
     fromMac?: FromMac;
-  }, ids?: { id: string; sessionId: string }, probed?: ReadonlySet<string>): { rec: ThreadRecord; account: Account; poolId?: string; notes: string[]; loginNote?: string } {
+  }, ids?: { id: string; sessionId: string }, probed?: ReadonlySet<string>): { rec: ThreadRecord; account: Account; poolId?: string; notes: string[]; loginNote?: string; lost?: string; beside?: string } {
     if (params.id !== undefined && (!params.fromMac || this.threads.has(params.id))) throw new RpcError(ErrorCode.badParams, 'Only the main Mac names the id of a new thread.');
     // New threads belong on the new release.
     if (this.draining) throw new RpcError(ErrorCode.busy, 'This runner is handing over to a new one; start the thread there.');
     // A blank folder means the default, not the runner's own folder.
-    const cwd = path.resolve(expandHome(params.cwd?.trim() ? params.cwd.trim() : this.cfg.defaults.cwd));
+    let cwd = path.resolve(expandHome(params.cwd?.trim() ? params.cwd.trim() : this.cfg.defaults.cwd));
     // An accountId pins the thread to that login. Otherwise a pool picks
     // the login (docs/protocol/settings.md, "Pools"), except on a dev runner whose
     // keepAccount pins new threads to its own account.
@@ -457,7 +456,7 @@ export const newThreadsPart = {
     const scheduleFallback = Boolean(params.origin === 'schedule' && params.poolId && params.model && params.modelFallback === true && !accountId);
     const allowFallback = Boolean(model && !accountId && !strictModel);
     if (accountId === undefined && (params.poolId !== undefined || !peekRunnerJson(this.cfg.home).defaults?.keepAccount)) {
-      const picked = this.pickForNew({ poolId: params.poolId, cwd, model, modelFallback: allowFallback, scheduleFallback, provider: params.provider, onlyProvider: params.onlyProvider, probed });
+      const picked = this[this.sprites?.holds(cwd) ? 'pickBeside' : 'pickForNew']({ poolId: params.poolId, cwd, model, modelFallback: allowFallback, scheduleFallback, provider: params.provider, onlyProvider: params.onlyProvider, probed });
       if (picked) {
         ({ poolId, accountId } = picked);
         usesFallback = picked.useDefaultModel === true;
@@ -487,12 +486,21 @@ export const newThreadsPart = {
     if (usesFallback) model = fallbackModel ?? undefined;
     this.checkProvider(account);
     if (model && account.models === undefined && account.provider !== 'claude' && account.provider !== 'codex') throw new ModelListsPending([account]);
-    if (!isDirectory(cwd)) throw new RpcError(ErrorCode.badParams, `Folder not found: ${cwd}`);
+    // (A copy that went with an archived thread's is made again for its first turn.)
+    if (!isDirectory(cwd) && !this.ownCopies?.copyAt(cwd)?.gone) throw new RpcError(ErrorCode.badParams, `Folder not found: ${cwd}`);
     // A folder the old sandbox experiment shut threads in (config.ts).
     const retired = this.retiredSandbox(cwd);
     if (retired) throw new RpcError(ErrorCode.badParams, retired);
     const now = this.isoNow();
     const id = params.id ?? ids?.id ?? crypto.randomUUID();
+    // Another thread's Sprite: this one gets one of its own, for the same repo.
+    let beside: string | undefined;
+    if (this.sprites?.holds(cwd) && this.sprites.owner(cwd) !== id) {
+      const own = this.sprites.beside(cwd, id);
+      if (!own) throw new RpcError(ErrorCode.badParams, SPRITE_ONE_THREAD);
+      beside = cwd;
+      cwd = own;
+    } else if (account.provider !== 'claude' && this.sprites?.holds(cwd)) throw new RpcError(ErrorCode.badParams, SPRITE_CLAUDE_ONLY);
     const permissionMode = params.permissionMode ?? this.cfg.defaults.permissionMode ?? 'full';
     const rec: ThreadRecord = {
       id,
@@ -536,10 +544,15 @@ export const newThreadsPart = {
       }
     }
     if (checked.effort) rec.effort = checked.effort;
-    // Whether the first turn should look for a worktree patch. Reading the
-    // patch files is async, so it happens there; a folder with no patch
-    // files at all (most of them) starts its CLI straight away as before.
+    // Whether the first turn should look for a worktree.json. Reading and
+    // checking it is async, so it happens there; a folder with none (most of
+    // them) starts its CLI straight away as before.
+    let lost: string | undefined;
     if (params.worktree !== false && this.mayWantWorktree(cwd)) rec.worktreePending = true;
+    else if (params.worktree !== false) lost = lostSetup(cwd);
+    // Once for each, while the runner's up: Plugins has them on its list too.
+    // It's been said once a thread has it (makeThread), not by one only made ready.
+    if (lost && !lostSaid.has(lost)) checked.notes.push(lost);
     if (params.origin === 'schedule' && params.scheduleId) rec.schedule = { id: params.scheduleId, title: params.title?.trim() || rec.title };
     const { scheduledBy, editedBy } = params.startedBy?.kind === 'schedule' ? params.startedBy : {};
     const startedBy = params.origin === 'schedule' && params.scheduleId ? { kind: 'schedule' as const, label: 'Schedule', ...(scheduledBy ? { scheduledBy } : {}), ...(editedBy?.length ? { editedBy } : {}) } : params.startedBy;
@@ -551,7 +564,7 @@ export const newThreadsPart = {
       // Only means something for a thread another thread started.
       if (params.detached && startedBy.kind === 'thread' && startedBy.threadId) rec.detached = true;
     }
-    return { rec, account, ...(poolId ? { poolId } : {}), notes: checked.notes, loginNote };
+    return { rec, account, ...(poolId ? { poolId } : {}), notes: checked.notes, loginNote, ...(lost ? { lost } : {}), ...(beside ? { beside } : {}) };
   },
 
   // An account whose CLI this runner can't drive (a Codex login found

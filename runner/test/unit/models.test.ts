@@ -206,8 +206,7 @@ test('settings: experiments lists each with its switch, and update saves only kn
   assert.ok(listed.every((x) => x.name && x.does), 'each has a name and what it does');
   const r = s.methods['settings.update']({ experiments: { [other]: true } }) as { settings: any };
   assert.equal(r.settings.experiments.find((x: any) => x.id === other).on, true);
-  // Sharing threads for search is always written down, off here (archive-share.ts).
-  const kept = { nestedThreads: true, archiveShare: false, [other]: true };
+  const kept = { nestedThreads: true, [other]: true };
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).experiments, kept, 'the others are kept');
   assert.equal(s.published.at(-1)?.method, 'settings.updated');
   for (const bad of [{ experiments: { nope: true } }, { experiments: { [other]: 'yes' } }, { experiments: [] }, { experiments: null }]) {

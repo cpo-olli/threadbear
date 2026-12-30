@@ -32,7 +32,9 @@ export const reviewsPart = {
   async createDrawnReview(this: Runner, threadId: string, raw: ReviewInput): Promise<CreatedReview> {
     const st = this.mustGet(threadId);
     this.checkAccepting();
-    const pages = reviewInput(raw, st.rec.cwd).options.flatMap((o) => o.shots.flatMap((s) => (s.kind === 'page' ? [s.path] : [])));
+    const shots = reviewInput(raw, st.rec.cwd).options.flatMap((o) => o.shots);
+    for (const s of shots) this.checkOwnFile(threadId, s.path);
+    const pages = shots.flatMap((s) => (s.kind === 'page' ? [s.path] : []));
     if (!pages.length) return this.createReview(threadId, raw);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'threadbear-page-stills-'));
     try {
@@ -47,6 +49,7 @@ export const reviewsPart = {
     const st = this.mustGet(threadId);
     this.checkAccepting();
     const input = reviewInput(raw, st.rec.cwd);
+    for (const o of input.options) for (const s of o.shots) this.checkOwnFile(threadId, s.path);
     const id = crypto.randomUUID();
     const dir = path.join(this.store.mediaDir(threadId), 'reviews', id);
     const now = this.isoNow();

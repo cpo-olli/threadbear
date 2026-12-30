@@ -149,13 +149,10 @@ test('each entry stands alone, and one that says who it is wrongly is left out',
 test("only a Limited one's listed, and one this Threadbear can't use isn't", () => {
   for (const more of [{ 'mcp.json': '{}' }, { 'skills/a/SKILL.md': 'x' }, { 'MCP.json': '{}' }, { 'Skills/x': 'x' }, { 'mcp.json/x': 'x' }] as unknown as Files[]) assert.deepEqual(only(entry(plugin({ more }))), [], Object.keys(more)[0]);
   assert.deepEqual(only(entry(plugin({ section: { api: 2 } }))), []);
-  assert.deepEqual(only(entry(plugin({ ui: { reach: { fetch: ['x.com'] }, contributions: [{ id: 'a', kind: 'button', title: 'A', prompt: 'x' }] } }))), []);
-  const replaces = ['checks.runner-typecheck'];
-  const read = { script: `${NS}/weight.js` };
-  for (const c of [{ kind: 'button', prompt: 'x' }, { kind: 'panel', read }, { kind: 'button', prompt: 'x', picture: 'a.png' }]) {
-    const takes = plugin({ ui: { contributions: [{ id: 'a', title: 'A', ...c, replaces }] }, more: { 'a.png': 'x' } });
-    assert.deepEqual(only(entry(takes)), [], "taking over a repo's own is for a plugin in that repo");
-  }
+  assert.deepEqual(only(entry(plugin({ ui: { reach: { files: ['x.txt'] }, contributions: [{ id: 'a', kind: 'button', title: 'A', prompt: 'x' }] } }))), []);
+  // What took a patch's place does nothing now there are none, so it's no reason to leave one out.
+  const takes = plugin({ ui: { contributions: [{ id: 'a', title: 'A', kind: 'button', prompt: 'x', replaces: ['checks.runner-typecheck'] }] } });
+  assert.equal(only(entry(takes)).length, 1);
   const bare = { 'plugin.json': JSON.stringify({ $schema: PLUGIN_SCHEMA_V1, name: 'page-weight' }) };
   assert.deepEqual(only(entry(bare)), []);
 });
@@ -284,10 +281,10 @@ function world(o: { base?: string; home?: string } = { base: BASE }) {
   const start = () => {
     const log = createLogger(null);
     const store: AgentPluginsStore = new AgentPluginsStore({
-      dataDir: home, log, skillRoots: () => [], homeDir: tmpDir(), uiOn: () => true, suggestingFolders: () => [], now: clock.now, handedOver: () => handedOver,
+      dataDir: home, log, skillRoots: () => [], homeDir: tmpDir(), suggestingFolders: () => [], now: clock.now, handedOver: () => handedOver,
       directory: { blocked: (f, o) => directory?.blocked(f, o), standing: (f) => directory?.standing(f) ?? {} },
     });
-    const directory: PluginDirectory = new PluginDirectory({ home, log, store, on: () => true, base: o.base, now: clock.now, get, handedOver: () => handedOver });
+    const directory: PluginDirectory = new PluginDirectory({ home, log, store, base: o.base, now: clock.now, get, handedOver: () => handedOver });
     return { store, directory };
   };
   const put = (files: Files, over: Record<string, unknown> = {}, rest: { blocked?: unknown[]; also?: unknown[] } = {}) => {
@@ -299,11 +296,11 @@ function world(o: { base?: string; home?: string } = { base: BASE }) {
     return versionOf((e as { files: ListedFile[] }).files);
   };
   const w = { home, project: fs.realpathSync(project), clock, asked, at, put, ...start(), again: () => Object.assign(w, start()) };
-  /** Added and turned on for the project, as the page does it. */
+  /** Added and turned on, as the page does it. */
   const add = async (id = 'northwind-labs/page-weight') => {
     await w.directory.list();
     const { found, which } = await w.directory.look(id);
-    await w.directory.add(found.listing.id, which, found.digest!, found.reach.map((r) => r.key), { projects: [w.project] });
+    await w.directory.add(found.listing.id, which, found.digest!, found.reach.map((r) => r.key));
   };
   /** Long enough for the list to be asked for, and for a version fetched to be taken as still. */
   const later = async (ms: number) => {
@@ -320,26 +317,24 @@ function world(o: { base?: string; home?: string } = { base: BASE }) {
 }
 const ID = 'northwind-labs/page-weight';
 
-test('looking at one says what its files hold and turns nothing on, and one press turns it on there', async () => {
+test('looking at one says what its files hold and turns nothing on, and one press turns it on', async () => {
   const w = world();
   w.put(plugin());
   assert.deepEqual((await w.directory.list()).listed.map((p) => [p.id, p.by, p.title, p.adds.map((a) => a.title)]), [[ID, 'Northwind-Labs', 'Page weight', ['Page weight']]]);
   const { found, which } = await w.directory.look(ID);
   assert.equal(found.access, 'limited');
   assert.deepEqual(found.reach.map((r) => r.kind), ['git']);
-  assert.deepEqual([found.needsProject, found.listing.needsProject], [undefined, undefined]);
   assert.equal(found.listing.id, ID);
   assert.deepEqual(w.store.list().plugins, []);
   const reach = found.reach.map((r) => r.key);
-  await assert.rejects(w.directory.add(ID, which, 'f'.repeat(64), reach, { projects: [w.project] }), /changed since it was shown/);
-  await assert.rejects(w.directory.add(ID, which, found.digest!, [], { projects: [w.project] }), /not on the screen/);
-  await assert.rejects(w.directory.add(ID, which, found.digest!, reach, {}), /Pick a project/);
+  await assert.rejects(w.directory.add(ID, which, 'f'.repeat(64), reach), /changed since it was shown/);
+  await assert.rejects(w.directory.add(ID, which, found.digest!, []), /not on the screen/);
   assert.deepEqual(w.store.list().plugins, [], 'a refused one leaves nothing');
-  await w.directory.add(ID, which, found.digest!, reach, { projects: [w.project] });
-  assert.deepEqual(w.store.activeUi().map((p) => [p.name, p.projects]), [['page-weight', [w.project]]]);
+  await w.directory.add(ID, which, found.digest!, reach);
+  assert.deepEqual(w.store.activeUi().map((p) => [p.name, p.only]), [['page-weight', undefined]]);
   assert.deepEqual(w.view()!.from, { listing: ID, by: 'Northwind-Labs', url: w.view()!.from!.url });
   assert.deepEqual((await w.directory.list()).listed, [], "it's yours now, so it isn't offered");
-  await assert.rejects(w.directory.add(ID, which, found.digest!, reach, { projects: [w.project] }));
+  await assert.rejects(w.directory.add(ID, which, found.digest!, reach));
   w.again();
   assert.equal(w.view()!.from?.listing, ID);
 });
@@ -366,7 +361,7 @@ test('a newer version goes in by itself after three days, when it reaches nothin
   assert.equal(w.store.activeUi()[0]!.digest, first, 'what you have carries on');
   assert.deepEqual(w.view()!.more?.map((r) => r.kind), ['thread']);
   const { digest } = w.view()!.waiting!;
-  w.store.trust(w.view()!.id, true, digest, { seen: w.view()!.reach!.map((r) => r.key) });
+  w.store.trust(w.view()!.id, true, digest, w.view()!.reach!.map((r) => r.key));
   assert.equal(w.store.activeUi()[0]!.digest, digest);
 });
 
@@ -388,16 +383,16 @@ test('a blocked version stops at once and stays stopped', async () => {
   const w = world();
   const bad = w.put(plugin());
   await w.add();
-  const { digest } = w.store.activeUi()[0]!;
+  const { id, digest } = w.store.activeUi()[0]!;
+  assert.equal(w.store.startIn(id, digest, w.project), true);
   const blocked = { blocked: [{ files: bad, why: 'It phoned home' }] };
   w.put(plugin({ more: { 'a.txt': 'two' } }), { listedAt: new Date(w.clock.now() - 10 * DAY).toISOString() }, blocked);
   await w.later(11 * 60_000);
-  const id = w.view()!.id;
   assert.deepEqual(w.store.activeUi(), []);
-  assert.equal(w.store.stillOn(id, digest, w.project), false);
+  assert.deepEqual([w.store.stillOn(id, digest, w.project), w.store.startedIn(id, w.project)], [false, false]);
   assert.equal(w.view()!.from?.blocked, 'It phoned home');
   assert.throws(() => w.store.setEnabled(id, true), /blocked/);
-  assert.throws(() => w.store.trust(id, true, digest, { seen: [] }), /blocked/);
+  assert.throws(() => w.store.trust(id, true, digest, []), /blocked/);
   await w.later(4 * DAY);
   assert.deepEqual(w.store.activeUi(), [], "nor does its author's next one start it");
   w.at.clear();
@@ -428,9 +423,9 @@ test("a yes is to the one that was looked at, not another's put in its place", a
   await w.directory.list();
   const add = async () => {
     const { found, which } = await w.directory.look(ID);
-    return () => w.directory.add(ID, which, found.digest!, found.reach.map((r) => r.key), { projects: [w.project] });
+    return () => w.directory.add(ID, which, found.digest!, found.reach.map((r) => r.key));
   };
-  await assert.rejects(w.directory.add(ID, '', 'x', [], {}), /Look at it again/);
+  await assert.rejects(w.directory.add(ID, '', 'x', []), /Look at it again/);
   const yes = await add();
   // The very same files, from somebody else's repo.
   w.put(plugin(), { repoId: 99, ownerId: 98 });
@@ -657,11 +652,8 @@ test('one that has come to hold more than one from here may is never offered', a
   }
   w.store.offer(had.id, dir, { ...had.from, files: 'b'.repeat(64) });
   w.store.offer(had.id, path.join(dir, 'gone'), { ...had.from, files: 'b'.repeat(64) });
-  fs.rmSync(path.join(dir, 'skills'), { recursive: true });
   // Not only by its listing, which could have been read by another Threadbear.
-  fs.writeFileSync(path.join(dir, NS, 'ui.json'), JSON.stringify({ contributions: [{ id: 'a', kind: 'button', title: 'A', prompt: 'x', replaces: ['checks.worktrees'] }] }));
-  w.store.offer(had.id, dir, { ...had.from, files: 'b'.repeat(64) });
-  assert.match(w.store.describeListed(dir).problem!, /repo's patch/);
+  assert.match(w.store.describeListed(dir).problem!, /needs Full access/);
   assert.deepEqual(w.store.fromDirectory()[0], had);
 });
 
@@ -739,8 +731,8 @@ test('only you ask for these, and only what the app sends is taken', async () =>
   for (const method of Object.keys(methods)) await assert.rejects(async () => gate.check('t', method, {}), /user's to do/, method);
   await methods['plugins.look']!({ listing: ID });
   await methods['plugins.addListed']!({ listing: ID, which: 'w', digest: 'd', reach: ['git', 7], projects: ['/a'], everywhere: 'yes' });
-  await methods['plugins.addListed']!({ listing: ID, which: 'w', digest: 'd', reach: ['git'], everywhere: true });
-  assert.deepEqual(got, [ID, [ID, 'w', 'd', [], { projects: ['/a'] }], [ID, 'w', 'd', ['git'], { everywhere: true }]]);
+  await methods['plugins.addListed']!({ listing: ID, which: 'w', digest: 'd', reach: ['git'] });
+  assert.deepEqual(got, [ID, [ID, 'w', 'd', []], [ID, 'w', 'd', ['git']]]);
   assert.throws(() => methods['plugins.look']!({}), /listing is required/);
   // Tried out only ever against this computer.
   for (const at of [undefined, '', 'https://evil.example', 'http://127.0.0.1:80@evil.example', 'http://127.0.0.1.evil.example:80']) assert.equal(directoryBase(at), undefined);

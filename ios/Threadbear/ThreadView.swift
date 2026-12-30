@@ -6,9 +6,11 @@ struct ThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     let threadId: String
+    /// What's typed in its message box and not sent, which outlives the page
+    /// beside the list.
+    let draft: MessageDraft<PickedPhoto>
     @State private var detail: ThreadDetail?
     @State private var loaded = false
-    @State private var draft = ""
     /// The last command sent from here, until the runner has taken it.
     @State private var sent: (id: String, status: CommandStatus?)?
     /// From API 57: every message from the phone the runner hasn't applied
@@ -97,6 +99,7 @@ struct ThreadView: View {
     @State private var designReviewShown: DesignReviewTarget?
     @State private var designReviewDrafts: [String: DesignReviewDraft] = [:]
     @Environment(\.pushThread) private var pushThread
+    @Environment(\.isFirstBesideList) private var isFirstBesideList
     @State private var projectShown: ProjectTarget?
     /// The message it was opened at, from a search: marked for as long as the
     /// thread's open, and how getting there is going (nil: it's over).
@@ -110,8 +113,9 @@ struct ThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let firstPage = 80
 
-    init(threadId: String, at message: FoundMessage? = nil) {
+    init(threadId: String, at message: FoundMessage? = nil, draft: MessageDraft<PickedPhoto>) {
         self.threadId = threadId
+        self.draft = draft
         guard let message else { return }
         _found = State(initialValue: FoundPlace(message))
         _seek = State(initialValue: MessageSeek(seq: message.seq))
@@ -133,6 +137,7 @@ struct ThreadView: View {
         }
         .navigationTitle(detail.map { model.title(of: $0.thread) } ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isFirstBesideList)
         .toolbar {
             if let thread = detail?.thread {
                 // The Mac's header: the project's icon (or a folder) before the title.
@@ -319,7 +324,7 @@ struct ThreadView: View {
             }
             // For sim-shots.sh: a reply box with something typed in.
             if let text = model.draftText {
-                draft = text
+                draft.text = text
                 model.draftText = nil
             }
         }
@@ -375,7 +380,7 @@ struct ThreadView: View {
             missed = nil
             history.takeLive(live)
         }
-        .onChange(of: draft) { acted() }
+        .onChange(of: draft.text) { acted() }
         .onChange(of: hasSheet) { acted() }
         .onDisappear { acted() }
     }
@@ -620,9 +625,11 @@ struct ThreadView: View {
             // Only growth: if a turn folds below in the same moment and the
             // list comes out shorter, it stays where it is rather than going up.
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
-                rows.scroll = new
+                if rows.note(new) { keepPlaceResized() }
                 var moved = newest
-                let mover = moved.moved(from: NewestFollower.Place(old), to: NewestFollower.Place(new), byApp: rows.isAsked(), scrolling: scrolling)
+                // As a Duo's folded the list jumps about by itself.
+                let byApp = rows.isAsked() || (rows.isResizing && !scrolling)
+                let mover = moved.moved(from: NewestFollower.Place(old), to: NewestFollower.Place(new), byApp: byApp, scrolling: scrolling)
                 if mover == .him { acted() }
                 rows.sawChange(unsure: mover == .unsure, isAtEnd: moved.isAtEnd) {
                     guard newest.follows, !newest.isAtEnd, !scrolling else { return }
@@ -687,7 +694,7 @@ struct ThreadView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 let shownThread = model.shown(thread)
-                Composer(text: $draft, placeholder: composerPlaceholder(thread), links: thread.links ?? [],
+                Composer(draft: draft, placeholder: composerPlaceholder(thread), links: thread.links ?? [],
                          modelContext: model.modelPickerContext(for: shownThread),
                          modelPending: model.isChangingSettings(thread.threadId),
                          canChangeModel: model.canChangeThreadSettings,
@@ -818,11 +825,11 @@ struct ThreadView: View {
             answeredAsks = nil
             answeredDone = nil
             guard status?.note != "Cancelled" else { return }
+            guard draft.refused(send.commandId, text: send.text) else { return }
             // The last one sent from here already says so under the transcript.
             if sent?.id != send.commandId {
                 model.report(TransportError.server("Didn't go through: \(status?.note ?? "the runner refused it")"))
             }
-            if draft.isEmpty { draft = send.text }
             return
         }
         // Done (or unreadable, pruned while the phone was away): until its
@@ -846,7 +853,7 @@ struct ThreadView: View {
                     // Taken back, so a card it answered is there again.
                     answeredAsks = nil
                     answeredDone = nil
-                    if draft.isEmpty { draft = send.text }
+                    draft.putBack(send.text)
                 } else {
                     model.report(TransportError.server("Too late to cancel: it's already gone to the Mac."))
                 }
@@ -1169,6 +1176,32 @@ struct ThreadView: View {
                 guard rows.draws > draws || tick >= 5, let y = rows.target else { continue }
                 if abs(rows.from - y) >= 1 { still = 0; scroll(to: y) } else { still += 1 }
                 if still == 2 { return true }
+            }
+            return false
+        }
+    }
+
+    /// The Duo's been folded or unfolded, so every row's another height: the
+    /// one he's reading goes back to where it was on the screen, or the end
+    /// does. For as long as the keyboard and the screen take to settle.
+    private func keepPlaceResized() {
+        // On the way to a found message, that goes on to where it is now.
+        if arrival?.isFinding == true, rows.move != nil { return }
+        let isAtEnd = newest.follows
+        rows.start(resizing: true) {
+            var still = 0
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled else { return false }
+                if isAtEnd {
+                    if newest.isAtEnd { still += 1 } else { still = 0; scrollPosition.scrollTo(edge: .bottom) }
+                } else if let y = rows.target, abs(rows.from - y) >= 1 {
+                    still = 0
+                    scroll(to: y)
+                } else {
+                    still += 1
+                }
+                if still == 12 { return true }
             }
             return false
         }

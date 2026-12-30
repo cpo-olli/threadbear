@@ -1,4 +1,4 @@
-// A worktree per thread (docs/thread-worktrees.md): the patch's `worktree`,
+// A worktree per thread (docs/thread-worktrees.md): the repo's worktree.json,
 // making one when a thread starts, `tb land`, and cleaning up. Real git, in
 // temp repos.
 // The helpers shared by the worktrees-*.test.ts files. It's one suite split
@@ -11,8 +11,10 @@ import { makeHarness, type Harness } from './fakes.ts';
 import { tmpDir } from './tmp.ts';
 import { gitLimits } from '../../src/worktrees.ts';
 import { PatchTrust } from '../../src/patch-trust.ts';
-export { addBorrowScript, capture, commit, holdUntil, isLocked, makeBranch, makeRepo, PATCH, sh, until, write } from './worktrees-git.ts';
-import { commit, makeRepo, PATCH, sh, until } from './worktrees-git.ts';
+import { pluginsFor } from './plugins.ts';
+import { trustNow } from './trust.ts';
+export { addBorrowScript, capture, commit, holdUntil, isLocked, makeBranch, makeRepo, sh, until, WORKTREE, write, WT_JSON, wtJson } from './worktrees-git.ts';
+import { commit, makeRepo, sh, until, WORKTREE, wtJson } from './worktrees-git.ts';
 
 export const TB = path.join(import.meta.dirname, '..', '..', 'bin', 'tb');
 
@@ -93,20 +95,20 @@ export const notes = (h: Harness, id: string) => h.events(id).filter((e) => e.ty
 
 // A teardown that writes where it ran, and "there" while the worktree's
 // files still are, to a log outside the repo.
-export const TEARDOWN = (log: string, then = '') => PATCH(`{ teardown: "echo $PWD $(test -f runner/a.ts && echo there) >> ${log}${then}" }`);
+export const TEARDOWN = (log: string, then = '') => WORKTREE({ teardown: `echo $PWD $(test -f runner/a.ts && echo there) >> ${log}${then}` });
 export const lines = (log: string) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
 export const teardowns = (h: Harness, id: string) => h.events(id).filter((e) => e.type === 'action.run' && e.trigger === 'worktree.teardown');
 
-// A repo whose patch's teardown is ./teardown.sh, writing where it ran to
+// A repo whose teardown is ./teardown.sh, writing where it ran to
 // `log`, committed and trusted for real (not TRUST_ALL), with a harness on
 // that trust.
 export function trustedTeardownRepo(log: string) {
-  const { main } = makeRepo(PATCH(`{ teardown: "./teardown.sh" }`));
+  const { main } = makeRepo(WORKTREE({ teardown: "./teardown.sh" }));
   commit(main, { 'teardown.sh': `#!/bin/sh\necho "torn down $PWD" >> ${log}\n` }, 'teardown');
   fs.chmodSync(path.join(main, 'teardown.sh'), 0o755);
   sh(main, 'git add -A && git commit -qm modes');
   const trust = new PatchTrust();
-  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  trustNow(trust, wtJson(main));
   const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000, patchTrust: trust });
   return { main, trust, h };
 }
@@ -157,16 +159,31 @@ export function wrapGit(match: string, body: string, limitMs = gitLimits.timeout
 
 // ---------------------------------------------------------------- spares
 
-export const KEEP = PATCH(`{ setup: "touch .setup-ran", keep: ["app/.build"] }`);
+export const KEEP = WORKTREE({ setup: "touch .setup-ran", keep: ["app/.build"] });
 
-// ---- turn.end hooks and an archive's cleanup (7 Nov): the hook was still
-// running in the worktree when archiving removed it, so a passing typecheck
-// "failed" on missing files and woke the thread that had just been archived.
+// ---- checks after a turn and an archive's cleanup (7 Nov): the check was
+// still running in the worktree when archiving removed it, so a passing
+// typecheck "failed" on missing files and woke the thread that had just been
+// archived.
 
-export const HOOK_PATCH = (run: string, tell = 'failures') => PATCH(`{ setup: "true" }, hooks: [{ title: "Check", on: "turn.end", run: ${JSON.stringify(run)}, edited: "**/*.ts", tell: ${JSON.stringify(tell)} }]`);
+// A repo with `script`, and a plugin that runs it, started there, as a check
+// after a turn that changed a .ts file, or a button. A harness on both.
+function repoWithPlugin(script: string, contribution: object, timeoutMs = 10_000) {
+  const { main } = makeRepo(WORKTREE({ setup: 'true' }));
+  // A check runs at the top of the checkout, a button in the thread's folder.
+  commit(main, { 'own.sh': `${script}\n`, 'runner/own.sh': `${script}\n` }, 'script');
+  const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: timeoutMs });
+  // A thread that's just moved to its worktree takes no press for 5 s, so each look is later than the last.
+  let looks = 0;
+  const plugins = pluginsFor(h, undefined, () => Date.now() + looks++ * 6_000);
+  plugins.start(plugins.turnOn('tools', { contributions: [{ run: ['sh', 'own.sh'], ...contribution }] }), main);
+  return { main, h };
+}
+export const repoWithCheck = (script: string, { tell = 'failures', timeoutMs = 10_000 } = {}) => repoWithPlugin(script, { id: 'check', kind: 'afterTurn', title: 'Check', edited: '**/*.ts', tell }, timeoutMs);
+export const repoWithButton = (script: string) => repoWithPlugin(script, { id: 'go', kind: 'button', title: 'Go' });
 
 // Ends a turn that edited a .ts file, with end_turn asking for the archive,
-// so the hook is running as the archive happens.
+// so the check is running as the archive happens.
 export async function archiveAfterEdit(h: Harness, id: string): Promise<void> {
   await h.runner.patchesIdle();
   const s = h.adapter.last;
@@ -177,5 +194,5 @@ export async function archiveAfterEdit(h: Harness, id: string): Promise<void> {
   s.result('completed');
 }
 
-export const hookRuns = (h: Harness, id: string) => h.events(id).filter((e) => e.type === 'action.run' && e.trigger === 'turn.end');
+export const checkRuns = (h: Harness, id: string) => h.events(id).filter((e) => e.type === 'action.run' && e.trigger === 'turn.end');
 export const toldAgent = (h: Harness, id: string) => h.events(id).filter((e) => e.type === 'user.message' && e.origin === 'runner');

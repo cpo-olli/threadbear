@@ -21,7 +21,7 @@ import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
 import type { Notification, Runner } from './runner.ts';
 import { ErrorCode, RpcError, type PersistedEvent } from './protocol.ts';
-import { atomicWriteFileSync, readJsonSync } from './fsutil.ts';
+import { atomicWriteFileSync, isReallyIn, readJsonSync } from './fsutil.ts';
 import { pagesInEvent, PIN_TOOL } from './share-images.ts';
 
 export type PageVisibility = 'private' | 'public';
@@ -507,7 +507,7 @@ export function livePageMethods(store: LivePagesStore): Record<string, (p: Recor
 // Wires a Runner's shown-page signals (replies, pins from any provider,
 // visibility changes) into LivePagesStore.
 export function wireLivePages(
-  runner: Pick<Runner, 'onPinnedPage' | 'onNotification' | 'peek'>,
+  runner: Pick<Runner, 'onPinnedPage' | 'onNotification' | 'peek' | 'filesOnlyIn'>,
   store: LivePagesStore,
 ): void {
   runner.onPinnedPage = (threadId, page) => {
@@ -524,7 +524,9 @@ export function wireLivePages(
       } catch {
         cwd = undefined;
       }
-      const pages = pagesInEvent(e, cwd);
+      // One in a Sprite has only what it showed here.
+      const only = runner.filesOnlyIn(n.params.threadId);
+      const pages = pagesInEvent(e, cwd).filter((p) => !only || isReallyIn(p.path, only));
       if (pages.length) store.shown(n.params.threadId, pages);
     } else if (n.method === 'projects.updated') {
       store.fileSoon();

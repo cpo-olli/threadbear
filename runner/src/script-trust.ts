@@ -1,9 +1,10 @@
-// What a script a patch names runs in turn, so patch trust can hash it
-// (docs/protocol/trust.md, "Trusting a repo's patches").
+// What a script a repo's worktree.json, a Claude Code hook or a schedule's
+// check names runs in turn, so Threadbear can hash it
+// (docs/protocol/trust.md, "The scripts a repo's setup runs").
 //
-// Hashing only the script a patch names left a hole: a trusted
+// Hashing only the script that's named left a hole: a trusted
 // `./setup.sh` that runs `./helper.sh` ran a changed helper with nobody
-// asked (Daybreak verify-fix, 5 Nov). So from each script a patch names,
+// asked (Daybreak verify-fix, 5 Nov). So from each script named,
 // this follows every local file it can run or read, the way a shell, Node
 // and npm would find them, and hands back the lot to hash. When a script
 // runs something it can't follow (eval, `sh -c "$x"`, `curl | sh`, a
@@ -30,7 +31,7 @@
 //
 // Not followed: programs on PATH and packages, as installed. What one of
 // those loads from the repo by its own rules (a test runner's tests, a
-// build's config) is past this, as node_modules is for patch files.
+// build's config) is past this, as node_modules is.
 import { IS_WINDOWS, realPathSync, slashes } from './platform.ts';
 import fs, { digestOf } from './trusted-fs.ts';
 import type { Stats } from 'node:fs';
@@ -39,7 +40,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBuiltin } from 'node:module';
 import { bareImport, inNodeModules, linkedPackages, packageFiles } from './tracked-packages.ts';
-import { startupEnv } from './startup-env.ts';
 
 // `outside`: with FollowOptions.outside, the scripts it runs or loads that
 // aren't the repo's, which a schedule's check binds too (patch-trust.ts).
@@ -82,8 +82,8 @@ type Pending = { where: string; direct: boolean; names: string[]; tpl: Tpl; dirs
 // it may write in.
 export type Writes = { written: [string, string][]; somewhere?: string; reached: string[]; pending?: Pending[]; deps?: [string, Deps][]; assignsAny?: boolean; exported?: string[]; cleared?: string[]; programDirs?: string[]; checkState?: boolean };
 
-// The most of one file patch trust reads (a patch, a helper, a script, a
-// config file); it reads one bigger than this not at all, and fails closed.
+// The most of one file Threadbear reads (a script, a helper, a config
+// file); it reads one bigger than this not at all, and fails closed.
 export const MAX_READ_BYTES = 32 * 1024 * 1024;
 
 // A file's bytes, or 'big' past `max`: read from one open file, never more
@@ -145,10 +145,9 @@ export function withoutComments(text: string): string | undefined {
 }
 
 // One look at the files a hash is made from: each read once, the bytes
-// kept, so what was scanned for what it runs is what's hashed (and, for a
-// patch's own code, what's imported). `prints` is each file's stat taken
-// before its read, and `links` each path as it was named with the real
-// path it led to then, so a cached hash can tell a file was changed (on
+// kept, so what was scanned for what it runs is what's hashed. `prints` is
+// each file's stat taken before its read, and `links` each path as it was
+// named with the real path it led to then, so a cached hash can tell a file was changed (on
 // macOS and Linux a write moves ctime, which can't be set back; a replace
 // moves the inode; on Windows `sums` is what's compared, see same())
 // or a symlink on the way to it retargeted.
@@ -163,8 +162,8 @@ export class Reads {
   readonly bytes = new Map<string, Buffer>();
   readonly links = new Map<string, string>();
   // What a config file (an .npmrc, a Makefile) was read as, by kind and
-  // real path: every one of a patch's up to 2000 strings is followed as a
-  // command, each by a Reach of its own, and each read them again.
+  // real path: every command a file of settings names is followed, each
+  // by a Reach of its own, and each read them again.
   readonly parsed = new Map<string, unknown>();
 
   // `p`'s real path, recorded; undefined when it isn't there.
@@ -197,7 +196,7 @@ export class Reads {
     return hit.value;
   }
 
-  // A file's bytes as text, decoded once: each of a patch's commands is
+  // A file's bytes as text, decoded once: each command is
   // followed by a Reach of its own, and each read the same files again.
   readonly texts = new Map<string, string>();
   text(real: string): string | undefined {
@@ -299,7 +298,7 @@ export class Reads {
       try {
         if (fingerprint(p) !== print) return false;
         // The stat can be made to match (see sums): on Windows the bytes
-        // are read again too. Patches and their scripts are small.
+        // are read again too. Setups and their scripts are small.
         if (IS_WINDOWS && this.sums.has(p) && sha256(fs.readFileSync(p)) !== this.sums.get(p)) return false;
       } catch {
         return false;
@@ -369,7 +368,7 @@ export type FollowOptions = {
   // Shared with the caller's hash, so it hashes the bytes followed here.
   reads?: Reads;
   // For a Claude Code hook, which runs by itself (claude-trust.ts): what
-  // patch trust lets through as installed code is a problem instead. A
+  // Threadbear lets through as installed code is a problem instead. A
   // package run by name (`npx x`, `pnpm dlx x`: whatever the name resolves
   // to then, the registry's latest or a bin of the repo's own), a test
   // runner finding its own tests (`node --test`, `bun test`), and, as the
@@ -384,12 +383,12 @@ export type FollowOptions = {
   // A JavaScript file it reaches that starts programs itself (`launches`
   // from scanJs) makes it one this can't follow, as a `$(cat cmd.txt)`
   // does: what it runs may come from a file no hash covers (a schedule's
-  // check, Daybreak 165). Patches don't set it yet.
+  // check, Daybreak 165). A worktree.json's don't set it yet.
   launches?: boolean;
   // The exact effective PATH the command runs with (defaults to process.env.PATH).
   searchPath?: string;
   // Validate bare-program resolution against the effective PATH even outside
-  // full strict mode (e.g. liveCommandProblem).
+  // full strict mode (PatchTrust.outsideProblem).
   checkPath?: boolean;
   // Schedule checks always run with `THREADBEAR_CHECK_STATE` set by the runner
   // to a private file inside the runner's data dir (already guarded by
@@ -418,7 +417,7 @@ function remembered<T>(memo: Map<string, T> | undefined, key: string, make: () =
 // A package manager's own entry script, run by path through node.
 const PACKAGE_MANAGER_ENTRY = /\/node_modules\/(?:npm|pnpm|yarn|corepack|bun|@yarnpkg\/[^/]+)\/|\/(?:npm|npx|pnpm|pnpx|yarn|yarnpkg|corepack)(?:-cli)?\.[cm]?js$/i;
 
-// The variables patch trust can't follow a script setting, in the forms
+// The variables Threadbear can't follow a script setting, in the forms
 // assignment() doesn't read: arithmetic (`$((HOME=0))`, `let`, `(( ))`,
 // `HOME++`), by the script's text. A `$` or `{` before the name is a read.
 const ARITH_SET = (name: string) => new RegExp(`(?<![$\\w{])${name}\\s*(?:(?:[-+*/%^|&]|<<|>>)?=(?!=)|\\+\\+|--)|(?:\\+\\+|--)\\s*${name}\\b`);
@@ -572,7 +571,7 @@ export const DIRECT_SHELL_BUILTINS = new Set([
 // commands so a plain shell never reads startup files that mutate PATH.
 const SHELL_STARTUP_VARS = ['ENV', 'BASH_ENV', 'ZDOTDIR', 'CDPATH', 'FPATH', 'fpath', 'SHELLOPTS', 'BASHOPTS'] as const;
 
-// Who the runner runs as, read before any patch could change process.getuid.
+// Who the runner runs as.
 const MY_UID = process.getuid?.();
 const MY_GID = process.getgid?.();
 
@@ -589,8 +588,8 @@ export function hashFileCached(file: string): string | undefined {
   const hit = binHashCache.get(file);
   if (hit && hit.fp === fp) return hit.sha;
   try {
-    // Read whole and hashed at once (trusted-fs.ts digestOf), as no Hash
-    // object can be trusted while a patch shares its classes.
+    // Read whole and hashed at once (trusted-fs.ts digestOf), without a
+    // Hash object.
     const sha = digestOf('sha256', fs.readFileSync(file));
     if (binHashCache.size > 500) binHashCache.clear();
     binHashCache.set(file, { fp, sha });
@@ -754,10 +753,7 @@ function tempDirKeys(): string[] {
 // (world-writable, owned by another non-root user, or group-writable outside
 // the owner's own private group, root/wheel, or macOS's admin group in its
 // standard roots: Homebrew prefixes, /Library/Frameworks, and /Applications).
-// The CI settings come from the environment as it was before any patch
-// ran (startup-env.ts), so a patch can't call every folder a tool cache
-// (Gemini's review of Daybreak 221).
-export function unsafeStatReason(st: Stats, label: string, env: Record<string, string | undefined> = startupEnv()): string | undefined {
+export function unsafeStatReason(st: Stats, label: string, env: Record<string, string | undefined> = { ...process.env }): string | undefined {
   if (IS_WINDOWS) return undefined;
   let cachedRealKey: string | undefined;
   const realKey = () => (cachedRealKey ??= dirKey(realOrNearest(label)));
@@ -853,7 +849,7 @@ export function inspectPathEntry(
 // user-owned and must be included in trust hashes and Ask/Auto edit coverage.
 function isSystemOwnedExecutable(file: string, realFile: string): boolean {
   if (IS_WINDOWS) {
-    const env = startupEnv();
+    const env = { ...process.env };
     const normalizeWin = (p: string) => {
       const s = windowsSpelling(p);
       const raw = 'path' in s ? s.path : p;
@@ -1017,14 +1013,14 @@ const RISKY_ENV_UPPER = new Set([...RISKY_ENV, ...SHELL_STARTUP_VARS].map((k) =>
 // LOADER_ENV, and any LD_*, DYLD_*, BUN_CONFIG_*, LUA_INIT_* setting or
 // bash's exported functions (BASH_FUNC_*), in any case (Windows reads
 // names without it). Not git's or npm's settings (GIT_SSH_COMMAND): what
-// starts from the runner's own environment (startup-env.ts) keeps yours.
+// starts from the runner's own environment keeps yours.
 function isLoaderEnv(name: string): boolean {
   const n = name.toUpperCase();
   return RISKY_ENV_UPPER.has(n) || LOADER_ENV.has(n) || /^(LD_|DYLD_|BUN_CONFIG_|LUA_INIT_|BASH_FUNC_)/.test(n);
 }
 
 // Sanitizes a child process environment for trust-bound automatic execution
-// (schedule checks, trusted hooks, trusted live commands): strips shell
+// (schedule checks, a worktree's setup and teardown): strips shell
 // startup variables and every loader setting (isLoaderEnv, Daybreak 221) and
 // filters PATH through sanitizeExecutionPath.
 export function sanitizeExecutionEnv(
@@ -1041,16 +1037,15 @@ export function sanitizeExecutionEnv(
   return out;
 }
 
-// The environment a command bound to a patch's hash starts with (hooks,
-// actions, worktree setup and teardown, live commands): the runner's own as
-// it was before any patch's code ran (startup-env.ts), with what `extra`
-// adds for the thread on top, sanitized (Daybreak 221). `extra` is handed
-// that environment's PATH (`Path` and the like on Windows).
+// The environment a command that runs by itself starts with (a worktree's
+// setup and teardown, a plugin's): the runner's own, with what `extra` adds
+// for the thread on top, sanitized (Daybreak 221). `extra` is handed that
+// environment's PATH (`Path` and the like on Windows).
 export function trustBoundEnv(
   extra: (runnerPath: string) => Record<string, string | undefined>,
   opts: { home?: string; top: string },
 ): Record<string, string | undefined> {
-  const base = startupEnv();
+  const base = { ...process.env };
   const runnerPath = (IS_WINDOWS ? Object.entries(base).find(([k]) => k.toUpperCase() === 'PATH')?.[1] : base.PATH) ?? '';
   return sanitizeExecutionEnv({ ...base, ...extra(runnerPath) }, opts);
 }
@@ -1103,10 +1098,10 @@ function listDir(d: string): string[] {
 // only: elsewhere a file called x.bat is data until it has a #! or a mode.
 const RUNNABLE_EXT = [...SHELL_EXT, ...JS_EXT, '.py', '.rb', '.pl', ...(IS_WINDOWS ? ['.ps1', '.bat', '.cmd'] : [])];
 
-// Whether a file a patch or script only names (a string, an argument) is
+// Whether a file a command or script only names (a string, an argument) is
 // code, and so goes in the hash: a runnable extension, the executable bit
 // or a `#!` line. Anything else (state.json, notes.txt, a folder) is data:
-// a patch that writes its own state file would otherwise change its hash
+// a script that writes its own state file would otherwise change its hash
 // every run and be asked about again. A file something runs, sources or
 // imports is hashed whatever it looks like (follow's other `how`s). A
 // missing file counts only with a runnable extension.
@@ -1130,7 +1125,7 @@ export function looksRunnable(file: string): boolean {
 
 // A program's name as the tables above know it. On Windows a program is
 // found whatever its case and with or without its extension, so `node.exe`,
-// `NODE.EXE` and `npm.cmd` are node and npm (each of which took patch trust
+// `NODE.EXE` and `npm.cmd` are node and npm (each of which took Threadbear
 // past `node -e` and a package.json's scripts: the Windows port's review).
 // On a Mac the disk is case-insensitive by default, so `Env` and `Node`
 // run env and node (Grok's review of Daybreak 165). Elsewhere the name is
@@ -1141,12 +1136,12 @@ export function programName(name: string, windows: boolean = IS_WINDOWS, mac: bo
 }
 
 // Whether a program is a language or launcher on Windows that runs a script
-// patch trust can't follow (the OTHER_LANGS of the platform).
+// Threadbear can't follow (the OTHER_LANGS of the platform).
 function isOtherLang(name: string): boolean {
   return OTHER_LANGS.test(name) || (IS_WINDOWS && WINDOWS_LANGS.test(name));
 }
 
-// A word that names a path, as Git Bash (which runs a patch's commands on
+// A word that names a path, as Git Bash (which runs a repo's commands on
 // Windows) reads it, as the Windows path it is. Git Bash takes `/c/x/y`
 // (and `/C/x/y`, and a Cygwin-style `/cygdrive/c/x/y`) as C:\x\y and
 // `/tmp` as the temp folder, and a file: URL's `/C:/x/y` is C:\x\y, none of
@@ -1157,8 +1152,8 @@ function isOtherLang(name: string): boolean {
 // (`//localhost/C$/x`, `//127.0.0.1/C$/x`, `//<this computer>/C$/x`), which
 // are mapped to C:\x too. Any other path that starts with two slashes
 // (`//host/share`, `//?/UNC/host/share`, `\\host\share`) is refused: it can
-// name any file on the machine through a network name or a device, and patch
-// trust can't tell which. (A bare `//`, as in a string that starts with a
+// name any file on the machine through a network name or a device, and
+// Threadbear can't tell which. (A bare `//`, as in a string that starts with a
 // comment, names no host and is left alone.) Everything else comes back as
 // it was; 8.3 short names, other cases and the like are settled by the real
 // path (platform.ts's realPath). Pure: `tmp` is where /tmp is, `host` this
@@ -1793,9 +1788,9 @@ class Reach {
   // what it's handed goes into `deps` before the read. Without it a script
   // that runs itself, or two that run each other, were read again at every
   // level down to writesDepth's limit, doubling each time: Threadbear's own
-  // check.sh and check-remote.sh made one look at its checks patch read
+  // check.sh and check-remote.sh made one look at its checks read
   // check.sh over 2,500 times and take 40 to 70 s, and as each thread's
-  // patches are read every 15 to 20 s, the trust worker of every runner with
+  // folder is read every 15 to 20 s, the trust worker of every runner with
   // a thread in that repo never stopped (23 Nov: seven old runners finishing
   // their turns took about 5 cores between them). Kept with the depth it
   // was read at: a read cut off by the depth limit doesn't stand for one
@@ -1883,7 +1878,7 @@ class Reach {
       if (real === undefined || !isFile(real)) continue;
       this.reads.read(real);
       this.files.add(real);
-      if (this.files.size > MAX_SCRIPT_FILES) return this.fail(ctx, line, `runs commands in ${this.rel(dir) || 'the repo'}, which has more files Windows could run by name than patch trust follows.`);
+      if (this.files.size > MAX_SCRIPT_FILES) return this.fail(ctx, line, `runs commands in ${this.rel(dir) || 'the repo'}, which has more files Windows could run by name than Threadbear follows.`);
     }
   }
 
@@ -1900,7 +1895,7 @@ class Reach {
     if (!this.inRepo(abs)) {
       // npm's own script run through node is npm, with none of its checks
       // (Codex's fourth review, 19 Nov 2026).
-      if (IS_WINDOWS && how === 'run' && PACKAGE_MANAGER_ENTRY.test(slashes(abs))) return this.fail(ctx, line, `runs ${path.basename(abs)}, a package manager, which on Windows runs package scripts with cmd.exe, so patch trust can't follow it.`);
+      if (IS_WINDOWS && how === 'run' && PACKAGE_MANAGER_ENTRY.test(slashes(abs))) return this.fail(ctx, line, `runs ${path.basename(abs)}, a package manager, which on Windows runs package scripts with cmd.exe, so Threadbear can't follow it.`);
       return this.noteOutside(abs, how, ctx, line);
     }
     if (how === 'named' && !looksRunnable(abs)) return;
@@ -1908,7 +1903,7 @@ class Reach {
     const found = this.reads.real(abs);
     if (found === undefined) {
       if (this.missing.size < 500) this.missing.add(abs);
-      if (!passive) this.fail(ctx, line, `runs ${this.rel(abs)}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+      if (!passive) this.fail(ctx, line, `runs ${this.rel(abs)}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
       return;
     }
     const real = found;
@@ -1920,9 +1915,9 @@ class Reach {
     }
     if (!st.isFile()) return;
     this.files.add(real);
-    if (this.files.size > MAX_SCRIPT_FILES) return this.fail(undefined, undefined, `what it runs reaches more than ${MAX_SCRIPT_FILES} files, more than patch trust follows.`);
+    if (this.files.size > MAX_SCRIPT_FILES) return this.fail(undefined, undefined, `what it runs reaches more than ${MAX_SCRIPT_FILES} files, more than Threadbear follows.`);
     const depth = (ctx?.depth ?? 0) + 1;
-    if (depth > MAX_DEPTH) return this.fail(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than patch trust follows.`);
+    if (depth > MAX_DEPTH) return this.fail(ctx, line, `runs scripts more than ${MAX_DEPTH} deep, more than Threadbear follows.`);
     const dirs = ctx && !ctx.lost ? [...ctx.dirs].sort().join('\n') : this.o.folder;
     // By the path as named too: a shell script's $0 and BASH_SOURCE are
     // that, not where a link leads, so its `$(dirname "$0")/x.sh` is beside
@@ -1930,21 +1925,21 @@ class Reach {
     const pathTag = ctx?.vars.has('PATH') ? (ctx.vars.get('PATH')?.join('\u0001') ?? 'unset') : '';
     const key = `${how} ${real} ${abs} ${dirs} ${pathTag}`;
     if (this.visits.has(key)) return;
-    if (this.visits.size >= MAX_VISITS) return this.fail(undefined, undefined, `what it runs is more than patch trust follows.`);
+    if (this.visits.size >= MAX_VISITS) return this.fail(undefined, undefined, `what it runs is more than Threadbear follows.`);
     this.visits.add(key);
     const text = this.reads.text(real);
     if (text === undefined) {
-      if (this.reads.tooBig.has(real)) this.fail(ctx, line, `reaches ${this.rel(real)}, over ${MAX_READ_BYTES / 1024 / 1024} MB, more than patch trust reads.`);
+      if (this.reads.tooBig.has(real)) this.fail(ctx, line, `reaches ${this.rel(real)}, over ${MAX_READ_BYTES / 1024 / 1024} MB, more than Threadbear reads.`);
       return;
     }
     const kind = kindOf(real, text, !passive);
     const label = this.rel(real);
     if (kind === 'binary') {
-      if (!passive) this.fail(ctx, line, `runs ${label}, a program patch trust can't read.`);
+      if (!passive) this.fail(ctx, line, `runs ${label}, a program Threadbear can't read.`);
       return;
     }
     if (kind === 'other') {
-      if (!passive) this.fail(ctx, line, `runs ${label}, which isn't a shell script or JavaScript, so patch trust can't follow what it loads.`);
+      if (!passive) this.fail(ctx, line, `runs ${label}, which isn't a shell script or JavaScript, so Threadbear can't follow what it loads.`);
       return;
     }
     const startDirs = ctx && !ctx.lost ? new Set(ctx.dirs) : new Set([this.o.folder]);
@@ -1963,14 +1958,14 @@ class Reach {
       if (shb) {
         const interp = shb[1]!;
         if (this.o.strict && !(path.isAbsolute(interp) && this.programDir(path.dirname(interp)))) {
-          return this.fail(ctx, line, `runs ${label}, whose #! names ${interp}, which isn't in a folder programs are installed in, so patch trust can't tell what reads it.`);
+          return this.fail(ctx, line, `runs ${label}, whose #! names ${interp}, which isn't in a folder programs are installed in, so Threadbear can't tell what reads it.`);
         }
         if (path.isAbsolute(interp) && isFile(interp)) {
           const realInterp = realOrNearest(interp);
           // Reject direct shebang symlink aliases like `#!/Users/u/.local/bin/sh -> /usr/bin/python3`
           // and follow user-owned non-compiled shebang wrappers (Gemini R3 #6).
           const aliasWhy = executableAliasProblem(path.basename(interp), interp, realInterp);
-          if (aliasWhy) return this.fail(ctx, line, `runs ${label}, whose #! ${aliasWhy}, so patch trust can't tell what reads it.`);
+          if (aliasWhy) return this.fail(ctx, line, `runs ${label}, whose #! ${aliasWhy}, so Threadbear can't tell what reads it.`);
           if (!isSystemOwnedExecutable(interp, realInterp)) {
             this.reached.add(interp);
             this.reached.add(realInterp);
@@ -1993,7 +1988,7 @@ class Reach {
           // Reject `#!/usr/bin/env -S PATH=... node` or any env assignment in a
           // shebang, which alters which interpreter executes (Codex R2 #2).
           if (envWords.some((w) => w.includes('='))) {
-            return this.fail(ctx, line, `runs ${label}, whose #! line sets environment variables through env (${shb[2].trim().slice(0, 80)}), which patch trust can't follow.`);
+            return this.fail(ctx, line, `runs ${label}, whose #! line sets environment variables through env (${shb[2].trim().slice(0, 80)}), which Threadbear can't follow.`);
           }
           const envProg = envWords.find((w) => w && !w.startsWith('-'));
           if (envProg) {
@@ -2011,16 +2006,16 @@ class Reach {
       // Run by its #!, every flag on it counts, as on a command line: only
       // ones known to load nothing (`env -S node --env-file=.env` loaded
       // NODE_OPTIONS from a file nobody read; Gemini's review of 165).
-      if (!passive && shebangFlagsUnsafe(shebang)) return this.fail(undefined, undefined, `${label}'s #! line runs it with flags patch trust doesn't follow (${shebang.trim().slice(0, 80)}).`);
-      if (LOADING_FLAG.test(shebang.replace(/^\S+/, ''))) return this.fail(undefined, undefined, `${label}'s #! line loads other code by a flag (${shebang.trim()}), which patch trust doesn't follow.`);
+      if (!passive && shebangFlagsUnsafe(shebang)) return this.fail(undefined, undefined, `${label}'s #! line runs it with flags Threadbear doesn't follow (${shebang.trim().slice(0, 80)}).`);
+      if (LOADING_FLAG.test(shebang.replace(/^\S+/, ''))) return this.fail(undefined, undefined, `${label}'s #! line loads other code by a flag (${shebang.trim()}), which Threadbear doesn't follow.`);
       return this.js(real, text, startDirs, depth);
     }
     // A #! that makes the shell read its commands from elsewhere (`-s`
     // reads its input, `-c` its arguments, `-i` rc files), or env -S.
-    if (!passive && shebangReadsElsewhere(text)) return this.fail(ctx, line, `runs ${label}, whose #! line makes the shell read its commands from somewhere else, which patch trust can't follow.`);
+    if (!passive && shebangReadsElsewhere(text)) return this.fail(ctx, line, `runs ${label}, whose #! line makes the shell read its commands from somewhere else, which Threadbear can't follow.`);
     // A shell script is lexed whole, again for each command that reaches
     // it: one too big for a script fails closed.
-    if (text.length > MAX_CONFIG_BYTES) return this.fail(ctx, line, `runs ${label}, a shell script over ${MAX_CONFIG_BYTES / 1024} KB, more than patch trust reads.`);
+    if (text.length > MAX_CONFIG_BYTES) return this.fail(ctx, line, `runs ${label}, a shell script over ${MAX_CONFIG_BYTES / 1024} KB, more than Threadbear reads.`);
     if (how === 'source' && ctx) {
       this.dependsOn(`#args:${abs}`, { direct: false, names: [`#args:${ctx.file}`] });
       return this.shell(text, { ...ctx, label, file: abs, argv0: [...ctx.argv0, abs], depth });
@@ -2046,7 +2041,7 @@ class Reach {
     if (real === undefined || !isFile(real) || isCompiledExecutable(real)) return;
     // It keeps the folder it was run from, so its `. ./helper.sh` is there,
     // not beside it (Codex's review, 7 Nov).
-    if (ctx?.lost) return this.fail(ctx, line, `runs ${abs} after a cd patch trust couldn't follow (${ctx.lost}), so it can't tell what that script's relative paths are.`);
+    if (ctx?.lost) return this.fail(ctx, line, `runs ${abs} after a cd Threadbear couldn't follow (${ctx.lost}), so it can't tell what that script's relative paths are.`);
     const entry = this.outside.get(real) ?? { dirs: new Set<string>(), searchPaths: new Set<string>() };
     for (const d of ctx ? ctx.dirs : [this.o.folder]) entry.dirs.add(d);
     // Preserve the caller's effective PATH (including cleared/unset PATH from
@@ -2073,7 +2068,7 @@ class Reach {
     // It's followed as a process of its own, later, but a sourced one can
     // change this shell's folder and variables, so what's run after it here
     // can't be told (hashed all the same, above).
-    if (how === 'source') this.fail(ctx, line, `sources ${abs}, outside the repo, whose changes to this shell patch trust can't follow.`);
+    if (how === 'source') this.fail(ctx, line, `sources ${abs}, outside the repo, whose changes to this shell Threadbear can't follow.`);
   }
 
   // Bare imports and `node --import x`: what the repo commits under
@@ -2086,7 +2081,7 @@ class Reach {
     if (isBuiltin(spec) || spec.startsWith('node:')) return;
     // Node's self-reference needs neither git nor a node_modules.
     const own = this.ownPackage(fromDir, spec);
-    if (own) return this.fail(undefined, undefined, `${label} imports ${spec}, its own package by name, which ${own}'s \`exports\` send to a file by rules patch trust doesn't follow. Import the file by a plain path.`);
+    if (own) return this.fail(undefined, undefined, `${label} imports ${spec}, its own package by name, which ${own}'s \`exports\` send to a file by rules Threadbear doesn't follow. Import the file by a plain path.`);
     const bare = bareImport(fromDir, spec, this.o.top, this.reads);
     if (bare && 'problem' in bare) return this.fail(undefined, undefined, `${label} imports ${spec}, and ${bare.problem}`);
     for (const f of bare?.files ?? []) this.follow(f, 'load', ctx);
@@ -2106,10 +2101,10 @@ class Reach {
     const manifests = [...links, ...(bare?.files ?? []).filter((f) => path.basename(f) === 'package.json').map((f) => path.dirname(f))];
     for (const dir of manifests) {
       const odd = this.exportedOddly(dir);
-      if (odd) return this.fail(undefined, undefined, `${label} imports ${spec}, and ${this.rel(dir)}'s package.json points at ${odd}, which isn't JavaScript patch trust can follow, though Node would run it.`);
+      if (odd) return this.fail(undefined, undefined, `${label} imports ${spec}, and ${this.rel(dir)}'s package.json points at ${odd}, which isn't JavaScript Threadbear can follow, though Node would run it.`);
     }
     const sub = this.oddSubpath(fromDir, spec);
-    if (sub) this.fail(undefined, undefined, `${label} imports ${spec}, ${this.rel(sub)}, which isn't JavaScript patch trust can follow, though Node would run it.`);
+    if (sub) this.fail(undefined, undefined, `${label} imports ${spec}, ${this.rel(sub)}, which isn't JavaScript Threadbear can follow, though Node would run it.`);
   }
 
   // The file a bare import names directly in a node_modules (`wsp/payload`,
@@ -2134,8 +2129,7 @@ class Reach {
   // The package.json a bare import is its own package's by name, when Node
   // would resolve it through that: the nearest one up has this `name` and an
   // `exports` (Node's self-reference), so it loads a file of the repo's no
-  // lookup in node_modules finds, as a pull renaming a package can arrange
-  // (a patch may import only builtins and its own .threadbear files, patch-imports.ts).
+  // lookup in node_modules finds, as a pull renaming a package can arrange.
   // Read and noticed, not hashed: an install writes package.json too.
   private ownPackage(fromDir: string, spec: string): string | undefined {
     if (inNodeModules(path.relative(this.o.top, fromDir))) return undefined;
@@ -2219,7 +2213,7 @@ class Reach {
       try {
         this.runScripts(path.dirname(f), this.json(f) as Record<string, any>, LIFECYCLE, ctx);
       } catch {
-        this.fail(ctx, line, `installs ${this.rel(f)}, which can't be read, so patch trust can't tell what it runs.`);
+        this.fail(ctx, line, `installs ${this.rel(f)}, which can't be read, so Threadbear can't tell what it runs.`);
       }
       if (this.problem) return;
     }
@@ -2268,12 +2262,12 @@ class Reach {
     // (`globalThis.valueOf()['pro' + 'cess']`, three rounds of review of
     // Daybreak 165), so it's a script this can't follow all the way, as a
     // Python one is. The owner's check is still bound as far as it can be.
-    if (this.o.launches && !this.o.strict) this.later ??= `${label} is JavaScript, which patch trust can't follow all the way for a schedule's check: what it runs or loads can depend on files no hash covers. Have the check run a shell script instead.`;
+    if (this.o.launches && !this.o.strict) this.later ??= `${label} is JavaScript, which Threadbear can't follow all the way for a schedule's check: what it runs or loads can depend on files no hash covers. Have the check run a shell script instead.`;
     // On Windows a program it starts with an environment of its own loses
     // NoDefaultCurrentDirectoryInExePath, and may be run from wherever it
     // says (Codex's fourth review, 19 Nov 2026).
     if (IS_WINDOWS && /child_process|\bexeca\b|cross-spawn|\bzx\b|shelljs|\bBun\b|\bDeno\b/.test(text) && (/(?<!process\s*\.\s*)\benv\b|nodefaultcurrentdirectoryinexepath/i.test(text) || /\\(u[0-9a-fA-F{]|x[0-9a-fA-F]{2})/.test(text))) {
-      return this.fail(undefined, undefined, `${label} starts programs with an environment of its own, which on Windows lets one run from the folder it's in, so patch trust can't tell what runs. Leave env out, or run them from a shell script.`);
+      return this.fail(undefined, undefined, `${label} starts programs with an environment of its own, which on Windows lets one run from the folder it's in, so Threadbear can't tell what runs. Leave env out, or run them from a shell script.`);
     }
     for (const d of [...dirs, path.dirname(file)]) this.besideRun(d);
     const ctx: Ctx = { label, file, argv0: [file], dirs, vars: new Map(), depth };
@@ -2282,7 +2276,7 @@ class Reach {
     // Daybreak 165).
     if (this.ownRules && (scan.packages ?? []).some((x) => !isBuiltin(x))) {
       const mapped = this.tsPaths(path.dirname(file));
-      if (mapped) return this.fail(undefined, undefined, `${label} imports a package by name beside ${this.rel(mapped)}, whose \`paths\` or \`baseUrl\` can make that a file of the repo's, which patch trust doesn't follow.`);
+      if (mapped) return this.fail(undefined, undefined, `${label} imports a package by name beside ${this.rel(mapped)}, whose \`paths\` or \`baseUrl\` can make that a file of the repo's, which Threadbear doesn't follow.`);
     }
     for (const spec of scan.specifiers) {
       // An import without its extension, or of a folder, that more than one
@@ -2293,14 +2287,14 @@ class Reach {
         const could = importCandidates(want);
         // Nothing there: Bun and tsx load x.ts for an import of x.js, and
         // what's missing now may be any file later (Gemini's review of 165).
-        if (!isFile(want) && could.length === 0) return this.fail(undefined, undefined, `${label} imports ${spec}, which isn't a file in the repo now, so patch trust can't see what it'll load.`);
-        if (could.length > 1 || could.some((f) => path.basename(f) === 'package.json' || f.endsWith('.node')) || (could.length && /\.(m|c)?jsx?$/.test(want))) return this.fail(undefined, undefined, `${label} imports ${spec}, which ${could.map((f) => this.rel(f)).join(', ')} could answer, so patch trust can't tell which one runs. Import it with its extension.`);
+        if (!isFile(want) && could.length === 0) return this.fail(undefined, undefined, `${label} imports ${spec}, which isn't a file in the repo now, so Threadbear can't see what it'll load.`);
+        if (could.length > 1 || could.some((f) => path.basename(f) === 'package.json' || f.endsWith('.node')) || (could.length && /\.(m|c)?jsx?$/.test(want))) return this.fail(undefined, undefined, `${label} imports ${spec}, which ${could.map((f) => this.rel(f)).join(', ')} could answer, so Threadbear can't tell which one runs. Import it with its extension.`);
       }
       const target = this.o.resolveImport(path.dirname(file), spec);
       // require() runs a file it's given by its exact name as CommonJS,
       // whatever it's called, but read as data what it loads isn't followed.
       const ext = path.extname(target);
-      if (this.inRepo(target) && isFile(target) && !JS_EXT.includes(ext) && ext !== '.json') return this.fail(undefined, undefined, `${label} loads ${this.rel(target)}, which isn't JavaScript patch trust can follow, though Node would run it.`);
+      if (this.inRepo(target) && isFile(target) && !JS_EXT.includes(ext) && ext !== '.json') return this.fail(undefined, undefined, `${label} loads ${this.rel(target)}, which isn't JavaScript Threadbear can follow, though Node would run it.`);
       this.follow(target, 'load', ctx);
     }
     // A package inside the repo: what the repo commits under node_modules
@@ -2419,18 +2413,18 @@ class Reach {
     // By the text, comment lines aside, so no form of assignment or
     // name worked out as it runs gets past (Codex's fourth review).
     const code = text.replace(/^[ \t]*#.*$/gm, '');
-    if (HOME_SET.test(code)) return this.fail(ctx, undefined, "sets HOME (in arithmetic or let), so ~ and $HOME name another folder from then on, which patch trust doesn't follow.");
+    if (HOME_SET.test(code)) return this.fail(ctx, undefined, "sets HOME (in arithmetic or let), so ~ and $HOME name another folder from then on, which Threadbear doesn't follow.");
     // Followed all the way, PATH and the command tables set any way but a
     // plain assignment: in an expansion (`${x:-${PATH:=/tmp}}`, zsh's
     // `${~PATH:=/tmp}`), in arithmetic (`$((PATH=1))`, `a[PATH=1]`) or by let.
     const joined = code.replace(/\\\n/g, '');
     if (this.o.checkState) this.scannedShellCode.push(joined);
-    if (this.o.strict && (PATH_EXPAND_SET.test(joined) || PATH_ARITH_SET.test(joined))) return this.fail(ctx, undefined, "sets PATH (or a table of what command names run) in an expansion, arithmetic or let, which patch trust doesn't follow.");
+    if (this.o.strict && (PATH_EXPAND_SET.test(joined) || PATH_ARITH_SET.test(joined))) return this.fail(ctx, undefined, "sets PATH (or a table of what command names run) in an expansion, arithmetic or let, which Threadbear doesn't follow.");
     const msys = IS_WINDOWS ? MSYS_SET.exec(code) : null;
-    if (msys) return this.fail(ctx, undefined, `sets ${/MSYS2?_\w+/.exec(msys[0])?.[0] ?? 'an MSYS variable'}, which changes how Git Bash hands paths to programs, so patch trust can't tell which file one names.`);
+    if (msys) return this.fail(ctx, undefined, `sets ${/MSYS2?_\w+/.exec(msys[0])?.[0] ?? 'an MSYS variable'}, which changes how Git Bash hands paths to programs, so Threadbear can't tell which file one names.`);
     // CDPATH makes `cd x` go somewhere else than ./x (Codex's sixth review).
-    if (/\bCDPATH\b/.test(code)) return this.fail(ctx, undefined, "uses CDPATH, which makes cd go to folders patch trust can't follow.");
-    if (IS_WINDOWS && /nodefaultcurrentdirectoryinexepath/i.test(code)) return this.fail(ctx, undefined, "names NoDefaultCurrentDirectoryInExePath, which keeps cmd.exe from running a program from the folder it's in, so patch trust can't tell what a command name runs.");
+    if (/\bCDPATH\b/.test(code)) return this.fail(ctx, undefined, "uses CDPATH, which makes cd go to folders Threadbear can't follow.");
+    if (IS_WINDOWS && /nodefaultcurrentdirectoryinexepath/i.test(code)) return this.fail(ctx, undefined, "names NoDefaultCurrentDirectoryInExePath, which keeps cmd.exe from running a program from the folder it's in, so Threadbear can't tell what a command name runs.");
     for (const m of code.matchAll(/(?:^|[;&|{(\n])[ \t]*(?:function[ \t]+)?([A-Za-z_][\w-]*)[ \t]*\([ \t]*\)|\bfunction[ \t]+([A-Za-z_][\w-]*)/g)) {
       if (this.definedFns.size < 500) this.definedFns.add((m[1] ?? m[2])!);
     }
@@ -2438,7 +2432,7 @@ class Reach {
     try {
       lexed = new Lexer(text, lineBase).run();
     } catch (e) {
-      return this.fail(ctx, undefined, `can't be read as a shell script (${(e as Error).message}), so patch trust can't follow what it runs.`);
+      return this.fail(ctx, undefined, `can't be read as a shell script (${(e as Error).message}), so Threadbear can't follow what it runs.`);
     }
     // The functions a script defines are its own words, not programs on
     // PATH (FollowOptions.strict): `name ()` and `function name`, as the
@@ -2557,7 +2551,7 @@ class Reach {
     }
     this.checkStateReads.push({
       varName: expr.varName,
-      problem: `${ctx.label}${line ? ` line ${line}` : ''} reads a file it works out as it runs (${what}), which patch trust can't follow.`,
+      problem: `${ctx.label}${line ? ` line ${line}` : ''} reads a file it works out as it runs (${what}), which Threadbear can't follow.`,
     });
     return true;
   }
@@ -2669,7 +2663,7 @@ class Reach {
     if ('refuse' in s) {
       const shown = v.length > 80 ? v.slice(0, 80) + '...' : v;
       this.refused ??= `${shown}, ${s.refuse}`;
-      this.fail(ctx, line, `names ${shown}, ${s.refuse}, which patch trust can't follow.`);
+      this.fail(ctx, line, `names ${shown}, ${s.refuse}, which Threadbear can't follow.`);
       return undefined;
     }
     return s.path;
@@ -2724,10 +2718,10 @@ class Reach {
         ctx.checkStateVars?.delete(name);
       }
     }
-    if (RISKY_ENV.has(name)) return this.fail(ctx, line, `sets ${name}, which makes other code load, so patch trust can't follow what runs.`);
+    if (RISKY_ENV.has(name)) return this.fail(ctx, line, `sets ${name}, which makes other code load, so Threadbear can't follow what runs.`);
     if (name !== 'PATH' && name !== 'path' && name !== 'NODE_OPTIONS' && this.unfollowableVar(name, ctx, line)) return;
     // Node strips the quotes round each of its words (`'"--import=x"'`).
-    if (name === 'NODE_OPTIONS' && (append || !vals || vals.some((v) => LOADING_FLAG.test(v.replace(/["\\]/g, '').replace(/(--[^\s=]*)/g, (m) => m.replace(/_/g, '-')))))) return this.fail(ctx, line, 'sets NODE_OPTIONS to load other code, which patch trust can\'t follow.');
+    if (name === 'NODE_OPTIONS' && (append || !vals || vals.some((v) => LOADING_FLAG.test(v.replace(/["\\]/g, '').replace(/(--[^\s=]*)/g, (m) => m.replace(/_/g, '-')))))) return this.fail(ctx, line, 'sets NODE_OPTIONS to load other code, which Threadbear can\'t follow.');
     if (name === 'PATH' || name === 'path') {
       // An empty entry is the current folder (a leading or trailing `:`, or
       // `::`), so it's left in to be refused, as `.` is (Codex's review, 7 Nov).
@@ -2739,17 +2733,17 @@ class Reach {
         return 'path' in w ? w.path : '';
       });
       const ok = entries?.every((e) => e === PATH_SENTINEL || BIN_DIR.test(e) || (path.isAbsolute(e) && !this.inRepo(e)));
-      if (!ok || append) return this.fail(ctx, line, "puts a folder on PATH that patch trust can't vouch for, so it can't tell what a command name runs.");
+      if (!ok || append) return this.fail(ctx, line, "puts a folder on PATH that Threadbear can't vouch for, so it can't tell what a command name runs.");
       // Followed all the way, only folders programs are installed in, AND the
       // inherited PATH expanded from $PATH must itself be free of untrusted
       // entries (empty, relative, repo, temp, writable: Daybreak 209).
       if (this.o.strict) {
         const odd = entries?.find((e) => e !== PATH_SENTINEL && !this.programDir(e));
-        if (odd !== undefined) return this.fail(ctx, line, `puts ${odd || 'the current folder'} on PATH, which isn't a folder programs are installed in (the system's, Homebrew's, ~/.local/bin and the like), so a program could be slipped in there and patch trust can't tell what a command name runs.`);
+        if (odd !== undefined) return this.fail(ctx, line, `puts ${odd || 'the current folder'} on PATH, which isn't a folder programs are installed in (the system's, Homebrew's, ~/.local/bin and the like), so a program could be slipped in there and Threadbear can't tell what a command name runs.`);
         if (entries?.includes(PATH_SENTINEL)) {
           for (const inherited of this.searchPath.split(path.delimiter)) {
             const check = inspectPathEntry(inherited, { home: this.home, top: this.o.top, strict: true });
-            if (!check.ok) return this.fail(ctx, line, `inherits PATH which ${check.reason}, so patch trust can't tell what a command name runs.`);
+            if (!check.ok) return this.fail(ctx, line, `inherits PATH which ${check.reason}, so Threadbear can't tell what a command name runs.`);
           }
         }
       }
@@ -2759,7 +2753,7 @@ class Reach {
       for (const e of entries ?? []) {
         if (e === PATH_SENTINEL || !BIN_DIR.test(e)) continue;
         const bins = this.abs(e, ctx);
-        if (!bins) return this.fail(ctx, line, "puts a package's bin folder on PATH after a cd patch trust couldn't follow, so it can't tell what a command name runs.");
+        if (!bins) return this.fail(ctx, line, "puts a package's bin folder on PATH after a cd Threadbear couldn't follow, so it can't tell what a command name runs.");
         for (const bin of bins) {
           if (!this.inRepo(bin)) continue;
           const pkg = path.dirname(path.dirname(bin));
@@ -2769,7 +2763,7 @@ class Reach {
         }
       }
     }
-    if (this.o.strict && name === 'IFS' && !this.ifsForRead && !(vals && vals.every((v) => v === ''))) return this.fail(ctx, line, "sets IFS, which changes how every unquoted word splits, so patch trust can't tell what a command's words are.");
+    if (this.o.strict && name === 'IFS' && !this.ifsForRead && !(vals && vals.every((v) => v === ''))) return this.fail(ctx, line, "sets IFS, which changes how every unquoted word splits, so Threadbear can't tell what a command's words are.");
     // Followed all the way, what a variable may hold is everything it was
     // ever set to: one set in a subshell, an `if` not taken or a function
     // never called (`d=/tmp; ( d=/usr/bin ); PATH="$d:$PATH"`) keeps the
@@ -2779,13 +2773,13 @@ class Reach {
     ctx.vars.set(name, append ? undefined : keep ? (had && vals ? [...new Set([...had, ...vals])].slice(0, 32) : undefined) : vals);
   }
 
-  // A variable patch trust can't follow being set, in any way a script can
+  // A variable Threadbear can't follow being set, in any way a script can
   // set one (an assignment, a prefix, export, read, for): failed, and true.
   // HOME, as ~, $HOME and a bare cd name the real one throughout (following
   // a script's own, through prefixes, exports and child shells, left holes:
   // Codex's reviews of the Windows port, 18 Nov 2026). And on Windows the
   // ones that turn off Git Bash's rewriting of /c/x to C:\x for a Windows
-  // program, after which patch trust reads a path as another file.
+  // program, after which Threadbear reads a path as another file.
   // A variable set some other way than a plain assignment (`read`, `for`,
   // `printf -v`, `${X:=...}`, `export 'X=...'`), whose value isn't read:
   // refused for those that make code load or a name run something else
@@ -2793,7 +2787,7 @@ class Reach {
   private setUnread(full: string, ctx: Ctx, line: number): boolean {
     const name = full.replace(/\[.*$/s, '');
     if (RISKY_ENV.has(name) || name === 'NODE_OPTIONS' || name === 'PATH' || name === 'path') {
-      this.fail(ctx, line, `sets ${name} in a way patch trust doesn't read, so it can't tell what runs.`);
+      this.fail(ctx, line, `sets ${name} in a way Threadbear doesn't read, so it can't tell what runs.`);
       return true;
     }
     return this.unfollowableVar(full, ctx, line);
@@ -2804,22 +2798,22 @@ class Reach {
     const name = full.replace(/\[.*$/s, '');
     // bash's and zsh's table of where each command name runs from, as `hash -p` sets it.
     if (this.o.strict && COMMAND_TABLES.has(name)) {
-      this.fail(ctx, line, `sets ${name}, which maps a command name to a file, so patch trust can't tell what a command name runs.`);
+      this.fail(ctx, line, `sets ${name}, which maps a command name to a file, so Threadbear can't tell what a command name runs.`);
       return true;
     }
     if (name === 'HOME') {
-      this.fail(ctx, line, "sets HOME, so ~ and $HOME name another folder from then on, which patch trust doesn't follow.");
+      this.fail(ctx, line, "sets HOME, so ~ and $HOME name another folder from then on, which Threadbear doesn't follow.");
       return true;
     }
     // The runner sets NoDefaultCurrentDirectoryInExePath for everything it
     // starts on Windows (main.ts), so cmd.exe doesn't run a program from the
     // folder it's in: a script that changes it gets that back.
     if (IS_WINDOWS && /^nodefaultcurrentdirectoryinexepath$/i.test(name)) {
-      this.fail(ctx, line, `changes ${name}, which lets cmd.exe run a program from the folder it's in, so patch trust can't tell what a command name runs.`);
+      this.fail(ctx, line, `changes ${name}, which lets cmd.exe run a program from the folder it's in, so Threadbear can't tell what a command name runs.`);
       return true;
     }
     if (IS_WINDOWS && /^MSYS2?_(?:ARG_CONV_EXCL|NO_PATHCONV|ENV_CONV_EXCL)$/.test(name)) {
-      this.fail(ctx, line, `sets ${name}, which changes how Git Bash hands paths to programs, so patch trust can't tell which file one names.`);
+      this.fail(ctx, line, `sets ${name}, which changes how Git Bash hands paths to programs, so Threadbear can't tell which file one names.`);
       return true;
     }
     return false;
@@ -2845,7 +2839,7 @@ class Reach {
       // could be any of the ones below (Gemini's review of 165).
       // Noted for the end, so what follows is still followed and hashed.
       if (!text.includes('=') && w.parts.slice(k).some((p) => p.k === 'lit' && p.s.includes('='))) {
-        this.later ??= `${ctx.label} line ${line} sets a variable whose name is worked out as it runs, which patch trust can't follow.`;
+        this.later ??= `${ctx.label} line ${line} sets a variable whose name is worked out as it runs, which Threadbear can't follow.`;
       }
     }
     // And `export 'NODE_OPTIONS=--import=./x.mjs'` loads it all the same
@@ -2925,7 +2919,7 @@ class Reach {
       if (r.op === '<' || r.op === '<>') {
         const v = this.values(r.target, ctx);
         if (!v && ctx.inSub && !(r.op === '<' && !cmd.words.length && this.isCheckStateRead(r.target, ctx, line, '`$(< ...)`'))) {
-          return this.fail(ctx, line, 'reads a file it works out as it runs (`$(< ...)`), which patch trust can\'t follow.');
+          return this.fail(ctx, line, 'reads a file it works out as it runs (`$(< ...)`), which Threadbear can\'t follow.');
         }
         if (loads) for (const p of (v ?? []).flatMap((x) => this.abs(x, ctx) ?? [])) this.follow(p, 'load', ctx, line);
         else this.named(r.target, ctx);
@@ -2989,7 +2983,7 @@ class Reach {
         if ((p.k !== 'var' && p.k !== 'sub') || p.q) continue;
         const vals = this.values({ parts: [p], line: w.line }, ctx);
         if (vals?.some((v) => /[\s*?[]/.test(v))) {
-          this.fail(ctx, line, `runs a command with an unquoted ${p.k === 'var' ? `$${p.name}` : '$(...)'} whose value the shell splits into words (or matches to files), so patch trust can't tell what it runs. Quote it.`);
+          this.fail(ctx, line, `runs a command with an unquoted ${p.k === 'var' ? `$${p.name}` : '$(...)'} whose value the shell splits into words (or matches to files), so Threadbear can't tell what it runs. Quote it.`);
           return true;
         }
       }
@@ -3002,9 +2996,9 @@ class Reach {
     const head = words[0]!;
     const headVals = this.values(head, ctx);
     const shown = head.parts.map((p) => (p.k === 'lit' ? p.s : p.k === 'var' ? `$${p.name}` : '$(...)')).join('');
-    if (!headVals || headVals.length !== 1) return this.fail(ctx, line, `runs a command worked out as it runs (\`${shown}\`), which patch trust can't follow.`);
+    if (!headVals || headVals.length !== 1) return this.fail(ctx, line, `runs a command worked out as it runs (\`${shown}\`), which Threadbear can't follow.`);
     const name = headVals[0]!;
-    if (name !== '[' && name !== '[[' && head.parts.some((p) => p.k === 'lit' && !p.q && /[*?[{]/.test(p.s))) return this.fail(ctx, line, `runs a command named by a pattern (\`${shown}\`), which patch trust can't follow.`);
+    if (name !== '[' && name !== '[[' && head.parts.some((p) => p.k === 'lit' && !p.q && /[*?[{]/.test(p.s))) return this.fail(ctx, line, `runs a command named by a pattern (\`${shown}\`), which Threadbear can't follow.`);
     const args = words.slice(1);
     if (this.functions.has(name) || this.definedFns.has(name)) this.handed(args, [ctx.file], ctx);
     else if (name === 'set') {
@@ -3049,7 +3043,7 @@ class Reach {
     }
     const keyword = this.o.strict && atStart ? bareOf(head) : undefined;
     if (keyword === 'case') return;
-    if (keyword === '[[' && !ctx.cond) return this.fail(ctx, line, "uses [[ ]], which only bash, zsh and ksh have (to sh it's a program by that name), so patch trust can't follow it. Give the script a #!/bin/bash line, or use [ ].");
+    if (keyword === '[[' && !ctx.cond) return this.fail(ctx, line, "uses [[ ]], which only bash, zsh and ksh have (to sh it's a program by that name), so Threadbear can't follow it. Give the script a #!/bin/bash line, or use [ ].");
     if (keyword === '[[') return this.condition(args, ctx, line);
     // A path: the repo's file runs (followed), or a program outside it,
     // treated by its name (/bin/sh is sh).
@@ -3057,28 +3051,28 @@ class Reach {
     // keeps them, and bash runs it as a path (Codex's review).
     if (name.includes('/') || (IS_WINDOWS && name.includes('\\'))) {
       const targets = this.abs(name, ctx);
-      if (!targets) return this.fail(ctx, line, `runs ${name} after a cd patch trust couldn't follow (${ctx.lost}), so it can't tell which file that is.`);
+      if (!targets) return this.fail(ctx, line, `runs ${name} after a cd Threadbear couldn't follow (${ctx.lost}), so it can't tell which file that is.`);
       const inRepo = targets.filter((t) => this.inRepo(t));
       for (const t of targets) this.reached.add(t);
       // After a cd it can't settle, a file of the repo's or one outside it.
-      if (this.o.strict && inRepo.length && inRepo.length < targets.length) return this.fail(ctx, line, `runs ${name}, which after a cd could be a file of the repo's or one outside it, so patch trust can't tell which runs.`);
+      if (this.o.strict && inRepo.length && inRepo.length < targets.length) return this.fail(ctx, line, `runs ${name}, which after a cd could be a file of the repo's or one outside it, so Threadbear can't tell which runs.`);
       if (inRepo.length) {
         const found = inRepo.filter(isFile);
         // A missing one that could turn up as a program: a runnable
-        // extension, or none. Not a data file's name: every string a patch
-        // has is followed as a command, so `'.cache/state.json'` lands here.
+        // extension, or none. Not a data file's name: every string a
+        // check has is followed as a command, so `'.cache/state.json'` lands here.
         for (const t of inRepo) if (!isFile(t) && mayRun(t) && this.missing.size < 500) this.missing.add(t);
-        if (!found.length) return this.fail(ctx, line, `runs ${name}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+        if (!found.length) return this.fail(ctx, line, `runs ${name}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
         // A file that isn't code can't run as a command (it has no
         // executable bit): not hashed, and anything that runs by itself
         // refuses it, as before.
         const code = found.filter(looksRunnable);
-        if (!code.length) return this.fail(ctx, line, `runs ${name}, which isn't a shell script or JavaScript, so patch trust can't follow what it loads.`);
+        if (!code.length) return this.fail(ctx, line, `runs ${name}, which isn't a shell script or JavaScript, so Threadbear can't follow what it loads.`);
         for (const t of code) this.follow(t, 'run', ctx, line);
         return;
       }
       // /dev/fd/3 after `exec 3< ./x.sh` is x.sh.
-      if (targets.some(readsInput)) return this.fail(ctx, line, `runs ${name}, which is a file it has open, so patch trust can't tell what runs.`);
+      if (targets.some(readsInput)) return this.fail(ctx, line, `runs ${name}, which is a file it has open, so Threadbear can't tell what runs.`);
       const isShadowablePrimitive = (p: string) =>
         INERT_PROGRAMS.has(p) || SHELLS.includes(p) || JS_RUNNERS.includes(p) || WRAPPER_NAMES.has(p) || p === 'find' || p === 'awk' || p === 'gawk' || p === 'nawk' || p === 'mawk' || p === 'git' || p === 'gh' || p === 'ssh' || p === 'dns-sd';
       for (const t of targets) {
@@ -3087,11 +3081,11 @@ class Reach {
           const real = realOrNearest(t);
           // Reject explicit-path symlink aliases like `/Users/u/.local/bin/cat -> /bin/sh` (Codex R2 #3).
           const aliasWhy = executableAliasProblem(path.basename(t), t, real);
-          if (aliasWhy) return this.fail(ctx, line, `runs ${name}, which ${aliasWhy}, so patch trust can't tell what runs.`);
+          if (aliasWhy) return this.fail(ctx, line, `runs ${name}, which ${aliasWhy}, so Threadbear can't tell what runs.`);
           if (!isSystemOwnedExecutable(t, real)) {
             this.resolvedBins.add(real);
             if (real !== t) this.resolvedBins.add(t);
-            // When `outside` is false (claudeCommands, liveCommandProblem, patchHash),
+            // When `outside` is false (claudeCommands, patchHash),
             // follow user-owned non-compiled script wrappers for shadowable primitives
             // (inert commands, shells, JS runners, wrappers, find, awk: Gemini R4 #2).
             if (!this.o.outside && isShadowablePrimitive(programName(path.basename(t))) && !isCompiledExecutable(real)) {
@@ -3107,7 +3101,7 @@ class Reach {
       // the repo, followed as one) only from a folder programs are installed in.
       if (this.o.strict) {
         const program = targets.find((t) => !(this.o.outside && isFile(t) && !isCompiledExecutable(t)) && !this.programDir(path.dirname(t)));
-        if (program) return this.fail(ctx, line, `runs ${name}, a program in ${path.dirname(program)}, which isn't a folder programs are installed in (the system's, Homebrew's, ~/.local/bin and the like), so patch trust can't tell what it is.`);
+        if (program) return this.fail(ctx, line, `runs ${name}, a program in ${path.dirname(program)}, which isn't a folder programs are installed in (the system's, Homebrew's, ~/.local/bin and the like), so Threadbear can't tell what it is.`);
       }
       return this.program(path.basename(name), args, ctx, line, extra);
     }
@@ -3137,14 +3131,14 @@ class Reach {
     if (ctx.vars.has('PATH')) {
       const raw = ctx.vars.get('PATH');
       if (!raw) {
-        if (strictPath) this.fail(ctx, line, `runs ${called} with an unset or unknown PATH, so patch trust can't tell which program runs.`);
+        if (strictPath) this.fail(ctx, line, `runs ${called} with an unset or unknown PATH, so Threadbear can't tell which program runs.`);
         return;
       }
       candidates = raw.map((v) => expandValue(v, ':'));
     } else if (ctx.vars.has('path')) {
       const raw = ctx.vars.get('path');
       if (!raw) {
-        if (strictPath) this.fail(ctx, line, `runs ${called} with an unset or unknown path, so patch trust can't tell which program runs.`);
+        if (strictPath) this.fail(ctx, line, `runs ${called} with an unset or unknown path, so Threadbear can't tell which program runs.`);
         return;
       }
       candidates = raw.map((v) => expandValue(v, ' '));
@@ -3160,11 +3154,11 @@ class Reach {
         // An actual resolved executable alias (e.g. `~/.local/bin/cat -> /bin/sh`),
         // temporary target, or world-writable target fails closed even outside
         // strict mode (Gemini R3 #3).
-        if (strictPath || res.fatalExecutable) return this.fail(ctx, line, `runs ${called}, and PATH ${res.reason}, so patch trust can't tell which program runs.`);
+        if (strictPath || res.fatalExecutable) return this.fail(ctx, line, `runs ${called}, and PATH ${res.reason}, so Threadbear can't tell which program runs.`);
         // A JS runtime installed where runtimes go (~/.nvm's, the runner's
         // own...), found by name: the runtime, as it is when that folder isn't
-        // the repo's (noteBins), not a script to read. A home patch's folder
-        // is home, which holds ~/.nvm, so npx's `#!/usr/bin/env node` reached
+        // the repo's (noteBins), not a script to read. A folder in home
+        // itself holds ~/.nvm, so npx's `#!/usr/bin/env node` reached
         // node itself, 140 MB, unreadable, and every edit in every Ask and
         // Auto thread asked (Mike's Storybook patch, 3 Dec 2026). What it's
         // given is still checked (program, after this), so only by its own
@@ -3239,17 +3233,17 @@ class Reach {
     // Whatever it is: a builtin's name can be a program's too.
     for (const d of ctx.dirs) this.besideRun(d, ctx, line);
     const a = (i: number) => this.str(args[i], ctx);
-    if (Object.hasOwn(UNFOLLOWABLE, name)) return this.fail(ctx, line, `${UNFOLLOWABLE[name]}, which patch trust can't follow.`);
+    if (Object.hasOwn(UNFOLLOWABLE, name)) return this.fail(ctx, line, `${UNFOLLOWABLE[name]}, which Threadbear can't follow.`);
     // zsh's `hash cat=/tmp/cat` does it too, and a word worked out as it runs could be either.
-    if (name === 'hash' && args.some((w) => { const v = this.str(w, ctx); return v === undefined || /^-\w*p/.test(v) || v.includes('='); })) return this.fail(ctx, line, 'maps a command name to a file (`hash -p`, or zsh\'s `hash name=file`), which patch trust can\'t follow.');
+    if (name === 'hash' && args.some((w) => { const v = this.str(w, ctx); return v === undefined || /^-\w*p/.test(v) || v.includes('='); })) return this.fail(ctx, line, 'maps a command name to a file (`hash -p`, or zsh\'s `hash name=file`), which Threadbear can\'t follow.');
     if (name === 'cd' || name === 'pushd') return this.cd(args, ctx, line);
     if (name === 'source' || name === '.') {
       const target = a(0);
-      if (target === undefined) return this.fail(ctx, line, `sources a file worked out as it runs, which patch trust can't follow.`);
+      if (target === undefined) return this.fail(ctx, line, `sources a file worked out as it runs, which Threadbear can't follow.`);
       const tries = this.abs(target, ctx);
-      if (!tries) return this.fail(ctx, line, `sources ${target} after a cd patch trust couldn't follow (${ctx.lost}).`);
+      if (!tries) return this.fail(ctx, line, `sources ${target} after a cd Threadbear couldn't follow (${ctx.lost}).`);
       // In the repo too: a committed link to /dev/stdin is the input.
-      if (tries.some(readsInput)) return this.fail(ctx, line, `sources ${target}, which reads what to run from its input, which patch trust can't follow.`);
+      if (tries.some(readsInput)) return this.fail(ctx, line, `sources ${target}, which reads what to run from its input, which Threadbear can't follow.`);
       for (const t of tries) {
         // There or not, in the repo or not: one the check writes is what runs.
         this.reached.add(t);
@@ -3260,14 +3254,14 @@ class Reach {
     }
     // zsh's and ksh's `set -A name ...` sets an array, `path` among them.
     if (name === 'set' && args.some((w) => /^[-+][a-zA-Z]*A/.test(this.str(w, ctx) ?? ''))) {
-      if (this.o.strict) return this.fail(ctx, line, "sets an array with set -A, which patch trust doesn't follow.");
+      if (this.o.strict) return this.fail(ctx, line, "sets an array with set -A, which Threadbear doesn't follow.");
       this.assignsAny = true;
     }
     if (name === 'unset') {
       let optsDone = false;
       for (const w of args) {
         const v = this.str(w, ctx);
-        if (v === undefined) return this.fail(ctx, line, "unsets a variable whose name patch trust can't read.");
+        if (v === undefined) return this.fail(ctx, line, "unsets a variable whose name Threadbear can't read.");
         if (!optsDone && v === '--') {
           optsDone = true;
           continue;
@@ -3292,27 +3286,27 @@ class Reach {
     }
     // let's expressions assign by their text, so one worked out as it runs could set anything.
     if (name === 'let') this.hasShellArith = true;
-    if (name === 'let' && args.some((w) => w.parts.some((p) => p.k !== 'lit'))) return this.fail(ctx, line, "runs let with an expression worked out as it runs, which could set a variable patch trust can't name.");
+    if (name === 'let' && args.some((w) => w.parts.some((p) => p.k !== 'lit'))) return this.fail(ctx, line, "runs let with an expression worked out as it runs, which could set a variable Threadbear can't name.");
     if (name === 'let') for (const w of args) for (const m of (litOf(w) ?? '').matchAll(/([A-Za-z_]\w*)\s*(?:[-+*/%^|&]|<<|>>)?=(?!=)|([A-Za-z_]\w*)\s*(?:\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g)) this.setsUnknown((m[1] ?? m[2] ?? m[3])!, ctx);
     if (name === 'printf') {
       // "$option" could be -v (Codex's fourth review).
-      if (args[0] && this.str(args[0], ctx) === undefined && args[0].parts.some((p) => p.k !== 'lit')) return this.fail(ctx, line, "runs printf with a first argument worked out as it runs, which could make it set a variable patch trust can't name.");
+      if (args[0] && this.str(args[0], ctx) === undefined && args[0].parts.some((p) => p.k !== 'lit')) return this.fail(ctx, line, "runs printf with a first argument worked out as it runs, which could make it set a variable Threadbear can't name.");
       const at = args.findIndex((w) => /^-v/.test(this.str(w, ctx) ?? ''));
       // bash takes the name joined on too (`-vPATH`).
       const joined = at >= 0 ? this.str(args[at], ctx)!.slice(2) : '';
       const v = at >= 0 ? joined || (args[at + 1] && this.str(args[at + 1]!, ctx)) : undefined;
-      if (at >= 0 && v === undefined) return this.fail(ctx, line, "sets a variable with printf -v whose name patch trust can't read.");
+      if (at >= 0 && v === undefined) return this.fail(ctx, line, "sets a variable with printf -v whose name Threadbear can't read.");
       if (v && this.setUnread(v, ctx, line)) return;
       if (v) this.setsUnknown(v, ctx);
     }
     if (name === 'export' || name === 'local' || name === 'declare' || name === 'typeset' || name === 'readonly' || name === 'integer' || name === 'float') {
       // A name reference makes a later assignment to one name write
       // another (declare -n d=HOME; d=x), which isn't followed.
-      if (name !== 'export' && args.some((w) => /^[-+][a-zA-Z]*n/.test(litOf(w) ?? ''))) return this.fail(ctx, line, `makes a name reference (${name} -n), which patch trust doesn't follow.`);
+      if (name !== 'export' && args.some((w) => /^[-+][a-zA-Z]*n/.test(litOf(w) ?? ''))) return this.fail(ctx, line, `makes a name reference (${name} -n), which Threadbear doesn't follow.`);
       if (name === 'integer' || name === 'float' || args.some((w) => /^[-+][a-zA-Z]*[iFE]/.test(this.str(w, ctx) ?? ''))) this.hasShellArith = true;
       // zsh's `typeset -T PATH dirs` ties PATH to another array, which then sets it.
       if (args.some((w) => /^[-+][a-zA-Z]*T/.test(litOf(w) ?? ''))) {
-        if (this.o.strict) return this.fail(ctx, line, `ties a variable to another (${name} -T), which patch trust doesn't follow.`);
+        if (this.o.strict) return this.fail(ctx, line, `ties a variable to another (${name} -T), which Threadbear doesn't follow.`);
         this.assignsAny = true;
       }
       // `export "$x"` with x='PATH=/tmp' sets PATH all the same: followed
@@ -3321,7 +3315,7 @@ class Reach {
         for (const w of args) {
           if (!w.parts.some((p) => p.k !== 'lit') || this.assignment(w)) continue;
           const vals = this.values(w, ctx);
-          if (!vals) return this.fail(ctx, line, `runs ${name} with a word worked out as it runs, which could set a variable patch trust can't name.`);
+          if (!vals) return this.fail(ctx, line, `runs ${name} with a word worked out as it runs, which could set a variable Threadbear can't name.`);
           for (const v of vals) {
             const m = /^([A-Za-z_]\w*)(\[[^\]]*\])?(\+?)=(.*)$/s.exec(v);
             if (!m) continue;
@@ -3365,7 +3359,7 @@ class Reach {
       const code = args[0];
       if (!code) return;
       const text = litOf(code);
-      if (text === undefined) return this.fail(ctx, line, 'sets a trap worked out as it runs, which patch trust can\'t follow.');
+      if (text === undefined) return this.fail(ctx, line, 'sets a trap worked out as it runs, which Threadbear can\'t follow.');
       if (text !== '-' && !/^-[lp]$/.test(text)) this.shell(text, ctx, line);
       return;
     }
@@ -3375,7 +3369,7 @@ class Reach {
         const v = a(i);
         if (v === 'in' || v === 'do') break;
         if (v === undefined) {
-          if (this.o.strict) return this.fail(ctx, line, `runs ${name} with a name worked out as it runs, which could set a variable patch trust can't name.`);
+          if (this.o.strict) return this.fail(ctx, line, `runs ${name} with a name worked out as it runs, which could set a variable Threadbear can't name.`);
           this.assignsAny = true;
           break;
         }
@@ -3390,7 +3384,7 @@ class Reach {
         // zsh's and ksh's `read 'name?prompt'` sets name.
         const v = this.str(w, ctx)?.replace(/\?.*$/s, '');
         if (v === undefined) {
-          if (this.o.strict) return this.fail(ctx, line, `runs ${name} with a word worked out as it runs, which could set a variable patch trust can't name.`);
+          if (this.o.strict) return this.fail(ctx, line, `runs ${name} with a word worked out as it runs, which could set a variable Threadbear can't name.`);
           this.assignsAny = true;
           continue;
         }
@@ -3412,7 +3406,7 @@ class Reach {
     if (ctx.inSub && name === 'cat') {
       const shadowed = this.functions.has('cat') || this.definedFns.has('cat');
       if (args.some((w) => !this.values(w, ctx) && (shadowed || !this.isCheckStateRead(w, ctx, line, '`$(cat ...)`')))) {
-        return this.fail(ctx, line, 'reads a file it works out as it runs (`$(cat ...)`), which patch trust can\'t follow.');
+        return this.fail(ctx, line, 'reads a file it works out as it runs (`$(cat ...)`), which Threadbear can\'t follow.');
       }
       return;
     }
@@ -3422,7 +3416,7 @@ class Reach {
       if (!wrapped.words.length) return;
       // A few deep at most: each one looked at every word after it again,
       // so `env env env ...` was quadratic (Codex's review, 6 Nov).
-      if (this.wraps >= 8) return this.fail(ctx, line, "runs a command through more wrappers (env, nice...) than patch trust follows.");
+      if (this.wraps >= 8) return this.fail(ctx, line, "runs a command through more wrappers (env, nice...) than Threadbear follows.");
       this.wraps++;
       try {
         const nextCtx = wrapped.vars ? { ...ctx, vars: wrapped.vars } : ctx;
@@ -3436,7 +3430,7 @@ class Reach {
     if (name === 'find') {
       for (let i = 0; i < args.length; i++) {
         // From each folder it finds, which isn't followed (Codex's sixth review).
-        if (/^-(execdir|okdir)$/.test(a(i) ?? '')) return this.fail(ctx, line, 'runs a command from each folder find finds (-execdir), which patch trust can\'t follow.');
+        if (/^-(execdir|okdir)$/.test(a(i) ?? '')) return this.fail(ctx, line, 'runs a command from each folder find finds (-execdir), which Threadbear can\'t follow.');
         if (!/^-(exec|ok)$/.test(a(i) ?? '')) continue;
         const end = args.findIndex((w, j) => j > i && /^[;+]$/.test(litOf(w) ?? ''));
         this.run(args.slice(i + 1, end < 0 ? args.length : end), ctx, line, false, false, false, true);
@@ -3451,12 +3445,12 @@ class Reach {
     // script by its own rules; routes in kept turning up (npx -c, a bare
     // npm install's lifecycle, npm start's implicit server.js: Codex's
     // reviews, 18 Nov 2026), so none is followed there.
-    if (IS_WINDOWS && ['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'yarnpkg', 'bunx', 'corepack'].includes(name)) return this.fail(ctx, line, `runs ${name}, which on Windows runs package scripts and programs with cmd.exe, so patch trust can't follow it.`);
+    if (IS_WINDOWS && ['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'yarnpkg', 'bunx', 'corepack'].includes(name)) return this.fail(ctx, line, `runs ${name}, which on Windows runs package scripts and programs with cmd.exe, so Threadbear can't follow it.`);
     if (['npm', 'pnpm', 'yarn'].includes(name)) return this.pkgRun(name, args, ctx, line);
     if (['npx', 'bunx', 'pnpx'].includes(name)) return this.npx(args, ctx, line);
     if (name === 'make' || name === 'gmake') return this.make(args, ctx, line);
     if (name === 'awk' || name === 'gawk' || name === 'nawk' || name === 'mawk') return this.awk(args, ctx, line);
-    if (isOtherLang(name)) return this.fail(ctx, line, `runs ${name}, whose loads patch trust can't follow.`);
+    if (isOtherLang(name)) return this.fail(ctx, line, `runs ${name}, whose loads Threadbear can't follow.`);
     // Anything else: a program on PATH, a builtin or a function in the
     // script (whose body was read with the rest).
     // A function only once it's defined (by line: a call before it runs the program).
@@ -3662,7 +3656,7 @@ class Reach {
   private chargeWrites(length: number, ctx: Ctx, line: number): boolean {
     const cost = Math.max(length, WRITES_READ_MIN_COST);
     if (this.writesUnread || this.writesReadBytes + cost > (this.o.writesBudget ?? WRITES_READ_BUDGET)) {
-      this.writesUnread ??= `${ctx.label} line ${line} runs more scripts than patch trust reads for what they write, so it can't tell whether one writes something that's run.`;
+      this.writesUnread ??= `${ctx.label} line ${line} runs more scripts than Threadbear reads for what they write, so it can't tell whether one writes something that's run.`;
       return false;
     }
     this.writesReadBytes += cost;
@@ -3783,7 +3777,7 @@ class Reach {
       return;
     }
     if (name === 'sed' || name === 'gsed') {
-      if (args.some((w) => /^-[A-Za-z]*f|^--file/.test(lit(w) ?? ''))) return this.fail(ctx, line, "runs a sed program from a file, which can write files or run commands, so patch trust doesn't follow it.");
+      if (args.some((w) => /^-[A-Za-z]*f|^--file/.test(lit(w) ?? ''))) return this.fail(ctx, line, "runs a sed program from a file, which can write files or run commands, so Threadbear doesn't follow it.");
       // `w file`, `s/a/b/w file`: a file the program names (and `e` runs one).
       // After an address or any delimiter (`1,$w f`, `s|a|b|w f`), so any w,
       // W or e that isn't inside a word (Grok's review).
@@ -3982,7 +3976,7 @@ class Reach {
         if (opts.some((w) => /^-[a-z]*c/.test(this.str(w, ctx) ?? ''))) {
           this.cleared.add('*');
           if (IS_WINDOWS || this.o.strict) {
-            this.fail(ctx, line, "runs `exec -c`, which clears the environment (including PATH), so patch trust doesn't follow it.");
+            this.fail(ctx, line, "runs `exec -c`, which clears the environment (including PATH), so Threadbear doesn't follow it.");
             return { words: [], extra: false };
           }
         }
@@ -3992,13 +3986,13 @@ class Reach {
             const s = this.str(opts[j], ctx);
             if (!s) continue;
             if (/^-[a-z]*l/.test(s)) {
-              this.fail(ctx, line, "runs `exec -l`, which starts a login shell that reads startup files first, so patch trust can't follow what runs.");
+              this.fail(ctx, line, "runs `exec -l`, which starts a login shell that reads startup files first, so Threadbear can't follow what runs.");
               return { words: [], extra: false };
             }
             if (s === '-a' || /^-[a-z]+a$/.test(s)) {
               const av0 = opts[j + 1] ? this.str(opts[j + 1], ctx) : undefined;
               if (av0 === undefined || av0.startsWith('-')) {
-                this.fail(ctx, line, "runs `exec -a` with a login-style or unknown argv0, which can read startup files first, so patch trust can't follow what runs.");
+                this.fail(ctx, line, "runs `exec -a` with a login-style or unknown argv0, which can read startup files first, so Threadbear can't follow what runs.");
                 return { words: [], extra: false };
               }
             }
@@ -4046,7 +4040,7 @@ class Reach {
       case 'flock': {
         const i = val(['-w', '-E', '--timeout', '--conflict-exit-code']);
         if (args.slice(i).some((w) => /^(-c|--command)$/.test(litOf(w) ?? ''))) {
-          this.fail(ctx, line, 'runs a command string through flock, which patch trust doesn\'t follow.');
+          this.fail(ctx, line, 'runs a command string through flock, which Threadbear doesn\'t follow.');
           return { words: [], extra: false };
         }
         return { words: args.slice(i + 1), extra: false, external: true };
@@ -4058,7 +4052,7 @@ class Reach {
       }
       case 'sudo': {
         if (args.some((w) => /^-\w*[si]\w*$|^--(shell|login)$/.test(litOf(w) ?? ''))) {
-          this.fail(ctx, line, "runs a shell through sudo, which patch trust can't follow.");
+          this.fail(ctx, line, "runs a shell through sudo, which Threadbear can't follow.");
           return { words: [], extra: false };
         }
         return { words: args.slice(val(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '-T'])), extra: false, external: true };
@@ -4070,7 +4064,7 @@ class Reach {
           const s = this.str(args[i], ctx);
           if (s === undefined) break;
           if (/^(-S|--split-string|-C|--chdir)/.test(s)) {
-            this.fail(ctx, line, `runs \`env ${s}\`, which patch trust doesn't follow.`);
+            this.fail(ctx, line, `runs \`env ${s}\`, which Threadbear doesn't follow.`);
             return { words: [], extra: false };
           }
           // A cluster of short options (`-iu name`): each letter in turn, and
@@ -4080,7 +4074,7 @@ class Reach {
             for (let j = 1; j < s.length && !stop; j++) {
               const c = s[j]!;
               if ('SCP'.includes(c)) {
-                this.fail(ctx, line, `runs \`env ${s}\`, which patch trust doesn't follow.`);
+                this.fail(ctx, line, `runs \`env ${s}\`, which Threadbear doesn't follow.`);
                 return { words: [], extra: false };
               }
               if (c === 'i') {
@@ -4094,7 +4088,7 @@ class Reach {
               if (!rest) i++;
               if (c === 'a') continue;
               if (v === undefined) {
-                this.fail(ctx, line, "runs `env -u` with a name worked out as it runs, which patch trust can't follow.");
+                this.fail(ctx, line, "runs `env -u` with a name worked out as it runs, which Threadbear can't follow.");
                 return { words: [], extra: false };
               }
               if (v && this.unfollowableVar(v, ctx, line)) return { words: [], extra: false };
@@ -4106,7 +4100,7 @@ class Reach {
           if (s === '-u' || s === '--unset') {
             const v = args[i + 1] && this.str(args[i + 1]!, ctx);
             if (v === undefined) {
-              this.fail(ctx, line, "runs `env -u` with a name worked out as it runs, which patch trust can't follow.");
+              this.fail(ctx, line, "runs `env -u` with a name worked out as it runs, which Threadbear can't follow.");
               return { words: [], extra: false };
             }
             if (v && this.unfollowableVar(v, ctx, line)) return { words: [], extra: false };
@@ -4125,12 +4119,12 @@ class Reach {
           }
           // A cleared environment loses NoDefaultCurrentDirectoryInExePath.
           if (IS_WINDOWS && (s === '-i' || s === '--ignore-environment' || s === '-')) {
-            this.fail(ctx, line, `runs \`env ${s}\`, which on Windows lets cmd.exe run a program from the folder it's in, so patch trust doesn't follow it.`);
+            this.fail(ctx, line, `runs \`env ${s}\`, which on Windows lets cmd.exe run a program from the folder it's in, so Threadbear doesn't follow it.`);
             return { words: [], extra: false };
           }
           // -P picks the folder programs come from; -a/--argv0 take a value.
           if (/^-[a-zA-Z]*P/.test(s)) {
-            this.fail(ctx, line, `runs \`env ${s}\`, which picks the folder programs run from, so patch trust doesn't follow it.`);
+            this.fail(ctx, line, `runs \`env ${s}\`, which picks the folder programs run from, so Threadbear doesn't follow it.`);
             return { words: [], extra: false };
           }
           if (s === '-a' || s === '--argv0') {
@@ -4158,7 +4152,7 @@ class Reach {
       case 'xargs': {
         const i = val(['-I', '-n', '-P', '-L', '-s', '-E', '-d', '-J', '-R', '-S']);
         if (args.slice(0, i).some((w) => /^-a$|^--arg-file/.test(litOf(w) ?? ''))) {
-          this.fail(ctx, line, "runs xargs with arguments from a file, which patch trust doesn't follow.");
+          this.fail(ctx, line, "runs xargs with arguments from a file, which Threadbear doesn't follow.");
           return { words: [], extra: false };
         }
         return { words: args.slice(i), extra: true, external: true };
@@ -4172,15 +4166,15 @@ class Reach {
   private shellRun(name: string, args: Word[], ctx: Ctx, line: number, extra: boolean): void {
     for (let i = 0; i < args.length; i++) {
       const s = this.str(args[i], ctx);
-      if (s === undefined) return this.fail(ctx, line, `runs ${name} with a script worked out as it runs, which patch trust can't follow.`);
+      if (s === undefined) return this.fail(ctx, line, `runs ${name} with a script worked out as it runs, which Threadbear can't follow.`);
       if (s === '--') {
         const file = this.str(args[i + 1], ctx);
-        return file === undefined ? this.fail(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`) : this.runFile(file, ctx, line, name);
+        return file === undefined ? this.fail(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`) : this.runFile(file, ctx, line, name);
       }
       if (/^[-+][a-zA-Z]*o$/.test(s) || s === '-O' || s === '+O') {
         const opt = args[i + 1] ? this.str(args[i + 1], ctx) : undefined;
         if (this.ownRules && (!opt || /^(login|interactive)$/i.test(opt))) {
-          return this.fail(ctx, line, `runs ${name} with ${s} ${opt ?? '...'}, which can read startup files first, so patch trust can't follow what runs.`);
+          return this.fail(ctx, line, `runs ${name} with ${s} ${opt ?? '...'}, which can read startup files first, so Threadbear can't follow what runs.`);
         }
         i++;
         continue;
@@ -4189,18 +4183,18 @@ class Reach {
       // (taking it for the script missed a `-s` after it: Codex's review).
       if (s === '--rcfile' || s === '--init-file') {
         const rc = this.str(args[++i], ctx);
-        if (rc === undefined) return this.fail(ctx, line, `runs ${name} with an rc file worked out as it runs, which patch trust can't follow.`);
+        if (rc === undefined) return this.fail(ctx, line, `runs ${name} with an rc file worked out as it runs, which Threadbear can't follow.`);
         const rcs = this.abs(rc, ctx) ?? [];
-        if (rc === '-' || rcs.some(readsInput)) return this.fail(ctx, line, `runs ${name} with an rc file that reads from its input or another open file, which patch trust can't follow.`);
+        if (rc === '-' || rcs.some(readsInput)) return this.fail(ctx, line, `runs ${name} with an rc file that reads from its input or another open file, which Threadbear can't follow.`);
         for (const t of rcs) if (isFile(t)) this.follow(t, 'source', ctx, line);
         continue;
       }
       // An interactive or login shell reads your startup files first
       // (`bash -ic`, `zsh -l`), which no hash covers (Grok's review of 165).
-      if (this.ownRules && (/^-[a-zA-Z]*[il][a-zA-Z]*$/.test(s) || s === '--login' || s === '--interactive')) return this.fail(ctx, line, `runs ${name} as an interactive or login shell, which reads your startup files first, so patch trust can't follow what runs.`);
+      if (this.ownRules && (/^-[a-zA-Z]*[il][a-zA-Z]*$/.test(s) || s === '--login' || s === '--interactive')) return this.fail(ctx, line, `runs ${name} as an interactive or login shell, which reads your startup files first, so Threadbear can't follow what runs.`);
       if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(s)) {
         const code = args[i + 1] ? litOf(args[i + 1]!) : undefined;
-        if (code === undefined) return this.fail(ctx, line, `runs \`${name} -c\` with code worked out as it runs, which patch trust can't follow.`);
+        if (code === undefined) return this.fail(ctx, line, `runs \`${name} -c\` with code worked out as it runs, which Threadbear can't follow.`);
         // Its own positionals: the words after the code ($0, $1...), not
         // the caller's (Grok's review).
         const own = `${ctx.file}\u0000-c${line}`;
@@ -4210,23 +4204,23 @@ class Reach {
         if (ctx.vars.has('path')) childVars.set('path', ctx.vars.get('path'));
         return this.shell(code, { ...ctx, file: own, argv0: [], vars: childVars, dirs: new Set(ctx.dirs), cond: COND_SHELLS.has(name) }, line);
       }
-      if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(s)) return this.fail(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`);
+      if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(s)) return this.fail(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`);
       if (s.startsWith('-') || s.startsWith('+')) continue;
       return this.runFile(s, ctx, line, name);
     }
-    this.fail(ctx, line, `runs ${name} reading what to run from its input${extra ? ' (from xargs)' : ' (a pipe or a here-doc)'}, which patch trust can't follow.`);
+    this.fail(ctx, line, `runs ${name} reading what to run from its input${extra ? ' (from xargs)' : ' (a pipe or a here-doc)'}, which Threadbear can't follow.`);
   }
 
   private runFile(file: string, ctx: Ctx, line: number, via?: string): void {
     // `-` as the file (`node -- -`, `sh -- -`) is the input, whatever file
     // is called that.
-    if (file === '-') return this.fail(ctx, line, `runs \`-\`, which reads what to run from its input, which patch trust can't follow.`);
+    if (file === '-') return this.fail(ctx, line, `runs \`-\`, which reads what to run from its input, which Threadbear can't follow.`);
     const tries = this.abs(file, ctx);
-    if (!tries) return this.fail(ctx, line, `runs ${file} after a cd patch trust couldn't follow (${ctx.lost}).`);
+    if (!tries) return this.fail(ctx, line, `runs ${file} after a cd Threadbear couldn't follow (${ctx.lost}).`);
     // `sh /dev/stdin < ./steps.txt` runs steps.txt, which a hash of the
     // script doesn't cover: refused, as `sh < ./steps.txt` is (Gautam's
     // scan, 6 Nov).
-    if (tries.some(readsInput)) return this.fail(ctx, line, `runs ${file}, which reads what to run from its input, which patch trust can't follow.`);
+    if (tries.some(readsInput)) return this.fail(ctx, line, `runs ${file}, which reads what to run from its input, which Threadbear can't follow.`);
     const inRepo = tries.filter((t) => this.inRepo(t));
     // A script outside the repo, handed to sh or node by its path. Where
     // outside scripts are followed (a schedule's check, writeRunsAsCode),
@@ -4243,8 +4237,7 @@ class Reach {
         // One not there yet is noted as missing (so an edit that writes it
         // asks), not refused: the digest is taken again at each run, and
         // once it's there it's followed and hashed, so the check is held.
-        // A patch naming a script in another of its owner's repos
-        // (Threadbear's App Store chip) would otherwise make every edit ask
+        // A check naming a script in another of its owner's repos would otherwise make every edit ask
         // in a copy without that repo.
         if (!isFile(t)) {
           if (this.missing.size < 500) this.missing.add(t);
@@ -4253,21 +4246,21 @@ class Reach {
         // An interpreter runs what it's given, so one that looks binary (a
         // NUL in a comment, or a file it can't read now) isn't a program
         // to skip here: it can't be followed.
-        if (isBinary(t)) return this.fail(ctx, line, `runs ${file}, which patch trust can't read as a script.`);
+        if (isBinary(t)) return this.fail(ctx, line, `runs ${file}, which Threadbear can't read as a script.`);
         this.noteOutside(t, 'run', ctx, line);
       }
     }
     if (!inRepo.length) return;
     const found = inRepo.filter(isFile);
     for (const t of inRepo) if (!isFile(t) && this.missing.size < 500) this.missing.add(t);
-    if (!found.length) return this.fail(ctx, line, `runs ${file}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+    if (!found.length) return this.fail(ctx, line, `runs ${file}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
     for (const t of found) this.follow(t, 'run', ctx, line, via);
   }
 
   private jsRun(name: string, args: Word[], ctx: Ctx, line: number, extra: boolean): void {
     // A JavaScript runtime, whatever it's handed (`node ./check.sh` runs a
     // file this would read as shell): as for a JavaScript file above.
-    if (this.o.launches && !this.o.strict) this.later ??= `${ctx.label}${line ? ` line ${line}` : ''} runs ${name}, and patch trust can't follow JavaScript all the way for a schedule's check: what it runs or loads can depend on files no hash covers.`;
+    if (this.o.launches && !this.o.strict) this.later ??= `${ctx.label}${line ? ` line ${line}` : ''} runs ${name}, and Threadbear can't follow JavaScript all the way for a schedule's check: what it runs or loads can depend on files no hash covers.`;
     let i = 0;
     // bun and deno have subcommands; `bun x`/`bun run x`/`bun x.ts`.
     // Flags before (or after `run`) that load code, change the folder or
@@ -4281,7 +4274,7 @@ class Reach {
         // a value would have it read as the script (`bun --user-agent x.ts
         // check`), and `--define` rewrites the code (Gemini's reviews).
         if (!BUN_DENO_SAFE_FLAGS.test(f)) {
-          this.fail(ctx, line, `runs ${name} with ${f.replace(/=.*$/s, '')}, which patch trust doesn't follow.`);
+          this.fail(ctx, line, `runs ${name} with ${f.replace(/=.*$/s, '')}, which Threadbear doesn't follow.`);
           return false;
         }
         i++;
@@ -4292,11 +4285,11 @@ class Reach {
       if (!skipFlags()) return;
       // Bun loads the folder's .env files into its own environment, so one
       // setting NODE_OPTIONS or BUN_OPTIONS loads code (Gemini's review of 165).
-      if (name === 'bun' && this.ownRules && this.envFilesLoad(ctx)) return this.fail(ctx, line, "runs bun beside a .env file that sets what makes it load other code, which patch trust can't follow.");
+      if (name === 'bun' && this.ownRules && this.envFilesLoad(ctx)) return this.fail(ctx, line, "runs bun beside a .env file that sets what makes it load other code, which Threadbear can't follow.");
       const sub = this.str(args[i], ctx);
-      if (sub === undefined) return args[i] ? this.fail(ctx, line, `runs ${name} with a subcommand worked out as it runs, which patch trust can't follow.`) : this.fail(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`);
+      if (sub === undefined) return args[i] ? this.fail(ctx, line, `runs ${name} with a subcommand worked out as it runs, which Threadbear can't follow.`) : this.fail(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`);
       if (name === 'deno') {
-        if (sub === 'task' || sub === 'eval') return this.fail(ctx, line, `runs \`deno ${sub}\`, which patch trust doesn't follow.`);
+        if (sub === 'task' || sub === 'eval') return this.fail(ctx, line, `runs \`deno ${sub}\`, which Threadbear doesn't follow.`);
         if (sub !== 'run') {
           if (this.isScriptPath(sub, ctx)) return this.runFile(sub, ctx, line);
           return this.ownRules ? this.fail(ctx, line, `runs \`deno ${sub}\`, which finds what to run by its own rules.`) : undefined;
@@ -4309,7 +4302,7 @@ class Reach {
         if (['install', 'i', 'add', 'a', 'update', 'link', 'pm'].includes(sub)) return this.lifecycle(ctx, line);
         if (sub === 'x') return this.npx(args.slice(i + 1), ctx, line);
         // `bun exec "cmd"` runs cmd in Bun's own shell, not a package script.
-        if (sub === 'exec') return this.fail(ctx, line, "runs `bun exec`, a shell of Bun's own, which patch trust doesn't follow.");
+        if (sub === 'exec') return this.fail(ctx, line, "runs `bun exec`, a shell of Bun's own, which Threadbear doesn't follow.");
         if (['test', 'build', 'create', 'init', 'upgrade', 'outdated', 'publish', 'patch', 'remove', 'rm', 'repl', 'help', 'completions', 'audit', 'info', 'why'].includes(sub)) {
           if (this.ownRules && ['test', 'build', 'create', 'init', 'upgrade', 'publish', 'patch', 'repl'].includes(sub)) return this.fail(ctx, line, `runs \`bun ${sub}\`, which finds what to run by its own rules.`);
           return;
@@ -4317,7 +4310,7 @@ class Reach {
         if (sub === 'run') i++;
         if (!skipFlags()) return;
         const target = this.str(args[i], ctx);
-        if (target === undefined) return args[i] ? this.fail(ctx, line, `runs bun with a target worked out as it runs, which patch trust can't follow.`) : undefined;
+        if (target === undefined) return args[i] ? this.fail(ctx, line, `runs bun with a target worked out as it runs, which Threadbear can't follow.`) : undefined;
         if (this.isScriptPath(target, ctx)) {
           // Bun loads bunfig.toml (its preloads) before the script.
           if (this.ownRules && this.bunfigLoads(ctx)) return this.fail(ctx, line, 'runs bun beside a bunfig.toml, whose preloads run first by their own rules.');
@@ -4328,35 +4321,35 @@ class Reach {
     }
     for (; i < args.length; i++) {
       const raw = this.str(args[i], ctx);
-      if (raw === undefined) return this.fail(ctx, line, `runs ${name} with a file worked out as it runs, which patch trust can't follow.`);
+      if (raw === undefined) return this.fail(ctx, line, `runs ${name} with a file worked out as it runs, which Threadbear can't follow.`);
       // Node reads `--env_file` as `--env-file` (Gemini's review of 165).
       const s = raw.replace(/^(--[^=]*)/, (m) => m.replace(/_/g, '-'));
       // Short flags run together (`-pe code`): one of them may run code.
-      if (/^-[a-zA-Z]{2,}$/.test(s) && /[eprCi]/.test(s)) return this.fail(ctx, line, `runs ${name} with ${s}, flags run together that may load or run code patch trust doesn't follow.`);
+      if (/^-[a-zA-Z]{2,}$/.test(s) && /[eprCi]/.test(s)) return this.fail(ctx, line, `runs ${name} with ${s}, flags run together that may load or run code Threadbear doesn't follow.`);
       // The test runner finds its tests by its own rules, and a reporter is a module it loads.
       if (/^--test(-reporter|-reporter-destination|-only|-name-pattern|-skip-pattern|-concurrency|-timeout|-shard|-global-setup|-isolation|-force-exit|-update-snapshots|-coverage[\w-]*)?(=|$)/.test(s) && (this.ownRules || /^--test-(reporter|global-setup)(=|$)/.test(s))) return this.fail(ctx, line, `runs ${name}'s test runner (${s.replace(/=.*$/s, '')}), which finds code to run by its own rules, so a hash can't cover it.`);
-      if (this.ownRules && /^(--tsconfig|--project|-P)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with a tsconfig of its own, whose paths patch trust doesn't follow.`);
-      if (/^(--import-map|--config|-c|--define|--watch-path|--experimental-config-file|--experimental-default-config-file)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with ${s.replace(/=.*$/s, '')}, which can load code or config patch trust doesn't follow.`);
+      if (this.ownRules && /^(--tsconfig|--project|-P)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with a tsconfig of its own, whose paths Threadbear doesn't follow.`);
+      if (/^(--import-map|--config|-c|--define|--watch-path|--experimental-config-file|--experimental-default-config-file)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with ${s.replace(/=.*$/s, '')}, which can load code or config Threadbear doesn't follow.`);
       if (s === '--') {
         i++;
         break;
       }
       // An env file can set NODE_OPTIONS to load other code.
-      if (/^--env-file(-if-exists)?(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with an env file, which can make it load code patch trust can't follow.`);
+      if (/^--env-file(-if-exists)?(=|$)/.test(s)) return this.fail(ctx, line, `runs ${name} with an env file, which can make it load code Threadbear can't follow.`);
       // `node -` reads its program from its input, whatever follows.
-      if (s === '-') return this.fail(ctx, line, `runs ${name} reading what to run from its input, which patch trust can't follow.`);
+      if (s === '-') return this.fail(ctx, line, `runs ${name} reading what to run from its input, which Threadbear can't follow.`);
       // `node --run x` runs package.json's script x, not a file named x.
       const run = /^--run(?:=(.*))?$/.exec(s);
       if (run) {
         const v = run[1] ?? this.str(args[++i], ctx);
-        if (v === undefined) return this.fail(ctx, line, `runs \`${name} --run\` with a script worked out as it runs, which patch trust can't follow.`);
+        if (v === undefined) return this.fail(ctx, line, `runs \`${name} --run\` with a script worked out as it runs, which Threadbear can't follow.`);
         return this.packageScript(v, ctx, line);
       }
-      if (/^(-e|--eval|-p|--print)$/.test(s) || /^--(eval|print)=/.test(s)) return this.fail(ctx, line, `runs ${name} with code on its command line, which patch trust doesn't follow.`);
+      if (/^(-e|--eval|-p|--print)$/.test(s) || /^--(eval|print)=/.test(s)) return this.fail(ctx, line, `runs ${name} with code on its command line, which Threadbear doesn't follow.`);
       const load = /^(-r|--require|--import|--loader|--experimental-loader|--preload)(?:=(.*))?$/.exec(s);
       if (load) {
         const v = load[2] ?? this.str(args[++i], ctx);
-        if (v === undefined) return this.fail(ctx, line, `runs ${name} loading a module worked out as it runs, which patch trust can't follow.`);
+        if (v === undefined) return this.fail(ctx, line, `runs ${name} loading a module worked out as it runs, which Threadbear can't follow.`);
         if (/^\.{0,2}\//.test(v)) this.runFile(v, ctx, line);
         // A file: URL as Node reads it (`%6c`, `file://localhost/`, `?q`),
         // or not at all (Grok's review).
@@ -4365,7 +4358,7 @@ class Reach {
           try {
             file = fileURLToPath(v);
           } catch {
-            return this.fail(ctx, line, `runs ${name} loading ${v.slice(0, 40)}, a file: URL patch trust can't read.`);
+            return this.fail(ctx, line, `runs ${name} loading ${v.slice(0, 40)}, a file: URL Threadbear can't read.`);
           }
           this.runFile(file, ctx, line);
         }
@@ -4398,10 +4391,10 @@ class Reach {
         if (this.ownRules) return this.fail(ctx, line, `runs ${name}'s test runner, which finds its own tests to run, so a hash can't cover them.`);
         return;
       }
-      return this.fail(ctx, line, `runs ${name} reading what to run from its input${extra ? ' (from xargs)' : ''}, which patch trust can't follow.`);
+      return this.fail(ctx, line, `runs ${name} reading what to run from its input${extra ? ' (from xargs)' : ''}, which Threadbear can't follow.`);
     }
     // npm's own script by its path is npm, there or not (Codex's fourth review).
-    if (IS_WINDOWS && PACKAGE_MANAGER_ENTRY.test(slashes(file))) return this.fail(ctx, line, `runs ${path.basename(file)}, a package manager, which on Windows runs package scripts with cmd.exe, so patch trust can't follow it.`);
+    if (IS_WINDOWS && PACKAGE_MANAGER_ENTRY.test(slashes(file))) return this.fail(ctx, line, `runs ${path.basename(file)}, a package manager, which on Windows runs package scripts with cmd.exe, so Threadbear can't follow it.`);
     this.runFile(file, ctx, line);
   }
 
@@ -4414,7 +4407,7 @@ class Reach {
   // the config next to it that can load code (.npmrc, bunfig.toml...).
   private packages(ctx: Ctx, line: number): { dir: string; pkg: Record<string, any> }[] | undefined {
     if (ctx.lost) {
-      this.fail(ctx, line, `runs a package script after a cd patch trust couldn't follow (${ctx.lost}), so it can't tell which package.json.`);
+      this.fail(ctx, line, `runs a package script after a cd Threadbear couldn't follow (${ctx.lost}), so it can't tell which package.json.`);
       return undefined;
     }
     const out: { dir: string; pkg: Record<string, any> }[] = [];
@@ -4434,7 +4427,7 @@ class Reach {
           try {
             out.push({ dir: d, pkg: this.json(f) as Record<string, any> });
           } catch {
-            this.fail(ctx, line, `runs a package script, and ${this.rel(f)} can't be read, so patch trust can't tell what it runs.`);
+            this.fail(ctx, line, `runs a package script, and ${this.rel(f)} can't be read, so Threadbear can't tell what it runs.`);
             return undefined;
           }
           break;
@@ -4480,7 +4473,7 @@ class Reach {
     if (this.reads.parsed.has(key)) return this.reads.parsed.get(key) as T | { problem: string };
     const bytes = this.reads.read(real);
     if (!bytes) return undefined;
-    const out = bytes.length > MAX_CONFIG_BYTES ? { problem: `is over ${MAX_CONFIG_BYTES / 1024} KB, more than patch trust reads of a config file.` } : parse(this.reads.text(real) ?? '');
+    const out = bytes.length > MAX_CONFIG_BYTES ? { problem: `is over ${MAX_CONFIG_BYTES / 1024} KB, more than Threadbear reads of a config file.` } : parse(this.reads.text(real) ?? '');
     this.reads.parsed.set(key, out);
     return out;
   }
@@ -4492,7 +4485,7 @@ class Reach {
 
   private runScripts(dir: string, pkg: Record<string, any>, names: string[], ctx: Ctx): void {
     const scripts = this.scriptsOf(pkg);
-    if (ctx.depth + 1 > MAX_DEPTH) return this.fail(ctx, undefined, `runs scripts more than ${MAX_DEPTH} deep, more than patch trust follows.`);
+    if (ctx.depth + 1 > MAX_DEPTH) return this.fail(ctx, undefined, `runs scripts more than ${MAX_DEPTH} deep, more than Threadbear follows.`);
     for (const n of names) {
       const text = scripts[n];
       const key = `script ${dir} ${n}`;
@@ -4502,7 +4495,7 @@ class Reach {
       // program in the package's own folder before PATH (a node.exe beside
       // package.json runs for `node x.js`), and reads the text by its own
       // rules: none of that is what's followed here (Codex's review).
-      if (IS_WINDOWS) return this.fail(ctx, undefined, `runs ${this.rel(path.join(dir, 'package.json'))}'s "${n}" script, which npm runs with cmd.exe on Windows, so patch trust can't follow it.`);
+      if (IS_WINDOWS) return this.fail(ctx, undefined, `runs ${this.rel(path.join(dir, 'package.json'))}'s "${n}" script, which npm runs with cmd.exe on Windows, so Threadbear can't follow it.`);
       // A package script runs through sh in the package's folder, with its
       // node_modules/.bin (and those of the folders above) first on PATH.
       const outer = this.binDirs;
@@ -4548,7 +4541,7 @@ class Reach {
         try {
           this.runScripts(sub, this.json(f) as Record<string, any>, LIFECYCLE, ctx);
         } catch {
-          this.fail(ctx, line, `installs ${this.rel(f)}, which can't be read, so patch trust can't tell what it runs.`);
+          this.fail(ctx, line, `installs ${this.rel(f)}, which can't be read, so Threadbear can't tell what it runs.`);
         }
       }
     }
@@ -4586,16 +4579,16 @@ class Reach {
     let local = ctx;
     for (; i < args.length; i++) {
       const s = this.str(args[i], ctx);
-      if (s === undefined) return this.fail(ctx, line, `runs ${tool} with words worked out as it runs, which patch trust can't follow.`);
-      if (/^(-w|--workspace|-ws|--workspaces|--filter|-F|-r|--recursive)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${tool} across workspaces (${s}), which patch trust doesn't follow.`);
+      if (s === undefined) return this.fail(ctx, line, `runs ${tool} with words worked out as it runs, which Threadbear can't follow.`);
+      if (/^(-w|--workspace|-ws|--workspaces|--filter|-F|-r|--recursive)(=|$)/.test(s)) return this.fail(ctx, line, `runs ${tool} across workspaces (${s}), which Threadbear doesn't follow.`);
       // Config it would read, or code it would load, from what a flag names
       // (Gemini's review of 165): `--userconfig=rc.txt`, `--node-options`.
-      if (NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs ${tool} with ${s.replace(/=.*$/s, '')}, which can make it load code patch trust doesn't follow.`);
+      if (NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs ${tool} with ${s.replace(/=.*$/s, '')}, which can make it load code Threadbear doesn't follow.`);
       const dirOpt = /^(--prefix|-C|--dir|--cwd)(?:=(.*))?$/.exec(s);
       if (dirOpt) {
         const v = dirOpt[2] ?? this.str(args[++i], ctx);
         const to = v === undefined ? undefined : this.abs(v, ctx);
-        if (!to) return this.fail(ctx, line, `runs ${tool} in a folder worked out as it runs, which patch trust can't follow.`);
+        if (!to) return this.fail(ctx, line, `runs ${tool} in a folder worked out as it runs, which Threadbear can't follow.`);
         local = { ...ctx, dirs: new Set(to) };
         continue;
       }
@@ -4607,7 +4600,7 @@ class Reach {
     for (const w of rest) {
       const s = this.str(w, local);
       if (s === '--') break;
-      if (s !== undefined && NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs ${tool} with ${s.replace(/=.*$/s, '')}, which can make it load code patch trust doesn't follow.`);
+      if (s !== undefined && NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs ${tool} with ${s.replace(/=.*$/s, '')}, which can make it load code Threadbear doesn't follow.`);
     }
     const nameAfter = () => {
       for (const w of rest) {
@@ -4623,7 +4616,7 @@ class Reach {
     }
     if (['run', 'run-script', 'rum', 'urn'].includes(sub)) {
       const n = nameAfter();
-      if (n === undefined) return this.fail(ctx, line, `runs \`${tool} run\` with a script name worked out as it runs, which patch trust can't follow.`);
+      if (n === undefined) return this.fail(ctx, line, `runs \`${tool} run\` with a script name worked out as it runs, which Threadbear can't follow.`);
       if (!n) return;
       return this.packageScript(n, local, line);
     }
@@ -4640,7 +4633,7 @@ class Reach {
       for (const { dir, pkg } of this.packages(local, line) ?? []) this.runScripts(dir, pkg, ['preversion', 'version', 'postversion'], local);
       return;
     }
-    if (tool === 'npm' && (sub === 'explore' || this.ownRules && !NPM_INERT.has(sub))) return this.fail(ctx, line, `runs \`npm ${sub}\`, which patch trust doesn't follow for a check.`);
+    if (tool === 'npm' && (sub === 'explore' || this.ownRules && !NPM_INERT.has(sub))) return this.fail(ctx, line, `runs \`npm ${sub}\`, which Threadbear doesn't follow for a check.`);
     if (tool === 'npm') return;
     // pnpm and yarn run a script by its bare name, else a package's bin.
     this.packageScript(sub, local, line);
@@ -4649,13 +4642,13 @@ class Reach {
   private npx(args: Word[], ctx: Ctx, line: number): void {
     for (let i = 0; i < args.length; i++) {
       const s = this.str(args[i], ctx);
-      if (s === undefined) return this.fail(ctx, line, "runs a package worked out as it runs, which patch trust can't follow.");
+      if (s === undefined) return this.fail(ctx, line, "runs a package worked out as it runs, which Threadbear can't follow.");
       // However npm reads it: it takes a shortened name, and `=`.
       const call = /^(-c|--(?:c|ca|cal|call))(=|$)/.exec(s);
       if (call) {
         const whole = litOf(args[i]!);
         const code = call[2] === '=' ? whole?.slice(call[1]!.length + 1) : args[i + 1] ? litOf(args[i + 1]!) : undefined;
-        if (code === undefined) return this.fail(ctx, line, "runs `npx -c` with code worked out as it runs, which patch trust can't follow.");
+        if (code === undefined) return this.fail(ctx, line, "runs `npx -c` with code worked out as it runs, which Threadbear can't follow.");
         // Run as a package script is: with what the repo commits hashed,
         // and its node_modules/.bin first on PATH.
         this.packages(ctx, line);
@@ -4672,17 +4665,17 @@ class Reach {
       if (pkgOpt) {
         // A package from a folder or file of the repo's runs its bin unread.
         const v = pkgOpt[1] ?? this.str(args[++i], ctx);
-        if (v === undefined || /^(\.{1,2}(\/|$)|\/|file:|~|[a-z]:\\|git[+:]|https?:)/i.test(v) || v.includes('/') && !v.startsWith('@')) return this.fail(ctx, line, `runs npx with a package from ${v === undefined ? 'somewhere worked out as it runs' : v.slice(0, 40)}, which patch trust doesn't follow.`);
+        if (v === undefined || /^(\.{1,2}(\/|$)|\/|file:|~|[a-z]:\\|git[+:]|https?:)/i.test(v) || v.includes('/') && !v.startsWith('@')) return this.fail(ctx, line, `runs npx with a package from ${v === undefined ? 'somewhere worked out as it runs' : v.slice(0, 40)}, which Threadbear doesn't follow.`);
         continue;
       }
-      if (NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs npx with ${s.replace(/=.*$/s, '')}, which can make it load code patch trust doesn't follow.`);
+      if (NPM_CONFIG_FLAG.test(s)) return this.fail(ctx, line, `runs npx with ${s.replace(/=.*$/s, '')}, which can make it load code Threadbear doesn't follow.`);
       if (s === '--') continue;
       if (s.startsWith('-')) continue;
       if (/^\.{0,2}\//.test(s)) return this.runFile(s, ctx, line);
       // A JavaScript runtime by name (`npm exec -- node x`, `npx tsx x`,
       // `bunx tsx x`): what it's handed is JavaScript, read as by jsRun.
       if (JS_RUNNERS.includes(s) || JS_RUNNER_PACKAGES.has(s.replace(/@[^/@]*$/, ''))) {
-        if (this.o.launches && !this.o.strict) this.later ??= `${ctx.label}${line ? ` line ${line}` : ''} runs ${s}, and patch trust can't follow JavaScript all the way for a schedule's check: what it runs or loads can depend on files no hash covers.`;
+        if (this.o.launches && !this.o.strict) this.later ??= `${ctx.label}${line ? ` line ${line}` : ''} runs ${s}, and Threadbear can't follow JavaScript all the way for a schedule's check: what it runs or loads can depend on files no hash covers.`;
         if (JS_RUNNERS.includes(s)) return this.jsRun(s, args.slice(i + 1), ctx, line, false);
       }
       if (this.o.strict) return this.fail(ctx, line, `runs the package ${s} by name (npx or the like), which runs whatever that name resolves to then, so a hash can't cover it.`);
@@ -4718,13 +4711,13 @@ class Reach {
     };
     for (let i = 0; i < args.length; i++) {
       const s = this.str(args[i], ctx);
-      if (s === undefined) return this.fail(ctx, line, "runs make with words worked out as it runs, which patch trust can't follow.");
+      if (s === undefined) return this.fail(ctx, line, "runs make with words worked out as it runs, which Threadbear can't follow.");
       // `--eval` is make code on the command line; `-E` too in newer makes.
-      if (/^(--eval|-E)(=|$)/.test(s ?? '') || /^[A-Za-z_][\w.-]*\s*[:+?!]?=/.test(s ?? '') && /\$[({]shell\b|\$\(\s*eval\b/.test(s ?? '')) return this.fail(ctx, line, "runs make with code on its command line, which patch trust doesn't follow.");
+      if (/^(--eval|-E)(=|$)/.test(s ?? '') || /^[A-Za-z_][\w.-]*\s*[:+?!]?=/.test(s ?? '') && /\$[({]shell\b|\$\(\s*eval\b/.test(s ?? '')) return this.fail(ctx, line, "runs make with code on its command line, which Threadbear doesn't follow.");
       const v = opt(s);
       if (v) {
         const given = v.value ?? this.str(args[++i], ctx);
-        if (given === undefined) return this.fail(ctx, line, "runs make with a folder or file worked out as it runs, which patch trust can't follow.");
+        if (given === undefined) return this.fail(ctx, line, "runs make with a folder or file worked out as it runs, which Threadbear can't follow.");
         // `-f -` is the input, which isn't a path to turn into another.
         const val = given === '-' ? given : this.spell(given, ctx, line);
         if (val === undefined) return;
@@ -4733,25 +4726,25 @@ class Reach {
         // `-f -` reads the Makefile from make's input, as `sh < file` does.
         // -I: the folders an include is looked for in, after the Makefile's.
         else if (v.flag === 'I') incDirs.push(val);
-        else if (val === '-') return this.fail(ctx, line, "runs make reading its Makefile from its input, which patch trust can't follow.");
+        else if (val === '-') return this.fail(ctx, line, "runs make reading its Makefile from its input, which Threadbear can't follow.");
         else files.push(val);
       }
     }
-    if (!dirs) return this.fail(ctx, line, `runs make after a cd patch trust couldn't follow (${ctx.lost}).`);
+    if (!dirs) return this.fail(ctx, line, `runs make after a cd Threadbear couldn't follow (${ctx.lost}).`);
     for (const d of dirs) {
       if (files.length) {
         for (const f of files) {
           const t = path.resolve(d, f);
           this.reached.add(t);
-          if (readsInput(t)) return this.fail(ctx, line, `runs make with ${f}, which reads what to run from its input or another open file, which patch trust can't follow.`);
+          if (readsInput(t)) return this.fail(ctx, line, `runs make with ${f}, which reads what to run from its input or another open file, which Threadbear can't follow.`);
           if (isFile(t)) this.makefile(t, d, ctx, line, incDirs);
-          else if (this.inRepo(t)) return this.fail(ctx, line, `runs make with ${f}, which isn't a file in the repo now, so patch trust can't see what it'll be.`);
+          else if (this.inRepo(t)) return this.fail(ctx, line, `runs make with ${f}, which isn't a file in the repo now, so Threadbear can't see what it'll be.`);
         }
         continue;
       }
       const tries = ['GNUmakefile', 'makefile', 'Makefile'].map((n) => path.join(d, n));
       // A Makefile that's a link to the input reads the redirected file.
-      if (tries.some(readsInput)) return this.fail(ctx, line, "runs make with a Makefile that reads from its input or another open file, which patch trust can't follow.");
+      if (tries.some(readsInput)) return this.fail(ctx, line, "runs make with a Makefile that reads from its input or another open file, which Threadbear can't follow.");
       const found = tries.find(isFile);
       for (const t of tries) this.reached.add(t);
       for (const t of tries) if (!isFile(t) && this.inRepo(t) && this.missing.size < 500) this.missing.add(t);
@@ -4775,7 +4768,7 @@ class Reach {
     // of blank lines (Gautam's scan, 6 Nov).
     const mk = this.config(file, 'make', (text): { lines: string[]; text: string } | { problem: string } => {
       const lines = text.split('\n');
-      return lines.some(setsMakeShell) ? { problem: "runs commands a way patch trust can't follow ($(shell ...), `!=`, or its own SHELL)." } : { lines, text };
+      return lines.some(setsMakeShell) ? { problem: "runs commands a way Threadbear can't follow ($(shell ...), `!=`, or its own SHELL)." } : { lines, text };
     });
     if (!mk) return;
     if (!('lines' in mk)) return this.fail(mctx, undefined, mk.problem);
@@ -4786,12 +4779,12 @@ class Reach {
       const inc = /^\s*-?(?:include|sinclude)\s+(.+)$/.exec(raw);
       if (inc) {
         for (const f of inc[1]!.trim().split(/\s+/)) {
-          if (/[$*?]/.test(f)) return this.fail(mctx, n + 1, "includes a makefile worked out as it runs, which patch trust can't follow.");
+          if (/[$*?]/.test(f)) return this.fail(mctx, n + 1, "includes a makefile worked out as it runs, which Threadbear can't follow.");
           // Where make looks: the folder, then each -I folder in turn.
           const named = this.spell(f, mctx, n + 1);
           if (named === undefined) return;
           const where = path.isAbsolute(named) ? [named] : [dir, ...incDirs.map((i) => path.resolve(dir, i))].map((b) => path.resolve(b, named));
-          if (f === '-' || where.some(readsInput)) return this.fail(mctx, n + 1, "includes a makefile that reads from its input or another open file, which patch trust can't follow.");
+          if (f === '-' || where.some(readsInput)) return this.fail(mctx, n + 1, "includes a makefile that reads from its input or another open file, which Threadbear can't follow.");
           const p = where.find(isFile);
           if (p) this.makefile(p, dir, ctx, line, incDirs);
           else for (const w of where) if (this.missing.size < 500) this.missing.add(w);
@@ -4817,19 +4810,19 @@ class Reach {
   private awk(args: Word[], ctx: Ctx, line: number): void {
     for (let i = 0; i < args.length; i++) {
       const s = this.str(args[i], ctx);
-      if (s?.startsWith('-f') || s?.startsWith('--file')) return this.fail(ctx, line, "runs an awk program from a file, which patch trust doesn't follow.");
+      if (s?.startsWith('-f') || s?.startsWith('--file')) return this.fail(ctx, line, "runs an awk program from a file, which Threadbear doesn't follow.");
       // gawk's libraries and extensions, from AWKPATH (`.` first) or named.
-      if (s !== undefined && /^(-i|-l|-E|--include|--load|--exec|-e|--source)(=|$|.)/.test(s)) return this.fail(ctx, line, `runs awk with ${s.replace(/=.*$/s, '')}, which loads code patch trust doesn't follow.`);
+      if (s !== undefined && /^(-i|-l|-E|--include|--load|--exec|-e|--source)(=|$|.)/.test(s)) return this.fail(ctx, line, `runs awk with ${s.replace(/=.*$/s, '')}, which loads code Threadbear doesn't follow.`);
       if (s === '-F' || s === '-v') {
         i++;
         continue;
       }
       if (s?.startsWith('-')) continue;
       const raw = args[i] ? litOf(args[i]!) : undefined;
-      if (raw === undefined) return this.fail(ctx, line, "runs an awk program worked out as it runs, which patch trust can't follow.");
+      if (raw === undefined) return this.fail(ctx, line, "runs an awk program worked out as it runs, which Threadbear can't follow.");
       // A backslash-newline is one line to awk.
       const prog = raw.replace(/\\\n/g, ' ');
-      if (/\bsystem\s*\(|\|\s*getline|\|\s*&|@\s*(include|load|namespace)/.test(prog) || awkPrintsToCommand(prog)) return this.fail(ctx, line, "runs an awk program that runs commands, which patch trust doesn't follow.");
+      if (/\bsystem\s*\(|\|\s*getline|\|\s*&|@\s*(include|load|namespace)/.test(prog) || awkPrintsToCommand(prog)) return this.fail(ctx, line, "runs an awk program that runs commands, which Threadbear doesn't follow.");
       // `print > "run.sh"`: a file named in the program, or worked out in it.
       if (awkWritesFile(prog)) this.writesSomewhere ??= `${ctx.label} line ${line} (awk)`;
       return;
@@ -4838,7 +4831,7 @@ class Reach {
 }
 
 // The most of a package manager's config, a pnpm-workspace.yaml or a
-// Makefile that patch trust reads; a bigger one fails closed.
+// Makefile that Threadbear reads; a bigger one fails closed.
 export const MAX_CONFIG_BYTES = 1024 * 1024;
 
 // .npmrc keys that make npm run a shell or load code.
@@ -4851,11 +4844,11 @@ const NPM_LOADERS = new Set(['script-shell', 'node-options', 'onload-script']);
 // to that line's own start, so the work is linear in the text.
 export function rcConfig(base: string, text: string): { paths: string[]; problem?: string } {
   const paths: string[] = [];
-  const odd = (what: string) => ({ paths, problem: `has ${what}, which patch trust doesn't read, so it can't tell what it loads.` });
+  const odd = (what: string) => ({ paths, problem: `has ${what}, which Threadbear doesn't read, so it can't tell what it loads.` });
   let pending = false;
   for (const raw of text.split('\n')) {
     const line = raw.trimStart();
-    if (base === '.npmrc' && NPM_LOADERS.has(npmKey(line))) return { paths, problem: "sets a shell or code for npm to load, which patch trust can't follow." };
+    if (base === '.npmrc' && NPM_LOADERS.has(npmKey(line))) return { paths, problem: "sets a shell or code for npm to load, which Threadbear can't follow." };
     for (const m of line.matchAll(/["']([^"'\n]+)["']/g)) {
       // An escape (YAML's and TOML's `"\u002e/x.cjs"` is `./x.cjs`) is
       // read as JSON reads one; one it can't read fails closed.
@@ -5180,7 +5173,7 @@ export function kindOf(file: string, text: string, running: boolean): 'shell' | 
   return running && !ext ? 'shell' : 'other';
 }
 
-// Everything `file` (a script a patch names) can run or read in the repo.
+// Everything `file` (a script something names) can run or read in the repo.
 export function reachOf(file: string, opts: FollowOptions): ScriptReach {
   const r = new Reach(opts);
   try {
@@ -5205,8 +5198,7 @@ export function reachOf(file: string, opts: FollowOptions): ScriptReach {
   };
 }
 
-// The same for a command a patch writes (an action's `run`, a live
-// function's `sh(...)`), run by a shell in `opts.folder`. `label` names it
+// The same for a command (a worktree.json's `teardown`, a hook's), run by a shell in `opts.folder`. `label` names it
 // in a problem. A string that isn't a command only names files to hash.
 // `vars`: what the shell it runs in already has set (a Claude Code hook's
 // CLAUDE_PROJECT_DIR).
@@ -5349,13 +5341,13 @@ export function writeProblem(w: Writes, top: string): { problem: string; definit
       if (v.includes(OVERFLOW)) {
         somewhere ??= p.where;
         if (touchesCheckState) {
-          checkStateEscape ??= `${p.where} writes a path derived from $THREADBEAR_CHECK_STATE that leaves the state file, so patch trust can't follow what it overwrites.`;
+          checkStateEscape ??= `${p.where} writes a path derived from $THREADBEAR_CHECK_STATE that leaves the state file, so Threadbear can't follow what it overwrites.`;
         }
         continue;
       }
       if (v.includes(CHECK_STATE)) {
         if (isSafeCheckStatePath(v)) continue;
-        checkStateEscape ??= `${p.where} writes a path derived from $THREADBEAR_CHECK_STATE that leaves the state file, so patch trust can't follow what it overwrites.`;
+        checkStateEscape ??= `${p.where} writes a path derived from $THREADBEAR_CHECK_STATE that leaves the state file, so Threadbear can't follow what it overwrites.`;
         continue;
       }
       if (!v || v.length > 4096) continue;
@@ -5386,12 +5378,12 @@ export function writeProblem(w: Writes, top: string): { problem: string; definit
       // another's (`~alice/bin`) can't be told.
       const parts = written1.split(path.sep);
       const tilde = parts.findIndex((x) => x.startsWith('~'));
-      if (tilde >= 0 && parts[tilde] !== '~') return { problem: `${where} writes ${written1}, in another user's home folder, which could be a folder programs run from. Patch trust can't follow that.`, definite: false };
+      if (tilde >= 0 && parts[tilde] !== '~') return { problem: `${where} writes ${written1}, in another user's home folder, which could be a folder programs run from. Threadbear can't follow that.`, definite: false };
       const file = tilde >= 0 ? path.join(os.homedir(), ...parts.slice(tilde + 1)) : written1;
       const keys = [dirKey(file), dirKey(realOrNearest(file))];
-      if (keys.some((k) => dirs.some((d) => within(k, d) || within(d, k)))) return { problem: `${where} writes ${file}, where programs (or what they load) are installed, so what a command name runs after it isn't what was checked. Patch trust can't follow that.`, definite: true };
+      if (keys.some((k) => dirs.some((d) => within(k, d) || within(d, k)))) return { problem: `${where} writes ${file}, where programs (or what they load) are installed, so what a command name runs after it isn't what was checked. Threadbear can't follow that.`, definite: true };
     }
-    if (somewhere) return { problem: `${somewhere} writes files where it works out as it runs (or where its data says), which could be a folder programs run from, so patch trust can't follow what runs after it.`, definite: false };
+    if (somewhere) return { problem: `${somewhere} writes files where it works out as it runs (or where its data says), which could be a folder programs run from, so Threadbear can't follow what runs after it.`, definite: false };
   }
   // A file of your home folder that a shell or a tool reads as it starts
   // (`~/.bashrc`, `~/.zshenv`, `~/.gitconfig`, a launch agent): a later
@@ -5404,13 +5396,13 @@ export function writeProblem(w: Writes, top: string): { problem: string; definit
     const rel = path.relative(home, realOrNearest(f));
     const inTop = path.relative(top, f);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !(inTop.startsWith('..') || path.isAbsolute(inTop))) continue;
-    if (rel.split(path.sep).some((x) => x.startsWith('.')) || /^Library[\\/](LaunchAgents|Preferences|Application Support)/.test(rel)) return { problem: `${where} writes ${f}, a file in your home folder that shells and tools read as they start, so patch trust can't follow what runs after it.`, definite: false };
+    if (rel.split(path.sep).some((x) => x.startsWith('.')) || /^Library[\\/](LaunchAgents|Preferences|Application Support)/.test(rel)) return { problem: `${where} writes ${f}, a file in your home folder that shells and tools read as they start, so Threadbear can't follow what runs after it.`, definite: false };
   }
   if (!w.reached.length) return checkStateEscape ? { problem: checkStateEscape, definite: false } : undefined;
   const definite = definiteWrite(written, w.reached, top);
   if (definite) return { problem: definite, definite: true };
   if (checkStateEscape) return { problem: checkStateEscape, definite: false };
-  if (somewhere) return { problem: `${somewhere} writes files where it works out as it runs (or where its data says), which could be ones it runs, so patch trust can't follow what runs after it.`, definite: false };
+  if (somewhere) return { problem: `${somewhere} writes files where it works out as it runs (or where its data says), which could be ones it runs, so Threadbear can't follow what runs after it.`, definite: false };
   return undefined;
 }
 
@@ -5433,7 +5425,7 @@ function definiteWrite(written: [string, string][], reachedList: string[], top: 
   for (const [file, where] of written) {
     try {
       const st = fs.statSync(file);
-      if (st.isFile() && inodes.has(`${st.dev}:${st.ino}`)) return `${where} writes ${path.relative(top, file) || file}, which is (by a link) a file it also runs or loads, so what runs then isn't what was hashed. Patch trust can't follow that.`;
+      if (st.isFile() && inodes.has(`${st.dev}:${st.ino}`)) return `${where} writes ${path.relative(top, file) || file}, which is (by a link) a file it also runs or loads, so what runs then isn't what was hashed. Threadbear can't follow that.`;
     } catch {
       // not there yet
     }
@@ -5441,7 +5433,7 @@ function definiteWrite(written: [string, string][], reachedList: string[], top: 
       if (reached.has(k) || [...reached].some((r) => r.startsWith(k.endsWith(path.sep) ? k : k + path.sep))) {
         const rel = path.relative(top, file);
         const shown = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : file;
-        return `${where} writes ${shown}, which it also runs or loads, so what runs then isn't what was hashed. Patch trust can't follow that.`;
+        return `${where} writes ${shown}, which it also runs or loads, so what runs then isn't what was hashed. Threadbear can't follow that.`;
       }
     }
   }

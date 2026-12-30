@@ -183,11 +183,11 @@
     "demo_dark_mode": {
       "panels": [
         {
-          "id": "walkies.stats",
+          "id": "plugin.walkies.stats",
           "title": "Walkies",
           "kind": "list",
           "icon": "figure.walk",
-          "patch": "walkies",
+          "patch": "plugin:walkies",
           "note": "production",
           "mockItems": [
             {

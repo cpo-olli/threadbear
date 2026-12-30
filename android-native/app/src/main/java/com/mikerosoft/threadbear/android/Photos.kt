@@ -1,10 +1,12 @@
 package com.mikerosoft.threadbear.android
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.input.InputTransformation
@@ -487,12 +489,12 @@ object PhotoDecoding {
      * The turn is given back when the decode really ends, not when its
      * waiter gives up, so stalled decodes can't let more run at once.
      */
-    suspend fun prepare(source: () -> ImageDecoder.Source, bytes: Long? = null): Prepared? {
+    suspend fun prepare(source: () -> ImageDecoder.Source, bytes: Long? = null, portrait: Boolean = false): Prepared? {
         // Both turns held by decodes that never end: refused rather than waiting for good.
         val turn = withTimeoutOrNull(DECODE_MS) { PhotoPrep.takeTurn() } ?: return null
         return ProviderCalls.call(DECODE_MS, onEnd = turn) {
             try {
-                prepared(source(), bytes)
+                prepared(source(), bytes, portrait)
             } catch (_: Throwable) {
                 // Not a picture, too big, or out of memory on a huge one: refused, not a crash.
                 null
@@ -551,12 +553,19 @@ object PhotoDecoding {
         val resolver = context.contentResolver
         val image = !imagesOnly || within(ASK_MS) { resolver.getType(uri)?.startsWith("image/") } == true
         if (!image) null else {
-            val bytes = within(ASK_MS) {
-                runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
-                    ?.takeIf { it != AssetFileDescriptor.UNKNOWN_LENGTH && it >= 0 }
-            }
-            prepare({ ImageDecoder.createSource(resolver, uri) }, bytes)
+            prepare({ ImageDecoder.createSource(resolver, uri) }, size(resolver, uri))
         }
+    }
+
+    /** A picked photo as somebody's picture: the middle square of it, small (PhotoPrep.portrait). */
+    suspend fun portrait(context: Context, uri: Uri): Prepared? {
+        val resolver = context.contentResolver
+        return prepare({ ImageDecoder.createSource(resolver, uri) }, size(resolver, uri), portrait = true)
+    }
+
+    private suspend fun size(resolver: ContentResolver, uri: Uri): Long? = within(ASK_MS) {
+        runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
+            ?.takeIf { it != AssetFileDescriptor.UNKNOWN_LENGTH && it >= 0 }
     }
 
     fun fromFile(file: File): suspend () -> Prepared? = {
@@ -567,12 +576,18 @@ object PhotoDecoding {
         }
     }
 
-    private fun prepared(source: ImageDecoder.Source, bytes: Long?): Prepared {
+    private fun prepared(source: ImageDecoder.Source, bytes: Long?, portrait: Boolean): Prepared {
         if (bytes != null && bytes > PhotoPrep.MAX_SOURCE_BYTES) throw TooBig()
         val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             if (!PhotoPrep.fits(info.size.width, info.size.height)) throw TooBig()
-            val (w, h) = PhotoPrep.fitted(info.size.width, info.size.height)
-            decoder.setTargetSize(w, h)
+            if (portrait) {
+                val cut = PhotoPrep.portrait(info.size.width, info.size.height)
+                decoder.setTargetSize(cut.width, cut.height)
+                decoder.crop = Rect(cut.left, cut.top, cut.left + cut.side, cut.top + cut.side)
+            } else {
+                val (w, h) = PhotoPrep.fitted(info.size.width, info.size.height)
+                decoder.setTargetSize(w, h)
+            }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         val flat = Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888)

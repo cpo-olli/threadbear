@@ -8,7 +8,6 @@
 
 import { execFileSync } from 'node:child_process';
 import fs from './trusted-fs.ts';
-import { startupEnv } from './startup-env.ts';
 import path from 'node:path';
 
 type Probe = {
@@ -46,9 +45,7 @@ export function installPathFromRegistry(key: string, env: NodeJS.ProcessEnv): st
 }
 
 function probe(p: Probe): Required<Omit<Probe, 'fresh'>> & { fresh: boolean } {
-  // The runner's own, from before any patch ran (startup-env.ts): a patch
-  // mustn't choose the shell hash-bound commands start in.
-  const env = p.env ?? startupEnv();
+  const env = p.env ?? { ...process.env };
   // A probe with its own files or environment is a stand-in machine: it
   // has no registry unless it brings one.
   const registry = p.registry ?? (p.executable || p.env ? () => undefined : (key: string) => installPathFromRegistry(key, env));
@@ -62,7 +59,7 @@ let lastBash: { at: number; found: string | undefined } | undefined;
 const BASH_FOR_MS = 30_000;
 
 // Git for Windows' bash, the one shell on Windows that runs the commands
-// written for sh (patch actions, project checks). Claude Code looks for it
+// written for sh (a plugin's actions, project checks). Claude Code looks for it
 // too and takes CLAUDE_CODE_GIT_BASH_PATH. In order: that variable; the
 // places Git installs to (Program Files, the user's Programs); the Git
 // folder that a git.exe on the PATH sits in (git is in its cmd, bin or
@@ -142,7 +139,7 @@ export function plainShell(p: Probe = {}): string[] {
   return ['/bin/sh', '-c'];
 }
 
-// The login shell command actions and patch panels run in, so PATH, nvm
+// The login shell command actions and worktree setups run in, so PATH, nvm
 // and the like apply as in a terminal. zsh on a Mac (its default since
 // Catalina). On Linux, the user's own $SHELL if it's a POSIX-style one
 // that's there (commands are written for sh, so not fish or csh), else

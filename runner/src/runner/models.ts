@@ -47,6 +47,9 @@ export function explicitModelKind(account: Account, model: string): 'unresolved'
   return pickerModelRow(account, model) ? 'pickerId' : 'modelId';
 }
 
+/** Whether a thread in a Sprite can run on it: a Claude login with a year-long token, all that a Sprite is given of one. */
+export const worksInSprite = (a: Account): boolean => a.provider === 'claude' && a.yearToken !== undefined;
+
 // The pickers send the id, which can also be another row's resolved model.
 export function modelAccounts(accounts: Account[], model: string): Account[] {
   const exact = accounts.filter((a) => pickerModelRow(a, model));

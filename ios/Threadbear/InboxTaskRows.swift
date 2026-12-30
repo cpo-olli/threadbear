@@ -17,6 +17,8 @@ struct InboxTasksHost: ViewModifier {
     @Environment(AppModel.self) private var model
     let store: TasksStore
     @Bindable var sheets: InboxTaskSheets
+    /// Not when the list is beside the open thread and has the note itself.
+    var showsNote = true
 
     /// Nobody's tasks are read until a view is ticked.
     private var runner: PhoneRunner? {
@@ -28,7 +30,7 @@ struct InboxTasksHost: ViewModifier {
         content
             .modifier(TasksFeed(store: store, runner: runner))
             .onChange(of: threads, initial: true) { _, threads in store.inboxThreads = threads }
-            .overlay(alignment: .bottom) { TaskEditNote(store: store).padding(.bottom, 12) }
+            .overlay(alignment: .bottom) { if showsNote { TaskEditNote(store: store).padding(.bottom, 12) } }
             .sheet(item: $sheets.open) { open in
                 TaskDetailSheet(store: store, actions: .inbox(store: store, sheets: sheets, model: model), shownId: open.id)
             }

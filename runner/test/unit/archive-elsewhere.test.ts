@@ -122,7 +122,7 @@ const FAILS: [what: string, on: On | Cant, said: RegExp][] = [
   ['not heard from yet', 'away', /Only this computer was searched: Convex can't be reached\./],
   ['not let, by the switch on the main computer', { search: throws(refusal('searchOff')) }, /Only this computer was searched: it isn't allowed to search the others, which the user can change on the main computer \(tb runner archive\)\. Anything/],
   ['no computer shares', { search: () => answer({ computers: [computer({ off: true }), MINI_OFF] }) }, /No other computer shares its threads for search \(as of (\d{4}-\d\d-\d\d )?\d\d:\d\dZ\), so these weren't searched: Laptop, Mini\./],
-  ['one is off', { search: () => answer({ computers: [computer(), MINI_OFF] }) }, /Searched: Laptop to .*\nNot searched, as thread search is off or not allowed there: Mini\./],
+  ['one is off', { search: () => answer({ computers: [computer(), MINI_OFF] }) }, /Searched: Laptop to .*\nNot searched, as thread search is off there, or its threads aren't sent: Mini\./],
   ['half: part of the time', { search: () => answer({ computers: [computer({ from: T0 })], capped: 'time' }) }, /Searched only back to 2026-12-01 on Laptop \(it ran out of time\)/],
   ['half: none of one', { search: () => answer({ computers: [computer({ none: true, searched: 0 })], capped: 'time' }) }, /Not searched: Laptop \(it ran out of time\)/],
   ['half: its text not all read', { search: () => answer({ capped: 'time', unsure: 3 }) }, /Some there that may match couldn't be checked in time\./],
@@ -558,7 +558,7 @@ test('however much is found on either side, the answer keeps its size, and the l
     const text = await search({ mode, limit: 50 });
     assert.ok(text.length < 33_000, String(text.length));
     assert.match(text, /Showing \d+ of \d+ /);
-    assert.match(text, /thread search is off or not allowed there: Mini\./);
+    assert.match(text, /thread search is off there, or its threads aren't sent: Mini\./);
     assert.ok(text.includes('Here 12'), "this computer's own aren't pushed out");
   }
 });
@@ -583,13 +583,13 @@ test('nothing of a thread that is private here, or whose record cannot be read, 
   for (const hidden of [PRIVATE, UNREADABLE]) {
     const named = { id: hidden, title: 'Divorce' };
     const it = (more: Partial<Computer> = {}) => answer({ hits: [hit({ threadId: hidden, title: 'Divorce', snippet: 'divorce [marmot]' })], computers: [computer({ missing: [{ why: 'sending', n: 1, some: [named] }], moved: { n: 1, some: [{ ...named, at: now }] }, ...more })] });
-    const clean = answer();
     for (const query of ['marmot', WORD]) {
       convex({ search: () => it() });
       const with_ = await search({ query });
-      convex({ search: () => clean });
+      // Asked at the same moment, as a time from the day before is said with its date.
+      convex({ search: () => answer() });
       now -= 60_000;
-      assert.equal(with_.replace(/\d\d:\d\d/g, ''), (await search({ query })).replace(/\d\d:\d\d/g, ''), 'the very same answer as without it');
+      assert.equal(with_, await search({ query }), 'the very same answer as without it');
       now += 60_000;
     }
     // Among others, it's out of the count.

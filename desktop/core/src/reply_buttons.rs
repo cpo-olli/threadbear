@@ -1,7 +1,7 @@
 // A button an agent put in its reply (docs/protocol/events.md, "Reply buttons";
 // Swift's ReplyButton.swift): `add_button` stores one on the thread, the
 // reply links it as `[title](button:<id>)`, and Mike's press starts a thread
-// with the brief or sends the message, once, or opens another folder's patch
+// with the brief or sends the message, once, or opens another folder's plugin
 // panel beside the thread, every time. What it looks like, says and
 // tips, and which of two snapshots of it is newer.
 use serde::Deserialize;

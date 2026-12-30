@@ -217,6 +217,10 @@ export type CouncilRecord = {
   // chair is.
   deadline: string;
   capAt?: string;
+  // Its clock is stopped, as of `at`: the runner that has its thread is
+  // handing over, and can start nothing (holdCouncil). `phase` and
+  // `deadline` are the ones it stopped at; `said`, that the thread has been told what it waits for.
+  held?: { at: string; phase: CouncilPhase; deadline: string; said?: true };
   // The user finished it early (/council finish, the Finish now chip):
   // when, and the stage it was in. The seats stop where they are and the
   // chair decides on what there is.
@@ -286,6 +290,7 @@ export function councilTakesFacts(c: Pick<CouncilRecord, 'phase'> | undefined): 
 }
 
 export function moveCouncil(c: CouncilRecord, to: CouncilPhase, now: string, why?: string): void {
+  delete c.held;
   if (!COUNCIL_MOVES.some((m) => m.to === to && m.from.includes(c.phase))) throw new Error(`a council can't go from ${c.phase} to ${to}`);
   c.phase = to;
   if (!councilRunning(c)) c.endedAt = now;
@@ -1168,6 +1173,34 @@ export function finishCouncilEarly(c: CouncilRecord, now: string): boolean {
   c.finished = { at: now, during: c.phase };
   c.capAt = now;
   c.deadline = now;
+  return true;
+}
+
+// The runner that has its thread is handing over: the clock stops, once.
+export function holdCouncil(c: CouncilRecord, now: string): boolean {
+  if (c.held) return false;
+  c.held = { at: now, phase: c.phase, deadline: c.deadline };
+  return true;
+}
+
+// The least a held stage has left on the next runner.
+const COUNCIL_RESUME_MS = 2 * 60_000;
+
+// The next runner has it: what was left of the stage, and of everything
+// before the chair, is left still, and never less than a moment: a thread it
+// waits on may still be on its way here, its answer written. Not when the
+// stage or its deadline is another by now:
+// it was finished early, or an older release, which knows nothing of the
+// hold, moved it on. True when it had been held.
+export function resumeCouncil(c: CouncilRecord, now: string): boolean {
+  if (!c.held) return false;
+  const { at, phase, deadline } = c.held;
+  delete c.held;
+  if (c.phase !== phase || c.deadline !== deadline || (c.finished && BEFORE_CHAIR.includes(phase))) return true;
+  const by = Math.max(0, Date.parse(now) - Date.parse(at));
+  const later = (t: string) => new Date(Math.max(Date.parse(t) + by, Date.parse(now) + COUNCIL_RESUME_MS)).toISOString();
+  c.deadline = later(c.deadline);
+  if (c.capAt) c.capAt = later(c.capAt);
   return true;
 }
 

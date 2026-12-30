@@ -72,7 +72,10 @@ commands), and the ones that only read or end the turn
 or archive the thread that's calling it; `tb` inside a thread refuses the
 same.
 
-Raising access. From a thread whose mode isn't `full`, a call that would let
+Raising access. From a thread whose mode isn't `full`, or one in a
+[Sprite](../cloud-runner.md#a-sprite-for-each-thread) whatever its mode (it counts as `ask`
+beyond itself, and asks before anything it does to more than itself and its own projects;
+[what it's trusted with](../cloud-runner.md#a-sprite-for-each-thread)), a call that would let
 something run with more access than the caller has puts up its own
 `approval.requested` (options `["allow", "deny"]`, the title saying what it
 would do) and waits for it, whatever the CLI's rules or Auto's classifier
@@ -231,8 +234,8 @@ cron or time zone is said first, and calling again as it was books it.
 Support for local [agent-plugins.org](https://agent-plugins.org/) v1.0.0
 folders (`runner/src/agent-plugins.ts`), managed in Settings > Plugins. It was
 the `agentPlugins` experiment until 5 Dec 2026. The buttons and panels a
-plugin can also add, the `plugins` experiment, are in
-[plugins.md](plugins.md), with the fields and requests it adds to these.
+plugin can also add are in [plugins.md](plugins.md), with the fields and
+requests that adds to these.
 
 - **`plugins.list`** `{}` -> `{ enabled: boolean, plugins: PluginView[] }`
   (`enabled` is always `true` now, kept for tolerance).
@@ -246,11 +249,10 @@ plugin can also add, the `plugins` experiment, are in
   `skills/` and `mcp.json` under v1.0.0. A plugin with skills or MCP
   servers starts disabled until trusted (skills-only ones too since Daybreak
   249: a skill is instructions agents follow), and so does one with our
-  `extensions` section, with the experiment on or off; one with none of those
-  starts enabled, with nothing to trust.
-- **`plugins.trust`** `{ id, enable?, digest? }` -> `PluginsListResponse`.
-  With `digest` (the `digest` the app showed), refuses if the folder changed
-  since, so nothing is trusted unseen (Settings > Plugins sends it). Records a
+  `extensions` section; one with none of those starts enabled, with nothing to trust.
+- **`plugins.trust`** `{ id, enable?, digest }` -> `PluginsListResponse`.
+  `digest` is the one the app showed: refused without it, or if the folder
+  changed since, so nothing is trusted unseen. Records a
   SHA-256 digest over every file in the plugin folder (path, kind, exec bit,
   size, contents, and each link's target, which must stay inside it; `.git`
   and `.DS_Store` left out) plus each program outside it a server starts: a

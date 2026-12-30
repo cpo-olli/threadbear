@@ -33,16 +33,16 @@ test("errors are counted by message, and only Mike's messages are named", () => 
   assert.deepEqual(r, { errors: [{ message: 'could not build a release of main', count: 2 }], otherErrors: 1 });
 });
 
-test("patches: Mike's by name, theirs as a count", () => {
+test("what a folder brings that can't be used: Mike's by name, theirs as a count", () => {
   const r = failingPatches(
     [
-      { id: 'checks', source: 'project', file: '/c/.threadbear/patches/checks.ts', error: 'items() threw\nstack' },
-      { id: 'my-crm', source: 'home', file: '/Users/x/.threadbear/patches/my-crm.ts', error: 'boom at /Users/x' },
-      { id: 'fine', source: 'project', file: '/c/.threadbear/patches/fine.ts' },
+      { id: 'worktree-setup', source: 'project', file: '/c/.threadbear/worktree.json', error: 'not JSON\nat line 2' },
+      { id: 'crm:worktree-setup', source: 'project', file: '/Users/x/crm/.threadbear/worktree.json', error: 'boom at /Users/x' },
+      { id: 'claude-settings', source: 'project', file: '/c/.claude/settings.json' },
     ],
     (f) => f.startsWith('/c/'),
   );
-  assert.deepEqual(r, { patches: [{ id: 'checks', error: 'items() threw' }], otherPatchesFailing: 1 });
+  assert.deepEqual(r, { patches: [{ id: 'worktree-setup', error: 'not JSON' }], otherPatchesFailing: 1 });
 });
 
 test('the report reads plainly, with the agent note last', () => {
@@ -64,7 +64,7 @@ test('the report reads plainly, with the agent note last', () => {
       'Runner errors in the last 14 days:',
       '- 2x could not build a release of main',
       "- 1 other (not from Threadbear's own code, so not listed)",
-      '1 patch of their own won\'t load.',
+      "1 worktree setup or settings of their own can't be used.",
       '',
       'From their agent: settings.ts clashed with their own change; kept both.',
     ].join('\n'),

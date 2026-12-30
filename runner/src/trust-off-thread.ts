@@ -1,41 +1,35 @@
-// The slow parts of patch trust, run in a worker thread so they don't hold
+// The slow parts of looking at a folder's Claude Code settings, run in a worker thread so they don't hold
 // up the runner's main thread (trust-worker.ts is the worker's side).
 //
 // On 19 Nov the live runner's main thread was 70 to 83% busy and app
-// requests waited up to 12 s (tb profile). Each thread's patch list is read
+// requests waited up to 12 s (tb profile). Each thread's folder is read
 // every 15 s, and every turn's end makes it read again, and most of the time
-// went on two synchronous looks: what a folder's Claude Code settings,
+// went on a synchronous look at what its Claude Code settings,
 // agents and skills run (claude-trust.ts claudeCommands, a git listing or a
 // walk of up to 20,000 folders: 1.5 s for ~/dev/me/misc, which isn't a git
-// checkout and had 23 threads), and what a home patch run from each thread's
-// folder reaches (unhashed-scan.ts). The same code runs here, so the answers
+// checkout and had 23 threads). The same code runs here, so the answers
 // are the same; only the thread it runs on changes.
 //
 // Two lanes, each a worker of its own: `urgent` for the look a message
-// waits on before its CLI starts, `background` for the patch list. The
+// waits on before its CLI starts, `background` for Setup and hooks. The
 // background lane shares a look already under way for the same folder;
 // the urgent one never does, as a pull just before the message may have
 // brought hooks the earlier look missed.
 import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { claudeCommandsKinds, type ClaudeCommands } from './claude-trust.ts';
 import { lookAhead, type AheadReply } from './look-ahead.ts';
-import { codeOfUnhashedPatch, type UnsureWhy } from './unhashed-scan.ts';
 import { noFifoReads } from './no-fifo-reads.ts';
-import { startupEnv } from './startup-env.ts';
 
-// `env`: the runner's environment from before any patch ran (startup-env.ts).
-export type TrustRequest = { id: number; env?: Record<string, string | undefined> } & (
+export type TrustRequest = { id: number } & (
   // One look per kind of thread (grants or not), one after the other.
   | { kind: 'claudeCommands'; cwd: string; home: string; grants: boolean[] }
   // The same look taken ahead of a new thread's first message (look-ahead.ts).
   | { kind: 'claudeAhead'; cwd: string; home: string; grants: boolean[] }
-  | { kind: 'editsAsk'; file: string; from: string; now: number; maxAgeMs?: number }
 );
 // `ready`: sent once, when the worker's code has loaded.
 export type TrustReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string } | { ready: true };
 type Ask = TrustRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
 
-export type EditsAsk = { all: boolean; why?: UnsureWhy };
 export type Lane = 'urgent' | 'background';
 
 // A look that takes longer than this once it has started (a hung disk, a
@@ -51,19 +45,11 @@ const LOAD_TIMEOUT_MS = 30_000;
 function inline(ask: Ask): unknown {
   return noFifoReads(() => {
     if (ask.kind === 'claudeCommands') return claudeCommandsKinds(ask.cwd, ask.home, ask.grants);
-    if (ask.kind === 'claudeAhead') return lookAhead(ask.cwd, ask.home, ask.grants);
-    const scan = codeOfUnhashedPatch(ask.file, ask.from, ask.now, ask.maxAgeMs);
-    return { all: scan.all, ...(scan.why ? { why: scan.why } : {}) };
+    return lookAhead(ask.cwd, ask.home, ask.grants);
   });
 }
 
 type Call = { ask: Ask; resolve: (v: unknown) => void; reject: (e: Error) => void };
-
-// What a call looks at: the folder, or the patch file and the folder its
-// commands are followed from (a hung folder isn't the patch's fault).
-function whatOf(ask: Ask): string {
-  return ask.kind === 'editsAsk' ? `${ask.file} (from ${ask.from})` : ask.cwd;
-}
 
 // At most this many workers stuck in reads the OS won't let go of, both
 // lanes together: each is a thread, for as long as the read lasts. With
@@ -158,7 +144,7 @@ class OneWorker {
     if (!this.ready) return;
     const call = this.queue.shift()!;
     const id = this.nextId++;
-    const what = whatOf(call.ask);
+    const what = call.ask.cwd;
     const timer = setTimeout(() => {
       // Each worker apart: both lanes can be stuck on one folder.
       const all = this.stuck.get(what) ?? new Set<Worker>();
@@ -172,7 +158,7 @@ class OneWorker {
     }, this.timeoutMs);
     timer.unref();
     this.current = { call, id, timer };
-    worker.postMessage({ ...call.ask, id, env: startupEnv() } satisfies TrustRequest);
+    worker.postMessage({ ...call.ask, id } satisfies TrustRequest);
   }
 
   private start(): Worker {
@@ -246,7 +232,7 @@ class OneWorker {
   // Also once a few are stuck at all: the same folder by other names (a
   // link to it) would otherwise leave a stuck worker for each name.
   private stuckOn(ask: Ask): Error | undefined {
-    const what = whatOf(ask);
+    const what = ask.cwd;
     if (this.stuck.has(what)) return new Error(`An earlier look at ${what} is still stuck, so it can't be looked at yet.`);
     const workers = [...this.stuck.values()].reduce((n, all) => n + all.size, 0);
     if (workers >= MAX_STUCK) return new Error(`${workers} earlier looks are still stuck (${[...this.stuck.keys()].join(', ')}), so no more are started until one lets go.`);
@@ -305,10 +291,6 @@ export class TrustOffThread {
     this.lanes.urgent.load();
   }
 
-  editsAsk(file: string, from: string, now: number, maxAgeMs?: number): Promise<EditsAsk> {
-    return this.ask({ kind: 'editsAsk', file, from, now, ...(maxAgeMs !== undefined ? { maxAgeMs } : {}) }, 'background') as Promise<EditsAsk>;
-  }
-
   // Calls from now on don't share a look begun before (forgetFolders: what
   // it read may be from before the change).
   forget(): void {
@@ -322,10 +304,7 @@ export class TrustOffThread {
 
   private ask(ask: Ask, lane: Lane): Promise<unknown> {
     if (lane === 'urgent') return this.run(ask, lane);
-    // `now` only bounds how old a cached scan may be: not part of the key.
-    // How old it may be is: a caller asking for a fresh one never shares a
-    // look that may answer with an older one (Codex's and Gemini's reviews).
-    const key = JSON.stringify(ask.kind === 'editsAsk' ? [ask.kind, ask.file, ask.from, ask.maxAgeMs ?? null] : ask);
+    const key = JSON.stringify(ask);
     const going = this.shared.get(key);
     if (going) return going;
     const p = this.run(ask, lane).finally(() => {

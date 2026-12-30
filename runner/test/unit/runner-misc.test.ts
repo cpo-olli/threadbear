@@ -25,7 +25,6 @@ import { buildThreadbearTools, threadbearMcpServer, type RemoteControl } from '.
 import { pickRunner, stillRunner } from '../../src/moves.ts';
 import { REAL_COPY_FILE, cloneRealHome } from '../../src/real-copy.ts';
 import { diffLines } from '../../src/diff.ts';
-import { WELCOME_PATCH } from '../../src/samples.ts';
 
 describe('approval-reason', () => {
   // David, 8 Nov 2026: a card says why the CLI asked (Auto's safety check, a
@@ -874,11 +873,11 @@ describe('samples', () => {
   // finished exchanges with no CLI, there for someone new to hibernate,
   // archive and look round, and all removed when the tour ends.
 
-  test('samples are finished threads with no CLI, the first needing you, in a folder with the example patch', async () => {
+  test('samples are finished threads with no CLI, the first needing you, in an empty folder', async () => {
     const h = makeHarness();
     const folder = path.join(h.cfg.home, 'Welcome');
     h.runner.samples({ cwd: folder });
-    assert.equal(fs.readFileSync(path.join(folder, '.threadbear/patches/welcome.ts'), 'utf8'), WELCOME_PATCH);
+    assert.deepEqual(fs.readdirSync(folder), []);
     h.runner.samples({ cwd: folder, remove: true });
     const { threads } = h.runner.samples({ cwd: h.cfg.defaults.cwd });
     await tick();
@@ -896,17 +895,17 @@ describe('samples', () => {
     assert.ok(Date.parse(flaky.createdAt) >= Date.parse(notes.createdAt));
   });
 
-  test('asking again makes them afresh, with the patch back; remove deletes them, archived ones too', () => {
+  test('asking again makes them afresh; remove deletes them, archived ones too', () => {
     const h = makeHarness();
     const folder = path.join(h.cfg.home, 'Welcome');
     const first = h.runner.samples({ cwd: folder }).threads.map((t) => t.id);
     h.runner.update({ threadId: first[2], archived: true });
-    // A tour left unfinished, and the patch gone (or never trusted).
-    fs.rmSync(path.join(folder, '.threadbear'), { recursive: true });
+    // A tour left unfinished, and its folder gone.
+    fs.rmSync(folder, { recursive: true });
     const again = h.runner.samples({ cwd: folder }).threads;
     assert.equal(again.length, 3);
     assert.ok(again.every((t) => !first.includes(t.id) && !t.archivedAt), 'fresh ones, none archived');
-    assert.ok(fs.existsSync(path.join(folder, '.threadbear/patches/welcome.ts')));
+    assert.ok(fs.existsSync(folder));
     const real = h.runner.create({ text: 'A real one', accountId: 'claude-3' }).thread.id;
     assert.deepEqual(h.runner.samples({ cwd: folder, remove: true }).threads, []);
     assert.deepEqual(h.runner.list(['inbox', 'snoozed', 'archived']).map((t) => t.id), [real]);

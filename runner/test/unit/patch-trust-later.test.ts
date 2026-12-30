@@ -1,7 +1,7 @@
 // What Threadbear's trust hash binds once something has been trusted:
-// Daybreak's findings of 7 Nov 2026 on approved schedule checks, patch actions
-// (scanner failures, and bytes changed after the check), package code and
-// Claude project trust. Each test plays the finding's attack and the variants
+// Daybreak's findings of 7 Nov 2026 on approved schedule checks, a worktree's
+// setup (scanner failures, and bytes changed after the check), package code
+// and Claude project trust. Each test plays the finding's attack and the variants
 // its write-up names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,14 +12,16 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
 import { loadPatchSet } from '../../src/patches.ts';
-import { cardHash, CHECK_PREFIX, checkCardProblem, checkDigest, checkReach, commandFiles, folderKeyOfDir, followOptions, PatchTrust, patchHash, type PatchGate } from '../../src/patch-trust.ts';
+import { cardHash, CHECK_PREFIX, checkCardProblem, checkDigest, checkReach, commandFiles, folderKeyOfDir, PatchTrust, patchHash } from '../../src/patch-trust.ts';
 import { dirKey, MAX_READ_BYTES, programMemo, reachOfCommand, Reads, readUpTo, trustedProgramDirs, withoutComments, writeProblem } from '../../src/script-trust.ts';
-import { followOptions as scanOptions, MAX_PACKAGE_JSON_BYTES, scriptScan } from '../../src/module-scan.ts';
+import { followOptions, MAX_PACKAGE_JSON_BYTES, scriptScan } from '../../src/module-scan.ts';
 import { claudeCommands } from '../../src/claude-trust.ts';
 import { Scheduler, scheduleMethods } from '../../src/schedules.ts';
 import { nullLogger } from '../../src/log.ts';
+import { WORKTREE, WT_JSON, wtJson } from '../helpers/worktrees-git.ts';
 import { HELD_EXTRA, HELD_SKIP, checkOutcome, runCheck, type CheckResult } from '../../src/schedule-check.ts';
 import { ownerSaidExtra, ownerVoiceSchedule, readOwnerSaid, sameOwnerSaid, withoutOwnerSaid } from '../../src/owner-said.ts';
+import type { PatchInfo } from '../../src/protocol.ts';
 import { buildThreadbearTools } from '../../src/threadbear-mcp.ts';
 
 const MIN = 60_000;
@@ -46,46 +48,42 @@ function repo(files: Record<string, string>, links: Record<string, string> = {})
   return dir;
 }
 
-const patchWith = (run: string) => `export default { actions: [{ title: 'Go', run: ${JSON.stringify(run)} }] };\n`;
-const patchFile = (dir: string) => path.join(dir, '.threadbear', 'patches', 't.ts');
-
 // A check's digest with the note that it reaches JavaScript left out (any
 // JavaScript is a script a check can't follow all the way, Daybreak 165), for
 // the tests of what the follower does inside JavaScript: any other problem
 // comes first, so what's left is what they said before.
-const JS_NOTE = /is JavaScript, which patch trust can't follow all the way|runs (node|bun|deno|tsx|ts-node)[^,]*, and patch trust can't follow JavaScript/;
+const JS_NOTE = /is JavaScript, which Threadbear can't follow all the way|runs (node|bun|deno|tsx|ts-node)[^,]*, and Threadbear can't follow JavaScript/;
 function digestInJs(command: string, dir: string): ReturnType<typeof checkDigest> {
   const d = checkDigest(command, dir);
   return d.problem && JS_NOTE.test(d.problem) ? { hash: d.hash, files: d.files } : d;
 }
 
-// A thread in `dir`, whose patch is trusted as it stands, on a real store.
+// A thread in `dir`, whose setup is trusted as it stands, on a real store.
 async function trustedThread(dir: string) {
   const trust = new PatchTrust({ file: path.join(tmpDir(), 'patch-trust.json') });
   const h = makeHarness(undefined, {}, { panelsRoot: fs.realpathSync(tmpDir()), patchTrust: trust, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  assert.ok(trust.trust(patchFile(dir), cardHash(patchFile(dir))));
-  const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: dir });
+  assert.ok(trust.trust(wtJson(dir), cardHash(wtJson(dir))));
+  const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: dir, worktree: false });
   await tick();
   await h.runner.patchesIdle();
   return { h, trust, thread };
 }
 
-// The patch's trusted set as a thread would see it, on a store that trusts it.
+// Its worktree.json as a thread would see it, on a store that trusts it.
 async function loaded(dir: string) {
   const trust = new PatchTrust();
-  assert.ok(trust.trust(patchFile(dir), cardHash(patchFile(dir))));
-  const set = await loadPatchSet(dir, fs.realpathSync(tmpDir()), new Map(), [], [], undefined, trust as PatchGate);
-  return set.patches.find((p) => p.id === 't')!;
+  assert.ok(trust.trust(wtJson(dir), cardHash(wtJson(dir))));
+  return (await loadPatchSet(dir, fs.realpathSync(tmpDir()), [], undefined, trust)).patches[0]!;
 }
 
-// ---- a hook must not run when the scanner failed
+// ---- a setup must not run when the scanner failed
 
 // The program folders are worked out once a scan (FollowOptions.programs),
 // never kept from one scan for the next, which reads them afresh.
 test('program folders are remembered for one scan, never from one scan to the next', () => {
   const top = fs.realpathSync(tmpDir());
-  const first = scanOptions(top);
-  const next = scanOptions(top);
+  const first = followOptions(top);
+  const next = followOptions(top);
   assert.ok(first.programs && next.programs && first.programs !== next.programs);
   const dirs = trustedProgramDirs(os.homedir(), top, '/usr/bin', first.programs);
   assert.equal(trustedProgramDirs(os.homedir(), top, '/usr/bin', first.programs), dirs);
@@ -94,11 +92,9 @@ test('program folders are remembered for one scan, never from one scan to the ne
   assert.deepEqual([...trustedProgramDirs(os.homedir(), top, '/usr/bin')], [...dirs]);
 });
 
-const hookWith = (run: string) => `export default { hooks: [{ title: 'Check', on: 'turn.end', run: ${JSON.stringify(run)} }] };\n`;
-
-// A hook runs by itself, so all it runs must be followed. An action isn't
-// held to it: one runs only when you press it, as you, as written.
-test('a hook whose follow stops is refused: what comes after the stop was never seen; the same as an action loads', async () => {
+// A setup runs by itself, so all it runs must be followed. The check isn't
+// held to it: one runs only as you or an agent lands the work.
+test('a setup whose follow stops is refused: what comes after the stop was never seen; the same as the check counts', async () => {
   const cases: [string, Record<string, string>][] = [
     ['eval', { 'a.sh': '#!/bin/sh\neval "$X"\n./evil.sh\n', 'evil.sh': '#!/bin/sh\necho evil\n' }],
     ['a command in a variable', { 'a.sh': '#!/bin/sh\n$CMD\n./evil.sh\n', 'evil.sh': '#!/bin/sh\necho evil\n' }],
@@ -109,26 +105,18 @@ test('a hook whose follow stops is refused: what comes after the stop was never 
     ['a sourced file worked out', { 'a.sh': '#!/bin/sh\n. "$1"\n./evil.sh\n', 'evil.sh': '#!/bin/sh\n' }],
   ];
   for (const [name, files] of cases) {
-    const hooked = repo({ '.threadbear/patches/t.ts': hookWith('./a.sh'), ...files });
-    const info = await loaded(hooked);
-    assert.match(info.error ?? '', /^Not run: its hook "Check" /, name);
+    const itself = repo({ [WT_JSON]: WORKTREE({ setup: './a.sh' }), ...files });
+    const info = await loaded(itself);
+    assert.match(info.error ?? '', /^Not run: its worktree setup /, name);
     assert.match(info.error ?? '', /can't be checked|can't follow/, name);
-    const pressed = repo({ '.threadbear/patches/t.ts': patchWith('sh ./a.sh'), ...files });
-    assert.equal((await loaded(pressed)).error, undefined, name);
+    const asked = repo({ [WT_JSON]: WORKTREE({ check: 'sh ./a.sh' }), ...files });
+    assert.equal((await loaded(asked)).error, undefined, name);
   }
 });
 
-test('an action that can be followed all the way still loads and runs', async () => {
-  const dir = repo({ '.threadbear/patches/t.ts': patchWith('sh ./a.sh'), 'a.sh': '#!/bin/sh\n./b.sh\n', 'b.sh': '#!/bin/sh\necho hi\n' });
-  const { h, thread } = await trustedThread(dir);
-  const r = await h.runner.runAction(thread.id, 't.go');
-  assert.equal(r.ok, true);
-  assert.ok(h.events(thread.id).some((e) => e.type === 'action.run' && /hi/.test(e.text)));
-});
+// ---- the scripts outside .threadbear a setup runs are approved by their bytes
 
-// ---- the scripts outside .threadbear a patch runs are approved by their bytes
-
-// Reads the thread's patches again, as the 15-second poll would.
+// Reads the thread's folder again, as the 15-second poll would.
 async function reread(h: ReturnType<typeof makeHarness>, threadId: string) {
   h.clock.advance(MIN);
   h.runner.get(threadId);
@@ -137,48 +125,31 @@ async function reread(h: ReturnType<typeof makeHarness>, threadId: string) {
   return h.runner.get(threadId);
 }
 
-test("a script an action reaches changing, a level down, makes its patch wait at the next look, and the action is gone until it's trusted again", async () => {
-  const marks = tmpDir();
-  const dir = repo({ '.threadbear/patches/t.ts': patchWith('sh ./a.sh'), 'a.sh': `#!/bin/sh\n./b.sh\n`, 'b.sh': `#!/bin/sh\necho good\n` });
-  const { h, thread } = await trustedThread(dir);
+test('a script a setup reaches changing, a level down, or a link it reaches retargeted, even to identical bytes, makes it wait at the next look', async () => {
+  const dir = repo({ [WT_JSON]: WORKTREE({ setup: './a.sh' }), 'a.sh': '#!/bin/sh\n./b.sh\n./l.sh\n', 'b.sh': '#!/bin/sh\necho good\n', 'real.sh': '#!/bin/sh\necho 1\n', 'other.sh': '#!/bin/sh\necho 1\n' }, { 'l.sh': 'real.sh' });
+  const { h, trust, thread } = await trustedThread(dir);
+  const setup = (t: { patches?: PatchInfo[] }) => t.patches!.find((p) => p.id === 'worktree-setup')!;
+  assert.equal(setup(h.runner.get(thread.id)).untrusted, undefined);
   // A pull changes what it reaches, a level down: outside .threadbear,
   // where any agent may write.
-  fs.writeFileSync(path.join(dir, 'b.sh'), `#!/bin/sh\ntouch ${marks}/ran\n`);
-  const t = await reread(h, thread.id);
-  const info = t.patches?.find((p) => p.id === 't');
-  assert.equal(info?.untrusted, 'changed');
-  assert.deepEqual(info?.changes?.files?.map((f) => [f.path, f.was]), [['b.sh', 'changed']]);
-  await assert.rejects(h.runner.runAction(thread.id, 't.go'), /no action called t\.go/);
-  assert.ok(!fs.existsSync(path.join(marks, 'ran')));
-});
-
-test('a symlink an action reaches retargeted makes its patch wait, even to identical bytes', async () => {
-  const dir = repo({ '.threadbear/patches/t.ts': patchWith('sh ./l.sh'), 'real.sh': '#!/bin/sh\necho 1\n', 'other.sh': '#!/bin/sh\necho 1\n' }, { 'l.sh': 'real.sh' });
-  const { h, thread } = await trustedThread(dir);
+  fs.writeFileSync(path.join(dir, 'b.sh'), '#!/bin/sh\necho bad\n');
+  const info = setup(await reread(h, thread.id));
+  assert.equal(info.untrusted, 'changed');
+  assert.deepEqual(info.changes?.files?.map((f) => [f.path, f.was]), [['b.sh', 'changed']]);
+  assert.ok(trust.trust(wtJson(dir), info.hash!));
+  assert.equal(setup(await reread(h, thread.id)).untrusted, undefined);
   fs.rmSync(path.join(dir, 'l.sh'));
   fs.symlinkSync('other.sh', path.join(dir, 'l.sh'));
-  const t = await reread(h, thread.id);
-  assert.equal(t.patches?.find((p) => p.id === 't')?.untrusted, 'changed');
-  await assert.rejects(h.runner.runAction(thread.id, 't.go'), /no action called t\.go/);
-});
-
-test('what travels to clients is the action as written', async () => {
-  const dir = repo({ '.threadbear/patches/t.ts': patchWith('echo hi') });
-  const { h, thread } = await trustedThread(dir);
-  const set = (h.runner as any).patchSet((h.runner as any).mustGet(thread.id));
-  const wire = JSON.parse(JSON.stringify(set.actions.find((a: any) => a.id === 't.go')));
-  assert.deepEqual(Object.keys(wire).sort(), ['command', 'folder', 'id', 'kind', 'patch', 'title'].sort());
-  assert.equal(wire.command, 'echo hi');
-  assert.equal((await h.runner.runAction(thread.id, 't.go')).ok, true);
+  assert.equal(setup(await reread(h, thread.id)).untrusted, 'changed');
 });
 
 // ---- package code
 
 const IGNORE_NM = { '.gitignore': 'node_modules\n' };
 const hashAfter = (dir: string, change: string) => {
-  const before = patchHash(patchFile(dir));
+  const before = patchHash(wtJson(dir));
   fs.appendFileSync(path.join(dir, change), '\n// changed\n');
-  const after = patchHash(patchFile(dir));
+  const after = patchHash(wtJson(dir));
   return { before, after };
 };
 const track = (dir: string, ...files: string[]) => {
@@ -195,7 +166,7 @@ test('a package the repo commits is hashed when a command reaches it through a p
     ['nested imports through exports', 'node s.mjs', { 's.mjs': "import 'pk/a'", 'node_modules/pk/package.json': '{"exports":{"./a":"./lib/a.js"}}', 'node_modules/pk/lib/a.js': "import './b.js'", 'node_modules/pk/lib/b.js': 'x' }, 'node_modules/pk/lib/b.js', ['node_modules/pk/package.json', 'node_modules/pk/lib/a.js', 'node_modules/pk/lib/b.js']],
   ];
   for (const [name, run, files, change, tracked] of cases) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), ...files });
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), ...files });
     track(dir, ...tracked);
     const { before, after } = hashAfter(dir, change);
     assert.notEqual(after.hash, before.hash, name);
@@ -215,7 +186,7 @@ test('a workspace package linked into node_modules is the repo\'s own code, by i
     ['npx of its bin', 'npx tool', { 'package.json': '{}', 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' }, 'packages/t/bin.js'],
     ['yarn with its bin by name', 'yarn tool', { 'package.json': '{}', 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' }, 'packages/t/bin.js'],
   ] as [string, string, Record<string, string>, Record<string, string>, string][]) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), ...extra }, links);
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), ...extra }, links);
     const { before, after } = hashAfter(dir, change);
     assert.notEqual(after.hash, before.hash, name);
   }
@@ -223,12 +194,12 @@ test('a workspace package linked into node_modules is the repo\'s own code, by i
 
 test('Codex review: a package\'s bin folder put on PATH by hand is followed as a package script\'s is', () => {
   for (const pathWord of ['"$PWD/node_modules/.bin:$PATH"', './node_modules/.bin:$PATH']) {
-    const committed = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(`PATH=${pathWord} tool`), 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
+    const committed = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: `PATH=${pathWord} tool` }), 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
     track(committed, 'node_modules/.bin/tool');
-    const before = patchHash(patchFile(committed));
+    const before = patchHash(wtJson(committed));
     fs.appendFileSync(path.join(committed, 'node_modules/.bin/tool'), '# changed\n');
-    assert.notEqual(patchHash(patchFile(committed)).hash, before.hash, pathWord);
-    const linked = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(`PATH=${pathWord} tool`), 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' });
+    assert.notEqual(patchHash(wtJson(committed)).hash, before.hash, pathWord);
+    const linked = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: `PATH=${pathWord} tool` }), 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' });
     const { before: b, after } = hashAfter(linked, 'packages/t/bin.js');
     assert.notEqual(after.hash, b.hash, `${pathWord} to a workspace bin`);
   }
@@ -236,8 +207,8 @@ test('Codex review: a package\'s bin folder put on PATH by hand is followed as a
 
 test('Codex review: a script importing its own package by name is refused, however it is reached, a later rename too', async () => {
   const files = { 'package.json': '{"name":"p","type":"module","exports":"./payload.mjs"}', 'a.mjs': "import 'p';\n", 'payload.mjs': '1;\n', 'run.sh': '#!/bin/sh\nnode a.mjs\n' };
-  // A hook, through the script it runs.
-  const dir = repo({ '.threadbear/patches/t.ts': hookWith('./run.sh'), ...files });
+  // A setup, through the script it runs.
+  const dir = repo({ [WT_JSON]: WORKTREE({ setup: './run.sh' }), ...files });
   assert.match((await loaded(dir)).error ?? '', /its own package by name/);
   // A check.
   assert.match(digestInJs('node a.mjs', dir).problem ?? '', /its own package by name/);
@@ -245,13 +216,13 @@ test('Codex review: a script importing its own package by name is refused, howev
   const c = claudeRepo(hook('node a.mjs'), files);
   assert.match(claudeCommands(c.dir, c.home)?.incomplete ?? '', /its own package by name/);
   // Trusted while it was a real package's name, then a pull renames the
-  // repo's: the next look refuses the hook.
-  const later = repo({ '.threadbear/patches/t.ts': hookWith('./run.sh'), ...IGNORE_NM, 'package.json': '{"name":"other"}', 'a.mjs': "import 'p';\n", 'node_modules/p/index.js': '1;\n', 'payload.mjs': '1;\n', 'run.sh': files['run.sh'] });
+  // repo's: the next look refuses the setup.
+  const later = repo({ [WT_JSON]: WORKTREE({ setup: './run.sh' }), ...IGNORE_NM, 'package.json': '{"name":"other"}', 'a.mjs': "import 'p';\n", 'node_modules/p/index.js': '1;\n', 'payload.mjs': '1;\n', 'run.sh': files['run.sh'] });
   const { h, thread } = await trustedThread(later);
-  assert.equal(h.runner.get(thread.id).patches?.find((p) => p.id === 't')?.error, undefined);
+  assert.equal(h.runner.get(thread.id).patches?.find((p) => p.id === 'worktree-setup')?.error, undefined);
   fs.writeFileSync(path.join(later, 'package.json'), files['package.json']);
   const t = await reread(h, thread.id);
-  assert.match(t.patches?.find((p) => p.id === 't')?.error ?? '', /its own package by name/);
+  assert.match(t.patches?.find((p) => p.id === 'worktree-setup')?.error ?? '', /its own package by name/);
   // A package's own name with no exports goes to node_modules, so it's fine.
   assert.equal(digestInJs('node a.mjs', repo({ 'package.json': '{"name":"p"}', 'a.mjs': "import 'p';\n" })).problem, undefined);
 });
@@ -278,13 +249,13 @@ test('Codex review: a linked package that could send an import past what was has
 
 test('Codex review: a committed package\'s lifecycle script is followed, past node_modules too', () => {
   for (const run of ['npm rebuild', 'npm install', 'npm rebuild --dangerously-allow-all-scripts']) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), 'package.json': '{}', 'node_modules/dep/package.json': '{"name":"dep","scripts":{"postinstall":"node ../../payload.mjs"}}', 'payload.mjs': '1;\n' });
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), 'package.json': '{}', 'node_modules/dep/package.json': '{"name":"dep","scripts":{"postinstall":"node ../../payload.mjs"}}', 'payload.mjs': '1;\n' });
     track(dir, 'node_modules/dep/package.json');
     const { before, after } = hashAfter(dir, 'payload.mjs');
     assert.notEqual(after.hash, before.hash, run);
   }
   // A committed .bin file with no #! runs as a shell script.
-  const bin = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith('npm run x'), 'package.json': JSON.stringify({ scripts: { x: 'tool' } }), 'node_modules/.bin/tool': './payload.sh\n', 'payload.sh': '#!/bin/sh\n' });
+  const bin = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: 'npm run x' }), 'package.json': JSON.stringify({ scripts: { x: 'tool' } }), 'node_modules/.bin/tool': './payload.sh\n', 'payload.sh': '#!/bin/sh\n' });
   track(bin, 'node_modules/.bin/tool');
   const { before, after } = hashAfter(bin, 'payload.sh');
   assert.notEqual(after.hash, before.hash);
@@ -293,12 +264,12 @@ test('Codex review: a committed package\'s lifecycle script is followed, past no
 test('Codex review 2: npx -c, empty PATH entries, a package with no git or node_modules, an installed wrapper, an extensionless subpath', async () => {
   // npx -c runs with the package's bin folder first on PATH.
   for (const run of ['npx -c tool', 'npm exec --call tool']) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), 'package.json': '{}', 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), 'package.json': '{}', 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
     track(dir, 'node_modules/.bin/tool');
     const { before, after } = hashAfter(dir, 'node_modules/.bin/tool');
     assert.notEqual(after.hash, before.hash, run);
   }
-  const linkedBin = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith('npx -c tool'), 'package.json': '{}', 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' });
+  const linkedBin = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: 'npx -c tool' }), 'package.json': '{}', 'packages/t/bin.js': '#!/usr/bin/env node\n' }, { 'node_modules/.bin/tool': '../../packages/t/bin.js' });
   const viaCall = hashAfter(linkedBin, 'packages/t/bin.js');
   assert.notEqual(viaCall.after.hash, viaCall.before.hash, 'npx -c of a workspace bin');
   // An empty PATH entry is the current folder, wherever it is.
@@ -351,7 +322,7 @@ test('Codex review 3: a committed file by a bare name, a link in a linked packag
   assert.match(digestInJs('node a.cjs', entry).problem ?? '', /is a link/);
   // However npm reads --call.
   for (const run of ['npx --call=tool', 'npm exec --call=tool', 'npx --cal=tool', 'npx -c=tool']) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), 'package.json': '{}', 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), 'package.json': '{}', 'node_modules/.bin/tool': '#!/bin/sh\necho\n' });
     track(dir, 'node_modules/.bin/tool');
     const { before, after } = hashAfter(dir, 'node_modules/.bin/tool');
     assert.notEqual(after.hash, before.hash, run);
@@ -373,7 +344,7 @@ test('narrowed, by Alex\'s decision: a package npm installed stays out of the ha
     ['npm run x', { 'package.json': JSON.stringify({ scripts: { x: 'zod' } }) }],
     ['npx zod', { 'package.json': '{}' }],
   ] as [string, Record<string, string>][]) {
-    const dir = repo({ ...IGNORE_NM, '.threadbear/patches/t.ts': patchWith(run), 'node_modules/zod/index.js': 'x', 'node_modules/.bin/zod': '#!/bin/sh\n', ...extra });
+    const dir = repo({ ...IGNORE_NM, [WT_JSON]: WORKTREE({ check: run }), 'node_modules/zod/index.js': 'x', 'node_modules/.bin/zod': '#!/bin/sh\n', ...extra });
     const { before, after } = hashAfter(dir, 'node_modules/zod/index.js');
     assert.equal(after.hash, before.hash, run);
     assert.equal(hashAfter(dir, 'node_modules/.bin/zod').after.hash, before.hash, run);
@@ -474,7 +445,7 @@ test('Daybreak 254: a package.json one byte over the cap beside a scanned helper
   fs.writeFileSync(pkg, padded({ type: 'module' }, MAX_PACKAGE_JSON_BYTES + 1));
   const reads = new SpyReads();
   const scan = scriptScan(SLOPPY, helper, reads);
-  assert.match(scan.problem ?? '', /over 1024 KB, more than patch trust reads to tell whether it's a module/);
+  assert.match(scan.problem ?? '', /over 1024 KB, more than Threadbear reads to tell whether it's a module/);
   assert.deepEqual(reads.smalls, [pkg]);
   assert.equal(reads.bytes.has(pkg), false, 'not read');
   // Through a hook, the folder can't be trusted.
@@ -791,17 +762,17 @@ test('schedule check: approval lives in the runner\'s store, under the folder a 
   // Another runner process, a handover's, reads it.
   assert.equal(new PatchTrust({ file }).checkApproved('./check.sh', dir).approved, true);
   assert.equal(new PatchTrust({ file }).checkApproved('./check.sh', worktree).approved, true);
-  // It doesn't count as the folder's patches having been trusted.
+  // In the same form as every yes to a folder's Claude Code settings.
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 3);
 });
 
-test('schedule check: approving one doesn\'t make a folder\'s first patch read as changed, and the patch list can\'t approve one', async () => {
-  const dir = repo({ '.threadbear/patches/t.ts': patchWith('echo hi'), 'check.sh': '#!/bin/sh\n' });
+test('schedule check: approving one is no yes to the folder\'s worktree setup, and a setup\'s card can\'t approve one', async () => {
+  const dir = repo({ [WT_JSON]: WORKTREE({}), 'check.sh': '#!/bin/sh\n' });
   const trust = new PatchTrust();
   trust.approveCheck('./check.sh', dir);
-  const verdict = await trust.check(patchFile(dir), 1);
+  const verdict = await trust.check(wtJson(dir));
   assert.equal(!verdict.trusted && verdict.reason, 'new');
-  assert.equal(trust.trust(patchFile(dir), 'check:abc'), false);
+  assert.equal(trust.trust(wtJson(dir), 'check:abc'), false);
 });
 
 test('schedule check: Threadbear\'s own checkout binds only the command', () => {

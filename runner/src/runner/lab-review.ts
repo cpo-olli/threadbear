@@ -106,6 +106,8 @@ export const labReviewPart = {
     // in a throwaway copy, and nobody's change.
     if (rec.reviewOf || rec.councilOf || rec.archivedAt || this.hasPendingReview(rec)) return undefined;
     if (!this.cfg.labReview) return undefined;
+    // Its reviewer would work in the same folder, which only its own thread can in a Sprite.
+    if (this.sprites?.holds(rec.cwd)) return undefined;
     if ((rec.labReviews ?? 0) >= LAB_REVIEW_ROUNDS) return undefined;
     const change = this.turnChange(st, turnId, upTo);
     const fixing = Boolean(rec.labReview && fixedSinceLastRound(rec.labReview));

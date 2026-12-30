@@ -215,6 +215,10 @@ test('tb status text', () => {
   assert.equal(duration(3 * 86_400_000 + 3_600_000), '3d 1h');
   // The other computers' lines (archive-access.ts) go under thread search's.
   const base = { version: '1', pid: 1, startedAt: '2026-10-26T09:55:00.000Z', home: '/h', logFile: '/l', liveClis: 0, running: [], background: [], archiveSearch: { state: 'starting' as const } };
+  // Pictures waiting for room in Convex, here and on another computer (issue #205).
+  const MB = 1024 * 1024;
+  const waits = formatStatus({ sync: { state: 'ok', storageFull: { held: 149 * MB, limit: 150 * MB }, othersFull: [{ runnerId: 'm', name: 'mini', held: 700 * MB, limit: 700 * MB }] }, running: [], home: '/h', version: 'v', pid: 1, startedAt: new Date(now).toISOString(), liveClis: 0 } as unknown as RunnerStatus, [], now);
+  assert.match(waits, /\nNew pictures from this computer aren't reaching.*150 MB.*\nNew pictures from mini aren't reaching.*700 MB.*tb runner pictures 1G here/);
   assert.match(formatStatus(base as unknown as RunnerStatus, [], now, undefined, ["Other computers' threads in search:", '  bruce']), /Thread search: starting\.\nOther computers' threads in search:\n {2}bruce\n/);
 });
 

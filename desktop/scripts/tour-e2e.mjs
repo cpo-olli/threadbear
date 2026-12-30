@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // The GPUI app's first-run tour, end to end, against a real runner: a dev
 // runner on a throwaway data folder (runner/scripts/dev-runner.sh) and a
-// scripted GPUI app on it (desktop/scripts/dev-app.sh --home). The same plays
-// as the Swift app's app/Tools/tour-e2e.mjs: the mock runner fakes patches,
-// samples and trust, so tours that passed on it were broken on a real install
-// (Roll a die waiting as "1 patch to trust" on Tinker Desk, 30 Oct). This
-// plays every step as someone would, checks what each card lights up and what
-// the step changed, and saves a dark shot of each.
+// scripted GPUI app on it (desktop/scripts/dev-app.sh --home). The mock runner
+// fakes samples and trust, so tours that passed on it were broken on a real
+// install (30 Oct). This plays every step as someone would, checks what each
+// card lights up and what the step changed, and saves a dark shot of each.
 //
 //   node desktop/scripts/tour-e2e.mjs [--shots DIR] [--keep] [--no-build]
 //
@@ -108,7 +106,7 @@ async function main() {
   // The first-run tour (no Skip), as a new Mac gets it.
   let t = parseTour(run({ cmd: 'tour', do: 'start' }));
   check('starts on Welcome', t.title === 'Welcome to Threadbear', t.raw);
-  check('all ten steps with the window as it starts', t.count === 10, t.raw);
+  check('all nine steps with the window as it starts', t.count === 9, t.raw);
   check('the first run has no Skip', dump().tour?.skippable === false);
   shot('welcome');
   const d0 = await until('samples made', () => {
@@ -142,16 +140,12 @@ async function main() {
   t = next('Move a panel');
   check('Move a panel has nothing to do', t.task === undefined, t.raw);
 
-  next('Patches');
-  // The example patch, from the runner itself: trusted, so its button shows
-  // rather than "1 patch to trust".
-  await until('Roll a die is a button on the sample', () => (dump().actions ?? []).find((a) => a.title === 'Roll a die'));
-  t = next('Per project or tool');
-  check('Per project or tool has nothing to press', t.task === undefined, t.raw);
+  t = next('Plugins');
+  check('Plugins lights its button on the bar, and has nothing to press', t.task === undefined && t.lit && t.lit.x < 80, t.raw);
 
   t = next('Your first thread');
   check('Your first thread waits for the send', t.task === 'to do', t.raw);
-  check('the first message is written for them', /Make me a patch for this folder/.test(dump().composer?.text ?? ''), dump().composer?.text);
+  check('the first message is written for them', /Make me a plugin for this folder/.test(dump().composer?.text ?? ''), dump().composer?.text);
   run({ cmd: 'return' });
   t = await until('sending moves on to Finish setting up', () => {
     const s = parseTour(tour());
@@ -204,13 +198,11 @@ async function main() {
   check('an intro only shows the first time', parseTour(tour()).off, tour());
   run({ cmd: 'mode', mode: 'inbox' });
 
-  // Again, from Help: fresh samples, and the patch still trusted.
+  // Again, from Help, on fresh samples.
   t = parseTour(run({ cmd: 'tour', do: 'start', skippable: true }));
   check('Help runs it again', t.title === 'Welcome to Threadbear', t.raw);
   check('the replay can be skipped', dump().tour?.skippable === true);
   await until('fresh samples the second time', () => sampleTitles.every((title) => sampleId(dump(), title)));
-  run({ cmd: 'select', id: sampleId(dump(), 'Fix the flaky login test') });
-  await until('Roll a die is there the second time', () => (dump().actions ?? []).find((a) => a.title === 'Roll a die'));
   // The replay has Skip as well: the buttons still fit (look at the shot).
   for (let i = 0; i < 4; i++) run({ cmd: 'tour', do: 'next' });
   shot('replay-with-skip');

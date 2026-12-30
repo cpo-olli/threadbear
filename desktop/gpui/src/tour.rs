@@ -258,8 +258,7 @@ impl Threadbear {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Samples to try things on, from the runner, in the Welcome folder
-        // with its example patch (trusted, so Roll a die shows without asking).
+        // Samples to try things on, from the runner, in the Welcome folder.
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = crate::call(

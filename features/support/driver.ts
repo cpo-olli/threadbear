@@ -76,12 +76,18 @@ export type Thread = {
   group?: { words: string; open: boolean; needsYou: number; working: number; finished: number; dot: boolean; threads: (Thread & { line?: string; question?: boolean })[] } | null;
 };
 
+/** What a plugin's section of the thread list has (GPUI only). `goes`: the page's host, or `thread:<id>`. */
+type PluginRows = {
+  key: string; more: number; warning: string | null; refreshing: boolean;
+  rows: { title: string; detail: string | null; trailing: string | null; tone: string | null; goes: string; tip: string }[];
+};
+
 export type Dump = {
   connection: string;
   selection?: Thread | null;
   sidebar: {
     mode: string;
-    sections: { name: string; collapsed?: boolean; count?: number | null; shown?: number | null; threads: Thread[]; tasks?: { id: string; number: number; title: string }[] }[];
+    sections: { name: string; collapsed?: boolean; count?: number | null; shown?: number | null; threads: Thread[]; tasks?: { id: string; number: number; title: string }[]; plugin?: PluginRows | null }[];
     snoozed: number;
     archived: number;
     /** The Inbox's sort: "needsYou", "newest" or "oldest". */
@@ -100,6 +106,8 @@ export type Dump = {
     stickySection?: string | null;
     /** Vertical scroll offset of the Threads sidebar list in points (GPUI only). */
     scrollTop?: number;
+    /** Whether a section is folding, or a row still on its way to its place (GPUI only). */
+    moving?: boolean;
   };
   /** The line under the bar when the thread can't go on where it is (LimitBanner). */
   limit?: { text: string; button?: string | null; carryOn?: string | null } | null;

@@ -24,7 +24,7 @@ All are optional, and `{}` is enough for a worktree per thread.
 
 - `setup` runs in the new worktree before the first turn. One script in the
   repo and plain words, as it runs by itself (docs/protocol/trust.md,
-  "Trusting a repo's patches").
+  "Trusting a repo's worktree setup").
 - `check` is run by `tb land` before main moves; a failure stops it. A branch that
   names none, when main does, lands through main's.
 - `teardown` runs in the worktree's root when the thread is archived or
@@ -34,18 +34,15 @@ All are optional, and `{}` is enough for a worktree per thread.
 
 It's data, at most 64 KB, and a name it doesn't know is ignored. Nothing in it
 counts until you trust it, once for the repo: the button above the message box
-says "Setup script to trust". A yes to the repo's patches doesn't cover it.
-Threadbear's own checkout never asks.
+says "Setup script to trust". Threadbear's own checkout never asks.
 
-A patch (docs/protocol/patches.md, "Patches") can say the same in its
-`worktree`, for a runner from before the file (23 Dec 2026), and does until
-patches go. The nearest folder up from the thread's wins, and in one folder
-the file comes before a patch. Home's `~/.threadbear/` never counts: worktrees
-are the repo's choice. The repo is the git toplevel of that folder, and its
-main checkout is the one with `main` checked out. Below, "the patch" is
-whichever of the two it was.
+The nearest folder up from the thread's wins. One in the home folder never
+counts: worktrees are the repo's choice. The repo is the git toplevel of that
+folder, and its main checkout is the one with `main` checked out. Until 29 Dec
+2026 a patch file could say the same in a `worktree` block; nothing reads those
+now.
 
-`setup`, `check`, turn hooks and the runner's own update builds run at
+`setup`, `check`, plugins' checks and the runner's own update builds run at
 runner.json's `jobPriority`: `low` by default (`nice -n 10`), `background`
 (macOS's `taskpolicy -b`, which Mike's runners use) or `normal`
 (`runner/src/background.ts`). Action buttons you press run as normal.
@@ -57,7 +54,7 @@ A new thread in an opted-in repo gets a worktree on a branch of its own,
 `keep` it's a reused slot, `<repo>-threads/slot-<n>`; without, a new folder
 `<repo>-threads/<id8>`. The thread's folder is the same subfolder of it as
 the one asked for. `setup` runs in its root before the first turn, from the
-worktree's own copy of the patch and only when that copy is trusted; a
+worktree's own copy of worktree.json and only when that copy is trusted; a
 failure is shown and the turn starts anyway. If the worktree can't be made,
 the thread starts in the main checkout and says why. `threads.create` takes
 `worktree: false` to skip all this. The agent is told its worktree's path and
@@ -125,7 +122,7 @@ What it does:
    holder moves main, and only to a commit its check passed. The lock goes
    when the command exits, even on a crash. Separate repos never block one
    another. While it waits it's in the queue (below, "Landing together").
-4. Runs the patch's `check` on the rebased branch (below, "Where checks
+4. Runs worktree.json's `check` on the rebased branch (below, "Where checks
    run"). A landing that changes no file skips it. Changing the branch, or
    leaving changed or untracked files, while the check runs stops it.
 5. Fast-forwards main in the main checkout. The main checkout has to be on
@@ -197,11 +194,11 @@ History: "Landing", step 2.
 A thread below Full access doesn't move main or run a repo's check without
 the user's say-so, and a sandboxed shell can't run the check anyway. There
 `tb land` runs a read-only preflight (clean tree, trailers, a conflict
-preview, no `.threadbear/` patch changes) and asks the runner to land that
+preview, no `.threadbear/` changes) and asks the runner to land that
 exact commit. Run it in the foreground so the turn stays open while the
 approval card waits. The card names the branch, commit, changed files and
 the main checkout's check command, and says if the branch changes that
-check or its setup. A branch that changes `.threadbear/` patch files is
+check or its setup. A branch that changes files in a `.threadbear/` folder is
 refused: review it and click Land, or switch to Full access. Once allowed,
 the runner checks the commit and main haven't moved, then lands it alone,
 running the check in a fresh clone the agent can't write to.
@@ -273,7 +270,8 @@ taken and does nothing. `tb red-watch --quiet`, run every 10 minutes by a
 schedule's check on Mike's Mac (`runner/src/red-watch.ts`), starts one fix
 thread per red stretch and sends it each newer failure and the news when it
 passes. A run cancelled because a job hit its `timeout-minutes` counts as
-red; one cancelled for a newer push doesn't. To watch a copy of your own,
+red; one cancelled for a newer push doesn't. While a failed run is run again it
+stays red until that run, or a newer one, passes. To watch a copy of your own,
 make a schedule that runs `tb red-watch --quiet` as its check every 10
 minutes in the repo's folder.
 
@@ -439,9 +437,9 @@ History: "Where a landing's time goes".
 
 ## Cleaning up
 
-When a thread with a worktree is archived or deleted, the patch's
+When a thread with a worktree is archived or deleted, worktree.json's
 `teardown` runs first, once per archive, from the worktree's own trusted
-copy of the patch. A failure is shown and never stops the cleanup, and a
+copy of it. A failure is shown and never stops the cleanup, and a
 teardown should be safe to run twice. Then:
 
 - If the branch is on main (by id, by patch, or merging it would change no
@@ -450,7 +448,7 @@ teardown should be safe to run twice. Then:
 - Otherwise both stay, with a note saying how to land or drop them. A daily
   sweep tries again, and two days after archiving a cleanup thread looks at
   what's left and asks only about real unlanded work.
-- The cleanup waits for the thread's turn-end hooks, and only touches the
+- The cleanup waits for its plugins' checks after a turn, and only touches the
   folder while it's still a checkout of the thread's own branch, never
   through a link.
 
@@ -459,7 +457,7 @@ History: "Cleaning up", 7 and 9 Nov.
 
 ## Reusing worktrees
 
-A patch's `keep` lists build caches a worktree keeps, so a reused one builds
+worktree.json's `keep` lists build caches a worktree keeps, so a reused one builds
 warm.
 
 - With `keep`, worktrees are `<repo>-threads/slot-<n>`. A landed one is
@@ -593,5 +591,5 @@ History: "A hand move of main is refused", 10 and 11 Dec.
 - Moving a thread with a worktree to another folder (allowed, the worktree
   just stays where it is until the thread is archived).
 - Showing the branch in the app beyond the summary field.
-- Projects (docs/archive/projects-design.md): when patches load from project
-  folders, `worktree` still only counts from the thread's own folder chain.
+- Projects (docs/archive/projects-design.md): a project folder's worktree.json
+  doesn't count, only one in the thread's own folder chain.

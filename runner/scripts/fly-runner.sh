@@ -50,6 +50,15 @@ const save = (file, text) => {
 JS
 unset RUNNER_BOOT_TOKEN
 release="/data/release-$RUNNER_COMMIT"
+# After an update (convex/cloudFly.ts putOnRelease) only this release and the
+# one to go back to stay. Each is renamed first, so one part deleted when the
+# machine stops is never taken for a release. Behind the start, as it's slow.
+if [[ -n "${RUNNER_PREVIOUS:-}" ]]; then
+  for old in /data/release-*; do
+    [[ ! -d "$old" || "$old" == "$release" || "$old" == "/data/release-$RUNNER_PREVIOUS" ]] || mv -- "$old" "/data/install.old-${old##*/}" || true
+  done
+  (rm -rf -- /data/install.old-* >/dev/null 2>&1 &)
+fi
 # A runner without a CLI can still say so in the app, and the next boot tries
 # again, so a download that fails doesn't stop it.
 export PATH="$HOME/.local/bin:$PATH"

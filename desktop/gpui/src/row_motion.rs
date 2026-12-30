@@ -68,6 +68,12 @@ impl RowMotion {
             .rows_drawn(rows, quiet, reduce, Instant::now());
     }
 
+    /// Whether any row is still on its way to its place.
+    #[cfg(feature = "automation")]
+    pub(crate) fn moving(&self) -> bool {
+        self.glides.borrow().moving(Instant::now())
+    }
+
     /// Where a keyed row or heading was laid out last frame, from the list's top.
     pub(crate) fn placed(&self, key: &str) -> Option<(f32, f32)> {
         self.placed.borrow().get(key).copied()

@@ -123,9 +123,9 @@ test('guide wording keeps the cached instruction link, but a missing guide or a 
     "  if (!exists(file)) return '';",
     '  return `Read ${file}`;',
     '}',
-    'export function patchesLine(guide = guidePath(), exists: (p: string) => boolean = fs.existsSync): string {',
-    "  const protocol = path.join(path.dirname(guide), 'protocol', 'patches.md');",
-    '  return protocol;',
+    'export function pluginsLine(guide = guidePath(), exists: (p: string) => boolean = fs.existsSync): string {',
+    "  const how = path.join(path.dirname(guide), 'writing-plugins.md');",
+    '  return how;',
     '}',
   ].join('\n');
   put(mcp, instructions);

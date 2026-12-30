@@ -1,0 +1,190 @@
+{
+  "release": "2026-12-29",
+  "highlights": [
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Search shows what was said",
+      "text": "On the website and Android, threads found by a message now have a section of their own, Inside threads, with the line that matched. Open one and it goes straight to that message.",
+      "media": {
+        "type": "clip",
+        "src": "search-inside.mp4",
+        "alt": "Searching the website for walnut lists lines from four threads. Clicking one opens the thread with that message highlighted.",
+        "poster": "search-inside.webp",
+        "width": 2240,
+        "height": 1320
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "⌘K has tabs",
+      "text": "Threads, pages and everything else each get a tab, and it opens on Threads. Press ← and → to change tab, ↑ and ↓ to move down the list.",
+      "media": {
+        "type": "clip",
+        "src": "cmd-k-tabs.mp4",
+        "alt": "The ⌘K box opens on Threads, then the → key moves through Panels, Live pages and Projects. Typing set shows how many results each tab has.",
+        "poster": "cmd-k-tabs.webp",
+        "width": 1240,
+        "height": 1180
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "See what a background job is doing",
+      "text": "When an agent leaves a job running, its row in your thread list says if the job is working, waiting in line or has gone quiet, and for how long. It used to just say 1 job.",
+      "media": {
+        "type": "clip",
+        "src": "job-status.mp4",
+        "alt": "A thread’s row changes from In line to Working, then to Gone quiet 34m.",
+        "poster": "job-status.webp",
+        "width": 700,
+        "height": 420
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Hide the left bar until you need it",
+      "text": "Turn on Hide the left bar until hover in Settings > Appearance. Move the pointer to the left edge of the window and it slides back out.",
+      "credit": "Andres Gutierrez",
+      "media": {
+        "type": "clip",
+        "src": "hide-left-bar.mp4",
+        "alt": "With the left bar hidden, the pointer goes to the window’s left edge and the bar slides out over the thread list, then goes away again.",
+        "poster": "hide-left-bar.webp",
+        "width": 1500,
+        "height": 1000
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Share a thread without its pictures",
+      "text": "Turn off Include pictures in a thread’s Share menu. The page says Private picture where each one was, and the link’s preview has none.",
+      "credit": "Wayne Sutton",
+      "media": {
+        "type": "clip",
+        "src": "share-pictures.mp4",
+        "alt": "In a shared thread’s Share menu, Include pictures is switched off.",
+        "poster": "share-pictures.webp",
+        "width": 1058,
+        "height": 626
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Get a new title for a thread",
+      "text": "Right-click a thread and choose Regenerate title when the old one no longer fits. It works for threads on the computer you’re using.",
+      "credit": "Andres Gutierrez",
+      "media": {
+        "type": "clip",
+        "src": "new-title.mp4",
+        "alt": "Regenerate title is picked in the menu of a thread called Morning brief, and its name changes to Plan the morning.",
+        "poster": "new-title.webp",
+        "width": 1000,
+        "height": 720
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Zoom in on a page you’re reviewing",
+      "text": "Pinch or ⌘-scroll a page an agent made for you to compare, then drag to move around it. Double-click to go back.",
+      "credit": "Andres Gutierrez",
+      "media": {
+        "type": "clip",
+        "src": "zoom-page.mp4",
+        "alt": "A page of three walks in a review is zoomed in on, moved around and zoomed back out.",
+        "poster": "zoom-page.webp",
+        "width": 1150,
+        "height": 740
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "See a year of usage, or all of it",
+      "text": "The Usage chart’s menu now has 365 days and All time. Threadbear used to throw away token counts after 92 days, and now it keeps them.",
+      "credit": "Aaron Kalayci",
+      "media": {
+        "type": "clip",
+        "src": "usage-year.mp4",
+        "alt": "The Usage chart changes from 90 days to 365 days, then to All time.",
+        "poster": "usage-year.webp",
+        "width": 680,
+        "height": 720
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "A terminal in your project’s folder",
+      "text": "Open the Terminal on a project’s page and it starts in that project’s folder, and stays open while you look at other pages. It used to start in your home folder.",
+      "credit": "Wayne Sutton",
+      "media": {
+        "type": "clip",
+        "src": "project-terminal.mp4",
+        "alt": "The Terminal under a project’s page is in the project’s folder, and ls lists its files.",
+        "poster": "project-terminal.webp",
+        "width": 1490,
+        "height": 960
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Open folders on your other computers",
+      "text": "Click a folder or file an agent mentions that isn’t on this computer, and Threadbear looks for it on your others and shows you the folder it’s in.",
+      "media": {
+        "type": "clip",
+        "src": "other-computer.mp4",
+        "alt": "Clicking a folder’s path in a reply opens that folder, on mac-mini, beside the thread.",
+        "poster": "other-computer.webp",
+        "width": 1780,
+        "height": 800
+      }
+    }
+  ],
+  "added": [],
+  "changed": [
+    {
+      "text": "If your disk fills up, Threadbear warns you and keeps saving what your agents say in space it set aside.",
+      "credit": "Andres Gutierrez"
+    },
+    "Threadbear uses less of your Convex allowance when a schedule’s check finds nothing to do."
+  ],
+  "fixed": [
+    "Clicking a link in a Live page now shows you the address and opens it in your browser. Before, nothing happened.",
+    {
+      "text": "Answers you’ve typed but not sent are kept when an agent asks again or moves on to other questions.",
+      "credit": "UomoMacchina"
+    },
+    "A disk error can no longer wipe a thread’s history on that computer.",
+    "Below Full access, the card asking you to land an agent’s work now always matches the code that lands.",
+    "Phone notifications no longer stop when the service that sends them has a fault.",
+    "A web page asking for a passkey in a panel no longer closes the app.",
+    {
+      "text": "Pictures open straight away again after a long day of looking at them.",
+      "credit": "Andres Gutierrez"
+    },
+    {
+      "text": "When an agent opened the Mac app, your own clicks could be refused, like approving a memory rule. They count as yours now.",
+      "credit": "Skye Vasquez"
+    },
+    "The Mac app no longer waits for hours to update after a drag that had already ended.",
+    "On Android, something you change with a poor connection no longer happens twice, or goes through after it said it failed.",
+    "On Android, a thread stays still while you’re scrolling it.",
+    {
+      "text": "A busy computer no longer drops a good connection to Convex.",
+      "credit": "Ben Whitney"
+    },
+    {
+      "text": "Approving an update from the terminal no longer fails when your Mac is busy.",
+      "credit": "Seth Raphael"
+    },
+    "In a narrow window, you can still reach the answers and menus of a review."
+  ]
+}

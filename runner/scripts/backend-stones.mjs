@@ -92,6 +92,43 @@ export function rearmCursor(stdout) {
   throw new Error(`it answered something other than a cursor: ${out.slice(-200)}`);
 }
 
+export const REARM_TRIES = 6;
+export const REARM_GROW = 20;
+/**
+ * Runs machines:rearmFailed page by page to the last. `run(args)` is its
+ * `convex run`. A page that fails is tried again after `wait()`, a fifth the
+ * size each time, and pages stay at the size that got through,
+ * trying up to 100 again every REARM_GROW pages: a run gets about a second, and
+ * a self-hosted backend still busy from the deploy went past it with 500, which
+ * failed the whole update after its functions were out (David Clark, 27 Dec
+ * 2026). A page run twice is harmless: a timer already rearmed is skipped.
+ */
+export function rearmAll(run, { wait, describe }) {
+  let cursor = null;
+  let numItems = 500;
+  for (let page = 0, misses = 0, good = 0; ; ) {
+    const r = run({ cursor, numItems });
+    if (r.status !== 0) {
+      if (++misses >= REARM_TRIES) throw new Error(`Couldn't deliver again the timers that failed while a machine was off, in ${misses} tries: ${describe(r)}`);
+      good = 0;
+      numItems = Math.max(1, Math.floor(numItems / 5));
+      wait();
+      continue;
+    }
+    misses = 0;
+    if (++good % REARM_GROW === 0) numItems = Math.max(numItems, 100);
+    let next;
+    try {
+      next = rearmCursor(r.stdout);
+    } catch (e) {
+      throw new Error(`Delivering again the timers that failed: ${e.message}`);
+    }
+    if (next === null) return;
+    if (++page > 20_000) throw new Error('Delivering again the timers that failed was still going after 20,000 pages.');
+    cursor = next;
+  }
+}
+
 /** The answer `npx convex run` printed: its last line of JSON, or the whole of it. */
 export function lastJson(text) {
   const lines = String(text).trim().split('\n').reverse();

@@ -84,18 +84,20 @@ export async function threadShown(ctx: QueryCtx | MutationCtx, threadId: string,
   return its === 'no' ? null : { threadId, title: t.title, throughSeq: mark.throughSeq, runnerId: t.runnerId, sharing: its, mark };
 }
 
-// Whether a runner shares its archive: by its own word, and the owner's too
-// for one on a key of its own; or it has said nothing yet.
+// Whether a runner shares its archive, by its own word; or it has said nothing
+// yet. One on a key of its own only while its text is taken (archiveFiles.ts
+// allowArchive), and only once it has said so since its key was made: its word
+// goes with a key, and it looks through all it sent before it gives another
+// (runner/src/archive-share.ts ShareNote.said).
 export type Sharing = 'yes' | 'no' | 'unsaid';
 export async function sharingOf(ctx: QueryCtx | MutationCtx, runnerId: string): Promise<Sharing> {
   const report = await archiveReport(ctx, runnerId);
   if (report?.off) return 'no';
-  if ((await ownKeyed(ctx, runnerId)) && (await archiveUsageRow(ctx, runnerId))?.allowed !== true) return 'no';
+  if ((await ownKeyed(ctx, runnerId)) && (!report || (await archiveUsageRow(ctx, runnerId))?.allowed !== true)) return 'no';
   return report ? 'yes' : 'unsaid';
 }
 
-// Whether the runner has a key of its own or ever had: revoking one takes the owner's leave with it, so it shares no more
-// than before.
+// Whether the runner has a key of its own or ever had: revoking one ends `allowed`, so it shares no more than before.
 async function ownKeyed(ctx: QueryCtx | MutationCtx, runnerId: string): Promise<boolean> {
   return (await ctx.db.query('runnerKeys').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).first()) !== null;
 }

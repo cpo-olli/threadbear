@@ -15,20 +15,21 @@ const convex: Panel = { id: 'convex.dashboard', title: 'Convex', kind: 'url', ur
 const sim: Panel = { id: 'xcode.simulator', title: 'Simulator', kind: 'image', patch: 'xcode' };
 
 test('a panel is named by its id or title in any case; the built-in ones by name', () => {
-  const has = { panels: [convex, sim], hasPatches: true };
+  const has = { panels: [convex, sim], hasSetup: true };
   assert.deepEqual(resolvePanel('highlights', has), { id: 'highlights', title: 'Highlights' });
   assert.deepEqual(resolvePanel(' Usage ', has), { id: 'usage', title: 'Usage' });
   assert.deepEqual(resolvePanel('updates', has), { id: 'updates', title: 'Updates' });
   assert.deepEqual(resolvePanel('Connectors', has), { id: 'connectors', title: 'Connectors' });
   assert.deepEqual(resolvePanel('Browser', has), { id: 'threadbear.browser', title: 'Browser' });
   assert.deepEqual(resolvePanel('threadbear.browser', has), { id: 'threadbear.browser', title: 'Browser' });
-  assert.deepEqual(resolvePanel('Patches', has), { id: 'patches', title: 'Patches' });
+  assert.deepEqual(resolvePanel('setup and hooks', has), { id: 'patches', title: 'Setup and hooks' });
+  assert.deepEqual(resolvePanel('patches', has), { id: 'patches', title: 'Setup and hooks' });
   assert.deepEqual(resolvePanel('convex.dashboard', has), { id: 'convex.dashboard', title: 'Convex' });
   assert.deepEqual(resolvePanel('CONVEX', has), { id: 'convex.dashboard', title: 'Convex' });
   assert.deepEqual(resolvePanel('simulator', has), { id: 'xcode.simulator', title: 'Simulator' });
-  assert.throws(() => resolvePanel('storybook', has), /No panel called storybook\. This thread has highlights, patches, browser, convex\.dashboard \(Convex\), xcode\.simulator \(Simulator\), usage, updates and connectors\./);
-  // Patches is only a panel when the thread has patches.
-  assert.throws(() => resolvePanel('patches', { panels: [], hasPatches: false }), /This thread has highlights, browser, usage, updates and connectors\./);
+  assert.throws(() => resolvePanel('storybook', has), /No panel called storybook\. This thread has highlights, setup and hooks, browser, convex\.dashboard \(Convex\), xcode\.simulator \(Simulator\), usage, updates and connectors\./);
+  // Setup and hooks is only a panel when the thread has something in it.
+  assert.throws(() => resolvePanel('patches', { panels: [], hasSetup: false }), /This thread has highlights, browser, usage, updates and connectors\./);
   assert.throws(() => resolvePanel('  ', has), /Name a panel/);
 });
 

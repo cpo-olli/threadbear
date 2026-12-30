@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrUrl, parseGithubRepoUrl, listRepoPrs, fetchPr, fetchPrFiles, prAct, splitPatch, prStates, prStatus, forgetStates } from '../../src/github-pr.ts';
+import { parsePrUrl, parseGithubRepoUrl, listRepoPrs, fetchPr, fetchPrFiles, prAct, splitPatch, prStates, prStatus, forgetStates, titleText } from '../../src/github-pr.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,6 +272,44 @@ test('prStates asks once per repo and keeps the answer a while', async () => {
   assert.equal(calls.length, 2);
   await prStates(urls.slice(0, 2), gh, 1000);
   assert.equal(calls.length, 2, 'cached');
+});
+
+test('prStates reads a PR older than the list once, and a repo it can\'t read stays quiet', async () => {
+  const calls: string[][] = [];
+  const latest = Array.from({ length: 300 }, (_, i) => ({ number: 1000 + i, state: 'MERGED', isDraft: false, title: `Change ${i}` }));
+  const gh = fakeGh(calls, {
+    'pr list -R acme/big': { ok: true, stdout: JSON.stringify(latest) },
+    'pr list -R acme/small': { ok: true, stdout: JSON.stringify(latest.slice(0, 2)) },
+    'pr list -R secret/x': { ok: false, stdout: '', stderr: 'Could not resolve to a Repository' },
+    'api graphql': { ok: false, stdout: JSON.stringify({ data: { p0: { pullRequest: { title: 'Uploads resume after a crash', state: 'MERGED' } }, p1: { pullRequest: null } } }) },
+  });
+  const old = 'https://github.com/acme/big/pull/84';
+  const urls = [old, 'https://github.com/acme/big/pull/85', 'https://github.com/acme/small/pull/84', 'https://github.com/secret/x/pull/1', 'https://github.com/-R/x/pull/1', 'https://github.com.evil.example/acme/app/pull/1'];
+  assert.deepEqual(await prStates(urls, gh, 1000), { states: { [old]: 'merged' }, titles: { [old]: 'Uploads resume after a crash' } });
+  const reads = () => calls.filter((c) => c[0] === 'api');
+  assert.equal(reads().length, 1, 'both older PRs in one call');
+  assert.match(reads()[0].at(-1)!, /number:84\).*number:85\)/);
+  assert.doesNotMatch(reads()[0].at(-1)!, /small|secret/, 'a short list is every PR, and a repo it can\'t read has none');
+  await prStates(urls, gh, 30_000);
+  assert.equal(calls.length, 4, 'found or not, asked once a minute at most');
+
+  const signedOut = fakeGh([], { 'pr list': { ok: false, stdout: '', stderr: 'gh: To get started, run: gh auth login' } });
+  assert.deepEqual(await prStates(['https://github.com/acme/quiet/pull/1'], signedOut, 1000), { states: {}, titles: {} });
+  const offline = fakeGh([], { 'pr list': { ok: true, stdout: JSON.stringify(latest) }, 'api graphql': { ok: false, stdout: '', stderr: 'error connecting to api.github.com' } });
+  assert.deepEqual(await prStates(['https://github.com/acme/dropped/pull/1'], offline, 1000), { states: {}, titles: {} });
+});
+
+test('a PR title is one plain line with nothing hidden in it', () => {
+  assert.equal(titleText('  Uploads resume\nafter\ta crash\u2028 '), 'Uploads resume after a crash');
+  assert.equal(titleText('Fix \u202egnp.exe\u202c and\u200b \u2066this\u2069\u0007'), 'Fix gnp.exe and this');
+  assert.equal(titleText('**Bold** <b>[link](https://example.com)</b>'), '**Bold** <b>[link](https://example.com)</b>', 'markup is left as the text it is');
+  assert.equal(titleText('Say hi \u{1f469}\u200d\u{1f4bb}'), 'Say hi \u{1f469}\u200d\u{1f4bb}', 'an emoji keeps its joiner');
+  assert.equal(titleText('\u200b\u3164 \u2800'), '', 'nothing to see is no title');
+  assert.equal(titleText(undefined), '');
+  assert.equal(titleText(42), '');
+  const long = titleText('\u{1f43b}'.repeat(400));
+  assert.equal([...long].length, 256);
+  assert.ok(long.endsWith('\u{1f43b}…'), 'cut between letters');
 });
 
 test('prStatus asks for every PR in one GraphQL call and keeps the answers 30 seconds', async () => {

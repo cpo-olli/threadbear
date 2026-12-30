@@ -1,8 +1,8 @@
-# Plugins: the plan that replaces patches
+# Plugins: the plan that replaced patches
 
-Status, 28 Dec 2026 (thread eef61e14): stages 1 and 2 are built and on for Mike
-as an experiment, and stage 3 is nearly done ("Built in stages"). Mike has
-decided that patches go and plugins replace them. The rest is a proposal, from
+Status, 29 Dec 2026 (thread eef61e14): plugins are standard, and patches are gone
+from the code (stages 1, 2, 3 and 5 in "Built in stages"). Stage 4, the directory,
+is under way. The rest is a proposal, from
 a council of Codex, Grok and Gemini, a look at Mike's own patches, and a read of
 Ghostex's public extension catalogue. Plugins get a page of their own on the left
 bar (Mike's pick, 22 Dec), which can be hidden like any other button there.
@@ -74,6 +74,8 @@ your settings and other plugins may refer to it.
 | `panel` with `url` | A web page beside the thread | No |
 | `panel` with `read` | Rows, a badge and a summary from the plugin's script | Yes, held to its list |
 | `afterTurn` | A command after a turn that changed matching files | Yes, by itself, where the agent has Full access |
+| `section` | A section of its own in the thread list, with rows | Yes, by itself, held to its list, in no project |
+| `panel` with `"scope": "app"` | A panel in no thread, on the right whichever is open | Yes, held to its list: in one project once you've pressed Start in it, or in none |
 
 ```json
 {
@@ -133,7 +135,8 @@ handful of functions Threadbear provides, each checked against the plugin's list
 
 | It asks for | You see | What's enforced |
 | --- | --- | --- |
-| `fetch: ["api.example.com"]` | Talks to api.example.com | Exact hosts, https, no redirects elsewhere, nothing on your own network |
+| `fetch: ["api.example.com"]` (built 29 Dec 2026) | Talks to api.example.com | Exact hosts, https, no redirects elsewhere, nothing on your own network |
+| `signIn: { "tracker": { … } }` (built 29 Dec 2026) | Asks for a key of yours, or signs you in in your browser, for the hosts it names | The runner keeps the key and puts it on. The script never has it, and it goes to no other host |
 | `run: { "overview": ["npx","convex","run","--prod","stats:overview"] }` | Runs `npx convex run --prod stats:overview` | The whole command, fixed. The script picks one by name and can't add to it |
 | `files: ["docs/*.md"]` | Reads docs/*.md in this project | Inside the project, never hidden files or keys |
 | `git: true` | Reads this project's history | A few set questions, with the project's own git settings ignored |
@@ -146,13 +149,18 @@ shown, as it would promise something we can't keep.
 
 Rules that make Limited mean something:
 
-- **Commands run by themselves only in projects you've turned the plugin on for.**
-  Even `npm run storybook` runs whatever that project's files say, so a plugin on
-  everywhere must not do it in a repo you've just opened. Anything else is one yes for
-  every project (Mike, 23 Dec 2026: "Do I have to approve it for every single
-  project?"): reading git runs nothing of the repo's, a button is pressed, and a check
+- **On or off, never on for some projects** (Mike, 29 Dec 2026, shown the list of
+  projects one would go on for: "they should just work whenever they can", as in VS
+  Code). What it adds says where it works, and one kept in a repo's own `.threadbear`
+  folder is that repo's. Until then a plugin was turned on for projects, as patches
+  were, and it confused him twice. Don't bring back a list of projects.
+- **Commands run by themselves only in projects where you've pressed its Start.**
+  Even `npm run storybook` runs whatever that project's files say, so a plugin that's
+  on must not do it in a repo you've just opened. One press covers a project and its
+  worktrees. Opening the panel doesn't count, as a panel follows you from thread to
+  thread. Nothing else waits: reading git runs nothing of the repo's, a button is pressed, and a check
   that names its files runs by itself only where an agent with Full access has just changed
-  one, and could have run it anyway (his Lint is on everywhere this way).
+  one, and could have run it anyway.
 - **What it reads and where it talks are shown together:** "Can send what it reads
   to api.example.com".
 - **A prompt button's words are part of the list**, as they tell an agent with your
@@ -211,12 +219,12 @@ worktree's version. A second list of what's allowed per branch wasn't worth it.)
 
 **After-turn checks are Limited** (23 Dec 2026). This plan first had them as Full
 access, each repo script they run approved by its bytes and asked about again when it
-changed, as patches do. But a panel's command already runs by itself approved by its words
+changed, as patches did. But a panel's command already runs by itself approved by its words
 alone, so that was half a wall, and a click for every change to a script is what Mike said
 no to. Instead the thread decides: with Full access the check just runs, as its agent could
 have run it, and in any other thread it waits as a button. Live panels that run commands
 now go by the same rule. (Gemini Neon's second opinion, checked against the code.) It
-leaves one gap patches don't have: a script changed by an agent that asks first, in a
+leaves one gap patches didn't have: a script changed by an agent that asks first, in a
 checkout it shares with a Full access thread, runs after that thread's turn. That thread's
 agent would run it too.
 
@@ -225,10 +233,10 @@ outside its own repo, a repo can have only one, and `tb land` reads it with no r
 running. So it's a setting of the repo's own (`.threadbear/worktree.json`: `setup`,
 `check`, `teardown`, `keep`). Mike passed over a card on the new thread page for it (23 Dec
 2026): almost nobody would see it, and he'd said yes to his already. It's held by the
-trust patches have (`patch-trust.ts`), with one yes of its own per repo, given on the
+trust patches had (`patch-trust.ts`), with one yes of its own per repo, given on the
 button above the message box that patches had. Threadbear's own checkout is trusted
-already, so he's asked nothing. When patches go, that
-trust stays for this file, Claude settings and schedule checks.
+already, so he's asked nothing. That trust is now for this file, Claude settings and
+schedule checks.
 
 ### Working on your own plugin
 
@@ -251,7 +259,6 @@ you accept if it now wants more. We take Chrome's rule.
 
 - a new or wider host, command, file pattern or thread field
 - a button whose message or command changes, or the title on one
-- showing in more projects than before
 - becoming Full access
 - the repo or its owner changing (we keep GitHub's own ids for both)
 
@@ -397,27 +404,25 @@ about four months, some by outside authors, so a directory grows slowly.
    process with `run` and `git`, the list of what it can reach, repo
    suggestions, the Plugins page, asking only when the list grows, Go back, and
    `tb plugin new`, `check` and `preview`. This repo's own Worktrees panel moves
-   over. Behind an experiment, off by default. Not in it: scripts with imports,
-   `fetch` and `files`, a command that runs the plugin's own files, commands on
+   over. Behind an experiment until stage 5. Not in it: scripts with imports,
+   `files`, a command that runs the plugin's own files, commands on
    Windows, and other computers' threads.
 2. **After-turn checks** (built 23 Dec 2026), then **worktree setup** as a repo's own
    setting, not a plugin (above, built 23 Dec 2026). With both, this repo's
    `checks.ts` went on 28 Dec, once every runner of Mike's read the setting.
-3. **Mike's other patches move**, 18 in 15 projects and his two personal ones.
-   An agent can do each. Built-in panels (Convex, Simulator) become ordinary
-   built-in features and stop being "patches" underneath. Under way:
+3. **Mike's other patches move** (done), 18 in 15 projects and his two
+   personal ones, each by an agent:
    - Built for it, 23 Dec 2026: a button that comes and goes (`button.read`), a
      count beside a web page (`panel.url.read`), plugins that follow a thread's
-     projects as patches do, and `replaces`, which takes over a patch's parts one
-     at a time while the plugin is on, so the two never show together and turning
-     it off brings the patch back.
+     projects as patches did, and `replaces`, which took over a patch's parts one at a
+     time while the plugin was on, so the two never showed together (it does nothing now).
    - 11 of Mike's repos have one each, 23 Dec 2026: Walkies, Poddle, Stash It,
      Cannvas, Sammy Cam, Bruce, Dad's shed, Pool, Stocks, Port Geo and the blog.
      Every panel and button gave the same rows as its patch on live data. Turn on
      all is for this: one yes to a list of what each can do, rather than eleven.
    - A pipe or `~` moves into a script in the repo. A script's own code can't be
-     approved that way, only its name, which is why a plugin that runs one is on
-     per project.
+     approved that way, only its name, which is why a plugin that runs one waits
+     for Start in each project.
    - This repo's App Store panel is Mike's alone, so a plugin suggested here would
      be offered to everyone with a copy. His own are suggested from
      `~/.threadbear/plugins.json` instead, each for the project it names (built 23
@@ -464,20 +469,82 @@ about four months, some by outside authors, so a directory grows slowly.
      kept, since names change hands; the three days counted from when the listing
      was merged, not the commit's own date, which its author sets; and each
      version downloaded to a folder of its own, deleted with the plugin.
-5. **Patches go.** First a release that says so in What's new, with a prompt
-   that has an agent convert a patch. The release after it deletes the code.
-   Anyone who hasn't moved sees which files stopped working and that prompt.
+5. **Patches go** (built 29 Dec 2026). In one step, not the two releases first planned: the
+   code that read, trusted and ran patch files is deleted, plugins need no experiment, and the
+   Plugins page lists the folders that still have patches, with a button that has an agent make
+   plugins of them (docs/protocol/plugins.md, "Old patches"). The Convex and Simulator panels
+   are ordinary built-in features. The trust they had lives on only for
+   `.threadbear/worktree.json`, Claude settings and schedule checks (docs/protocol/trust.md).
 
-Later, with no change to the design: row toggles, app-wide pages (a
-contribution with no thread), background checks (a `read` on a timer), and
-panels on the phone and website.
+Later, with no change to the design: row toggles, background checks (a `read` on a timer), and
+panels on the phone and website. App-wide pages came on 29 Dec 2026 ("Panels in no thread").
 
-Mike also wants a plugin to add a section of its own to the thread list, beside
-Inbox and Running (23 Dec 2026). That's a new kind of contribution with no
-thread: read like a panel, listed in the menu that ticks sections on and off. An
-older Threadbear leaves out a kind it doesn't know, so it needs no new API
-number. To settle first: a plugin that runs commands by itself is on per project,
-in that project's folder, and a section has none.
+## Sections in the thread list
+
+Mike asked on 23 Dec 2026 for a plugin to add a section of its own beside Inbox and
+Running, and said yes to building it on 29 Dec 2026, so that an idea like
+[PR #176](https://github.com/mikecann/threadbear/pull/176) ("Review requests" above the
+Inbox) is a plugin and not built in for everyone. It has no switch
+of its own. An older Threadbear leaves out a kind it doesn't know, so it needed no new API
+number. How it works is docs/protocol/plugins.md, "A section in the thread list". What was
+open, and what was settled:
+
+- **Which project does it run in?** None. A plugin that runs commands by itself otherwise waits
+  for Start in each project, because a repo you've just cloned can decide what a command there
+  does (its config, its `package.json`). A section is yours, not a project's, so its commands
+  run in one empty, read-only folder, with git kept from looking above it.
+- **Then where is it on?** In your thread list, when its plugin is. There's no Start: with no
+  project's files near it, the yes you gave as you turned it on, with each command in it, is the
+  whole of it.
+- **Not from a repo's own plugin.** One in a repo's `.threadbear` folder is on only in that repo, and
+  a section would be there whichever thread you're in. So that one part is off, and says why.
+- **Its commands are written inside it**, as `afterTurn.run` and `server.run` are, not in
+  `reach.run`. A plugin can have both a panel and a section, and what you allowed the
+  panel to do in a project isn't what you allowed to run by itself in the background. So they're
+  asked for apart, checked apart at each read, and run in processes of their own. How often is
+  part of what you say yes to.
+- **A command names the program that does the work.** `npx thing` in a project runs the copy that
+  project pinned. In an empty folder it downloads whatever is newest, every few minutes, with
+  nobody looking. Refusing the ways to write that one by one kept missing some (`sh +e -c`,
+  `python3 -mpip`, `xcrun npx`: Codex's and Gemini's reviews, 29 Dec 2026), so nothing that
+  runs what comes after it may start one: no shell, interpreter, package runner or wrapper, nor
+  what a Mac has that can (`taskpolicy`, `vim`, `git` by an alias). That list is a help and not a
+  wall. What holds is that you say yes to the words.
+- **The app asks, the runner never starts one.** Only the app knows whether you can see the
+  list, so a hidden window or a hidden section costs nothing. "Background checks" above
+  would be the other way round, and still isn't built.
+- **Rows aren't threads.** They don't count in the badge, and a thread never moves into one.
+  A row can open a thread, but nothing about the thread changes for it. Hiding threads from the Inbox
+  because a plugin lists them was left out on purpose: a thread that needs you would go missing.
+- **Text in it is a stranger's** (a pull request's title), so no agent is given it.
+
+Not built: the phone and website (a section would have to go through the mirror, sealed), another
+computer's sections, moving or hiding threads, buttons on a row.
+
+## Panels in no thread
+
+Mike asked on 29 Dec 2026 for his YouTube comments panel to be openable from the rail whichever
+thread he's in. `"scope": "app"` on a panel, rather than a kind of its own, as it's a panel in every
+other way. How it works is docs/protocol/plugins.md, "A panel in no thread". What was settled:
+
+- **Whose code does it run?** One project's, or nobody's. His reads a script in one repo, so it's for the
+  project with that file, wherever he is, and waits for that project's Start as any plugin
+  does. One about no project (a server's health) follows a section's rules and has no Start.
+- **Nobody says which project.** The plugin names a file and the runner looks for it, as `where` always
+  has. A worktree isn't one: it would change from day to day, and an agent is usually in it.
+- **Where's the Start?** In the panel, with the project's name, its folder and every command. Otherwise you'd have to find a
+  thread of that project's to press it in, which is what the panel is there to save.
+- **The agents there still count.** With no thread to have an access of its own, it's by every agent in that
+  checkout: while one asks before it runs things, it could have changed the script, so nothing's read by itself.
+- **The runner reads live ones, not the app**, so a count on the rail is right with the panel closed. Only
+  while an app is connected, and once for all of them, where a thread's panel is once per thread.
+- **It's asked for apart.** What a plugin was allowed to do in a thread's panel or a section isn't what it's
+  allowed here, so updating one to have such a panel always waits for a yes.
+- **An agent can show it** (`show_panel`) but that isn't you opening it, and one below Full access can't
+  open one that runs commands.
+
+Not built: the phone, the website and another computer's; a dev server's page with its own Start and Stop
+(`server`); more than one project's at once; finding one in ⌘K.
 
 ## What Mike's patches showed
 

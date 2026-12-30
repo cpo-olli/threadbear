@@ -37,10 +37,16 @@ const MAX_READS = 4;
 const MAX_QUEUED = 200;
 const MAX_GIVEN_CHARS = 2 * 1024 * 1024;
 
-export type EngineHost = (kind: 'run' | 'git', arg: string, signal: AbortSignal) => Promise<unknown>;
-/** `owner`: whose script it is, as what it was allowed goes by (plugin and version). */
-/** `still`: whether it may run yet, asked again when its turn comes. */
-export type EngineRead = { owner: string; script: string; ctx: Record<string, unknown>; host: EngineHost; still?: () => boolean };
+export type EngineAsk = 'run' | 'git' | 'fetch';
+export type EngineHost = (kind: EngineAsk, arg: string, signal: AbortSignal) => Promise<unknown>;
+/**
+ * `owner`: whose script it is, as what it was allowed goes by (plugin and version).
+ * `still`: whether it may run yet, asked again when its turn comes.
+ * `stop`: ends it there and then, with whatever it asked for that's running.
+ * `idleMs`: how long its process waits for another, for one that isn't read
+ * again soon: a minute's wait would keep one that's read every minute for good.
+ */
+export type EngineRead = { owner: string; script: string; ctx: Record<string, unknown>; host: EngineHost; still?: () => boolean; stop?: AbortSignal; idleMs?: number };
 export type EngineAnswer = { value: unknown; logs: string[] };
 export class PluginReadError extends Error {
   logs: string[];
@@ -120,6 +126,7 @@ export class PluginEngine {
         this.place();
       }, ms);
       this.queue.push({ r, by: Date.now() + ms, timer, resolve, reject });
+      r.stop?.addEventListener('abort', () => this.place(), { once: true });
       this.place();
     });
   }
@@ -140,7 +147,7 @@ export class PluginEngine {
   private place(): void {
     for (let i = 0; i < this.queue.length && !this.stopped; ) {
       const { r, by, timer, resolve, reject } = this.queue[i]!;
-      if (r.still && !r.still()) {
+      if (r.stop?.aborted || (r.still && !r.still())) {
         this.queue.splice(i, 1);
         clearTimeout(timer);
         reject(new PluginReadError('it was turned off'));
@@ -188,6 +195,7 @@ class EngineProcess {
   private on?: number;
   private watch?: NodeJS.Timeout;
   private idle?: NodeJS.Timeout;
+  private idleMs = 0;
   private readonly opts: PluginEngineOptions;
   private freed: () => void;
 
@@ -217,7 +225,17 @@ class EngineProcess {
         this.settle(id, new PluginReadError(`took over ${Math.round((this.opts.readMs ?? READ_MS) / 1000)} seconds`));
       }, ms);
       this.idleChars = 0;
+      this.idleMs = r.idleMs ?? this.opts.idleMs ?? IDLE_MS;
       this.jobs.set(id, { host: r.host, resolve, reject, timer, stop: new AbortController(), asks: 0, running: 0, queue: [] });
+      r.stop?.addEventListener(
+        'abort',
+        () => {
+          if (!this.jobs.has(id)) return;
+          this.send({ t: 'drop', id });
+          this.settle(id, new PluginReadError('it was turned off'));
+        },
+        { once: true },
+      );
       try {
         this.start();
         this.send({ t: 'read', id, script: r.script, ctx: r.ctx });
@@ -301,7 +319,7 @@ class EngineProcess {
     if (!this.child) return;
     if (!this.jobs.size) {
       clearTimeout(this.idle);
-      this.idle = setTimeout(() => this.end(''), this.opts.idleMs ?? IDLE_MS);
+      this.idle = setTimeout(() => this.end(''), this.idleMs);
       this.idle.unref();
     }
     this.freed();
@@ -360,7 +378,7 @@ class EngineProcess {
     if (!Number.isSafeInteger(n)) throw new Error('not an ask');
     const got = (ok: boolean, value: string) => this.jobs.has(id) && this.send({ t: 'got', id, n, ok, value });
     if (++job.asks > MAX_ASKS) return void got(false, `asked for over ${MAX_ASKS} things`);
-    if ((m.kind !== 'run' && m.kind !== 'git') || typeof m.arg !== 'string') return void got(false, "that isn't something a plugin can ask for");
+    if ((m.kind !== 'run' && m.kind !== 'git' && m.kind !== 'fetch') || typeof m.arg !== 'string') return void got(false, "that isn't something a plugin can ask for");
     const kind = m.kind;
     const arg = m.arg;
     const go = () => {

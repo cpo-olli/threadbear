@@ -591,7 +591,12 @@ async function waitGone(pgids: number[], ms: number): Promise<void> {
   }
 }
 
+// Group 0 is our own and -1 is everything of yours: never one we started, only
+// a number that was misread.
+const isGroup = (pgid: number) => Number.isInteger(pgid) && pgid > 1;
+
 export function killGroup(pgid: number, signal: NodeJS.Signals): boolean {
+  if (!isGroup(pgid)) return false;
   if (IS_WINDOWS) return killTreeWindows(pgid);
   try {
     process.kill(-pgid, signal);
@@ -614,6 +619,7 @@ export function hasExited(child: { exitCode: number | null; signalCode: NodeJS.S
 }
 
 export function groupAlive(pgid: number): boolean {
+  if (!isGroup(pgid)) return false;
   try {
     process.kill(IS_WINDOWS ? pgid : -pgid, 0);
     return true;

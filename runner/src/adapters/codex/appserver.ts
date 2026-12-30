@@ -307,6 +307,8 @@ export type AppServerOptions = {
   label: string; // the thread id, or "models:codex-main", for log lines
   maxLineBytes?: number;
   timings?: Partial<AppServerTimings>;
+  // What it writes to stderr goes nowhere, in errors or the log: at a sign-in it can have the code or more in it.
+  quiet?: true;
 };
 
 export type ServerRequestHandler = (id: RequestId, method: string, params: unknown) => void;
@@ -464,7 +466,7 @@ export class AppServerProcess {
   }
 
   private stderr(line: string): void {
-    if (!line.trim()) return;
+    if (!line.trim() || this.opts.quiet) return;
     this.stderrTail.push(line);
     if (this.stderrTail.length > 20) this.stderrTail.shift();
     this.opts.log.debug('codex stderr', { threadId: this.label, line: line.slice(0, 500) });

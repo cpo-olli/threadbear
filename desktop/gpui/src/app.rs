@@ -175,7 +175,7 @@ pub struct Threadbear {
     /// popover leaves the closing to the button's click (header.rs).
     pub(crate) share_press_on_button: bool,
     /// ⌘K's box while it's up (open_anything.rs), what it calls Recent,
-    /// and the patch panels showing last time the layout changed.
+    /// and the thread's panels showing last time the layout changed.
     pub(crate) anything: Option<crate::open_anything::OpenAnything>,
     pub(crate) anything_recent: Vec<String>,
     pub(crate) anything_panels_shown: std::collections::HashSet<String>,
@@ -233,6 +233,11 @@ pub struct Threadbear {
     pub(crate) memory_vault: crate::memory_vault::MemoryVaultState,
     /// Bumped on every `plugins.updated` notification so Settings › Plugins refreshes.
     pub(crate) agent_plugins_rev: u64,
+    /// The sections plugins add to the Threads list, and their rows (plugin_sections.rs).
+    pub(crate) plugin_sections: threadbear_core::plugin_sections::PluginSections,
+    /// The panels plugins add that are in no thread, and their rows (app_panels.rs).
+    pub(crate) app_panels: threadbear_core::app_panels::AppPanels,
+    pub(crate) app_panel_views: HashMap<String, Entity<crate::app_panels::AppPanelView>>,
     /// What the Librarian page's picture says when it's poked.
     pub(crate) librarian_pokes: crate::home_page::Pokes,
     /// What the Tasks page's picture says when it's poked.
@@ -324,7 +329,7 @@ pub struct Threadbear {
     pub(crate) slash: crate::slash_palette::SlashState,
     /// The Move sheet, while it's up (move_sheet.rs).
     pub(crate) move_sheet: Option<Entity<crate::move_sheet::MoveSheet>>,
-    /// The pane beside the thread: Highlights, previews, Patches, Files (highlights.rs).
+    /// The pane beside the thread: Highlights, previews, Setup and hooks, Files (highlights.rs).
     pub(crate) side: Entity<SidePane>,
     /// A view per pane section the dock has shown, each drawing its own
     /// section from `side` (side_sections.rs).
@@ -353,6 +358,8 @@ pub struct Threadbear {
     pub(crate) setup: crate::setup_panel::SetupState,
     /// The first launch's setup cards (hello.rs).
     pub(crate) hello: crate::hello::HelloState,
+    /// A Claude login being added from Usage or the setup cards (add_login.rs).
+    pub(crate) adding: crate::add_login::AddLoginState,
     _events: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -652,9 +659,9 @@ impl Threadbear {
         );
         let folded: HashSet<&'static str> = match &settings.saved.collapsed_sections {
             // The section keys are the Swift enum's raw values.
-            Some(saved) => threadbear_core::section_drag::DEFAULT_SECTION_ORDER
-                .into_iter()
-                .filter(|k| saved.iter().any(|s| s == k))
+            Some(saved) => saved
+                .iter()
+                .filter_map(|k| threadbear_core::section_drag::section_key(k))
                 .collect(),
             None => HashSet::from(["hibernating", "archived"]),
         };
@@ -763,6 +770,9 @@ impl Threadbear {
             plugins_page: Default::default(),
             memory_vault: crate::memory_vault::MemoryVaultState::new(),
             agent_plugins_rev: 0,
+            plugin_sections: Default::default(),
+            app_panels: Default::default(),
+            app_panel_views: HashMap::new(),
             librarian_pokes: crate::home_page::Pokes::new(crate::home_page::Art::Librarian),
             tasks_pokes: crate::home_page::Pokes::new(crate::home_page::Art::Tasks),
             usage,
@@ -813,6 +823,7 @@ impl Threadbear {
             tour: crate::tour::TourState::new(),
             setup: Default::default(),
             hello: Default::default(),
+            adding: Default::default(),
             _events: events,
             _subs: vec![
                 appearance,
@@ -1051,11 +1062,19 @@ impl Threadbear {
         // One the thread hasn't got yet is handed back, to show once a
         // summary brings it. Never coming, the runner clears it with Mike's
         // next message.
-        let Some(panel) = self.panel_gate.panel_or_release(&request, &thread) else {
+        let wide = |id: &str| self.app_panels.get(id).is_some();
+        let Some(panel) = self.panel_gate.panel_or_release(&request, &thread, wide) else {
             return;
         };
         if request.reload == Some(true) {
-            crate::web_panels::reload_requested(&thread, &request.panel, cx);
+            match self.app_panels.shows(&request.panel) {
+                threadbear_core::app_panels::Shows::Page(url)
+                    if matches!(panel, RequestedPanel::AppWide(_)) =>
+                {
+                    crate::web_panels::reload_app_page(&request.panel, url, cx)
+                }
+                _ => crate::web_panels::reload_requested(&thread, &request.panel, cx),
+            }
             // A file opened over the panel from its page would still cover
             // what the agent changed.
             let (thread_id, from) = (thread.id.clone(), request.panel.clone());
@@ -1093,6 +1112,8 @@ impl Threadbear {
                     .update(cx, |side, cx| side.choose_section(&thread_id, &section, cx));
                 section
             }
+            // No thread's, so none has it as its choice.
+            RequestedPanel::AppWide(key) => key.clone(),
             RequestedPanel::Usage => shell::USAGE.to_owned(),
             RequestedPanel::Updates => shell::UPDATES.to_owned(),
             // A section of Settings since 11 Dec 2026, not a panel.
@@ -1108,9 +1129,13 @@ impl Threadbear {
         }
         match place {
             RequestedPlace::Usual => match panel {
-                RequestedPanel::Section(_) => self.show_pane(&id, cx),
+                RequestedPanel::Section(_) | RequestedPanel::AppWide(_) => self.show_pane(&id, cx),
                 _ => self.toggle_under_threads(&id, cx),
             },
+            // It stays when the main panel moves on: it was never for that.
+            RequestedPlace::Tab if matches!(panel, RequestedPanel::AppWide(_)) => {
+                self.open_beside_main(&id, cx);
+            }
             // Beside the main panel, for what it shows: it goes when the main
             // panel moves on, unless it's dragged away (thread_panels.rs).
             RequestedPlace::Tab => self.open_main_tab(&id, cx),
@@ -1151,6 +1176,7 @@ impl Threadbear {
                 let connected = matches!(status, Status::Connected { .. });
                 if let Status::Connected { hello, .. } = &status {
                     self.logins = RunnerLogins::from_hello(hello);
+                    self.see_where_logins_go(hello);
                     self.supports_persistent_once = hello["supportsPersistentOnce"] == true;
                     self.remote.experiments = hello["experiments"]
                         .as_array()
@@ -1396,6 +1422,9 @@ impl Threadbear {
                 "plugins.updated" => {
                     self.agent_plugins_rev = self.agent_plugins_rev.wrapping_add(1);
                     self.load_plugins_page(cx);
+                }
+                "plugins.panelsUpdated" => {
+                    self.set_app_panels(threadbear_core::app_panels::AppPanel::decode(&params), cx);
                 }
                 "settings.updated" => {
                     self.runner_settings_state
@@ -2853,13 +2882,15 @@ impl Threadbear {
             "richWindows": crate::rich_boxes::windows_dump(cx),
             // The web panels' pages, and the links that left them (web_panels.rs).
             "webPanels": crate::web_panels::dump(cx),
-            "actions": self.side.read(cx).thread(cx).map(|t| crate::patches::actions_dump(self.side.read(cx), &t)).unwrap_or_else(|| json!([])),
+            "actions": self.side.read(cx).thread(cx).map(|t| crate::panels::actions_dump(self.side.read(cx), &t)).unwrap_or_else(|| json!([])),
             "terminal": crate::terminal::dump(self, cx),
         });
         // The left bar is in its place or out on hover (left_bar.rs).
         dump["leftBarShowing"] = json!(self.left_bar_showing());
         // Whether the archived note is a hibernate's, outside the macro too.
         dump["archivedNoteHibernated"] = json!(self.archived_note.as_ref().map(|n| n.hibernated));
+        // The plugins' panels that are in no thread (app_panels.rs).
+        dump["appPanels"] = self.app_panels_dump(cx);
         // An archived session in the thread's place (archive_search.rs),
         // outside the macro, which is at its recursion limit.
         dump["archivePage"] = self.archive_page_dump(cx);
@@ -3110,6 +3141,7 @@ impl Threadbear {
                 && c.order == self.sidebar.order
                 && c.group == self.sidebar.group
                 && c.section_order == self.sidebar.section_order
+                && c.plugins == self.plugin_sections.changes()
                 && c.wakes == wakes
                 && c.nested == nested
                 && c.from <= now
@@ -3140,7 +3172,7 @@ impl Threadbear {
         let shown = all().filter(|t| query.is_empty() || inbox::matches(t, &query));
         let no_tiers = HashMap::new();
         let tiers = priority.as_ref().map(|i| &*i.tiers).unwrap_or(&no_tiers);
-        let sections = inbox::sections_prioritized(
+        let mut sections = inbox::sections_prioritized(
             shown,
             now,
             self.sidebar.order,
@@ -3148,6 +3180,16 @@ impl Threadbear {
             nesting.as_deref(),
             tiers,
         );
+        // A plugin's are among them with no threads in them: its rows are its
+        // own (plugin_sections.rs), so nothing that counts, walks or picks
+        // threads takes one for one. A search finds threads.
+        if query.is_empty() {
+            sections.extend(self.plugin_sections.on().iter().map(|s| inbox::Section {
+                key: s.key,
+                title: s.title,
+                rows: Vec::new(),
+            }));
+        }
         let mut sections =
             threadbear_core::section_drag::reorder_sections(sections, &self.sidebar.section_order);
         // The Inbox's rows gathered into groups (not while searching: a search
@@ -3207,6 +3249,7 @@ impl Threadbear {
             group: self.sidebar.group,
             groups: Rc::new(groups),
             section_order: self.sidebar.section_order.clone(),
+            plugins: self.plugin_sections.changes(),
             wakes,
             nested,
             from: now,
@@ -3657,6 +3700,8 @@ struct SectionsCache {
     /// The Inbox's groups over its rows, in `sections`.
     groups: Rc<Vec<inbox::GroupSpan>>,
     section_order: Vec<&'static str>,
+    /// `PluginSections::changes` then: which of those are among them.
+    plugins: u64,
     wakes: HashMap<String, inbox::Wake>,
     /// The clock it was worked out at, and when it next needs to be again.
     from: i64,

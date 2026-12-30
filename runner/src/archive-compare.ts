@@ -35,7 +35,7 @@ const nth = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : (['th', 
 // Why Convex's answer hasn't a thread this computer has, its best event `h`.
 async function whyNotThere(o: Compare, id: string, h: { seq: number; ts: number } | undefined): Promise<string> {
   const me = o.cloud.computers.find((c) => c.runnerId === o.runnerId);
-  if (me?.off) return "not in Convex: thread search is off or not allowed there for this computer";
+  if (me?.off) return "not in Convex: thread search is off there for this computer, or its threads aren't sent";
   if (!h) return `${UNEXPLAINED}: it has no event to ask for`;
   let at: CloudAnswer;
   try {

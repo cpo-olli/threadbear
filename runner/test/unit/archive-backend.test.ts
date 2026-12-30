@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { letSend } from '../helpers/archive-memory.ts';
 import { call, claimAndFinish, load, memoryBackend, outcome, THREAD_BASICS } from '../helpers/convex-memory.ts';
 import { ARCHIVE_FORMAT, MAX_PARTS } from '../../src/archive-format.ts';
 import { frontBytes, MAX_SEGMENT_BYTES, PART_BYTES, readFront, SegmentReader, SEG_MAX_BYTES, SEG_MAX_PARTS, SLOT_BYTES, type SegmentHeader } from '../../src/archive-segment.ts';
@@ -123,7 +124,7 @@ test('an upload never named is deleted after a day and given back, the main Mac\
 test("the switch to search the others stands through that computer's heartbeats, and the text it sends", async () => {
   const b = await setup();
   await call(b.ctx, archive.allowSearch, { key: OWNER, runnerId: MINI, allowed: true });
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   const beat = () => call(b.ctx, sync.heartbeat, { key: MINI_KEY, runner: { runnerId: MINI, name: 'mini', version: 'v', startedAt: '2026-12-16T00:00:00.000Z', draining: false, threadCount: 1 } });
   await beat();
   await upsert(b, MINI_KEY, M, MINI);
@@ -133,13 +134,12 @@ test("the switch to search the others stands through that computer's heartbeats,
   assert.deepEqual([(usage(b, MINI) as { searches?: boolean }).searches, usage(b, MINI).files], [true, 1]);
 });
 
-test("a runner key uploads only once the owner allows it, and each only its own runner's threads", async () => {
+test("a runner key uploads only once it's allowed, and each only its own runner's threads", async () => {
   const b = await setup();
   await upsert(b, MINI_KEY, M, MINI);
   await upsert(b, CLOUD_KEY, C, CLOUD);
   assert.equal(await outcome(call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: MINI })), 'forbidden');
-  assert.equal(await outcome(call(b.ctx, archive.allowTextUploads, { key: MINI_KEY, runnerId: MINI, allowed: true })), 'forbidden', 'the owner\'s call');
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   assert.equal(await upload(b, MINI_KEY, MINI, 'm1', 1000), true);
   // Not for another runner, nor its thread: refused, and the file goes.
   assert.equal(await outcome(call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: CLOUD })), 'forbidden');
@@ -151,7 +151,7 @@ test("a runner key uploads only once the owner allows it, and each only its own 
   assert.equal(await upload(b, OWNER, LAPTOP, 'o1', 1000), true);
   assert.deepEqual(await add(b, OWNER, LAPTOP, M, 0, 1, [{ storageId: 'o1', sha256: SHA('d') }]), { refused: "not this runner's thread" });
   // Nor may one runner name another's upload.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   assert.equal(await upload(b, CLOUD_KEY, CLOUD, 'c1', 1000), true);
   assert.equal(await outcome(add(b, MINI_KEY, MINI, M, 0, 1, [{ storageId: 'c1', sha256: SHA('e') }])), 'forbidden');
   assert.equal(b.hasFile('c1'), true);
@@ -302,7 +302,7 @@ test("a file's own first and last seq are kept as the upload says them (178), an
 
 test("S2: a thread removed in runs loses its archive text in the first, before its messages; its mark and number go last", async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, MINI_KEY, M, MINI);
   await upload(b, MINI_KEY, MINI, 'x1', 4000);
   await upload(b, MINI_KEY, MINI, 'x2', 2000);
@@ -351,7 +351,7 @@ test('S2: archive text bigger than one run goes over several, its mark and numbe
 
 test('a thread removed takes its files, their bytes and its mark with it', async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, MINI_KEY, M, MINI);
   await upload(b, MINI_KEY, MINI, 'x1', 4000);
   await upload(b, MINI_KEY, MINI, 'x2', 2000);
@@ -393,7 +393,7 @@ async function move(b: B, threadId: string, to: string, fromKey: string, toKey: 
 
 test("a moved thread's files go with it, charged to the new runner, the mark too; one with no room for them drops them and keeps the mark", async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, MINI_KEY, M, MINI);
   await upload(b, MINI_KEY, MINI, 'y1', 3000);
   await add(b, MINI_KEY, MINI, M, 0, 7, [{ storageId: 'y1', sha256: SHA('1') }]);
@@ -452,7 +452,7 @@ test("dropText takes out a page a call, a stretch's parts never split, and says 
 
 test("mid-move, the new runner's drop takes out the files and mark still the old runner's; another runner's is refused", async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, MINI_KEY, M, MINI);
   await upload(b, MINI_KEY, MINI, 'mm', 1000);
   assert.equal((await add(b, MINI_KEY, MINI, M, 0, 4, [{ storageId: 'mm', sha256: SHA('a') }])).ok, true);
@@ -501,7 +501,7 @@ test('a runner key not allowed can write no mark, and is shown no deployment tot
   const m = await call(b.ctx, archive.textMarks, { key: MINI_KEY, runnerId: MINI });
   assert.equal(m.usage.total, undefined);
   assert.equal(m.usage.allowance, 0);
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   assert.equal((await call(b.ctx, archive.textMarks, { key: MINI_KEY, runnerId: MINI })).usage.total, 12345);
   // At its count of files, however few bytes: no more.
   await b.ctx.db.patch(b.rows('archiveUsage').find((u) => u.runnerId === MINI)!._id, { files: RUNNER_ARCHIVE_FILES });
@@ -511,14 +511,14 @@ test('a runner key not allowed can write no mark, and is shown no deployment tot
 test('a replaced, revoked or audited-away key loses its archive upload switch', async () => {
   const b = await setup();
   const allowed = () => b.rows('archiveUsage').find((u) => u.runnerId === MINI)?.allowed;
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   const made = await call(b.ctx, sync.addRunnerKey, { key: OWNER, runnerId: MINI, name: 'mac-mini', ownerRunnerId: 'm5m5m5m5m5m5', replace: true });
   assert.equal(allowed(), undefined, 'replaced');
   assert.equal(await outcome(call(b.ctx, archive.textUploadUrl, { key: made.key, runnerId: MINI })), 'forbidden');
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await call(b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI });
   assert.equal(allowed(), undefined, 'revoked');
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const listed = (await call(b.ctx, sync.audit, { key: OWNER, section: 'runnerKeys' })).rows as { kind: string; id: string; version: string; runnerId: string }[];
   const row = listed.find((r) => r.runnerId === CLOUD)!;
   assert.equal(await call(b.ctx, sync.auditRemove, { key: OWNER, rows: [{ kind: row.kind, id: row.id, version: row.version }] }), 1);
@@ -544,7 +544,7 @@ test('throwing away an upload gives back its bytes, never its place in the hourl
   // Counted in one row, not by reading back the hour's tickets.
   assert.deepEqual(b.componentRows('writeLimits').filter((r) => String(r.key).endsWith(LAPTOP)).map((r) => r.count), [600]);
   // Another runner's hour is its own.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   assert.match(await call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: MINI }), /ticket=/);
   // An hour on, it may ask again.
   const realNow = Date.now;
@@ -558,7 +558,7 @@ test('throwing away an upload gives back its bytes, never its place in the hourl
 
 test("a runner purged takes its archive with it: files of threads already gone, marks, tickets, counts; and a thread id with text left is no other runner's to claim", async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   await upsert(b, CLOUD_KEY, C, CLOUD);
   await upload(b, CLOUD_KEY, CLOUD, 'c1', 1000);
   await add(b, CLOUD_KEY, CLOUD, C, 0, 2, [{ storageId: 'c1', sha256: SHA('c') }]);
@@ -614,7 +614,7 @@ test("a stretch half uploaded is deleted at once and given back; one a stretch n
   await upload(b, OWNER, LAPTOP, 'named', 100);
   await add(b, OWNER, LAPTOP, T, 0, 0, [{ storageId: 'named', sha256: SHA('a') }]);
   await upload(b, OWNER, LAPTOP, 'half', 100);
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upload(b, MINI_KEY, MINI, 'theirs', 100);
   assert.equal(usage(b, LAPTOP).bytes, 2 * MIN);
   await call(b.ctx, archive.discardText, { key: OWNER, runnerId: LAPTOP, storageIds: ['named', 'half', 'theirs'] });
@@ -649,7 +649,7 @@ const MiB = 1024 * 1024;
 
 test("only the owner key sees and sets the archive's text limit, within bounds, and back to the default", async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   assert.equal(await outcome(setLimit(b, MINI_KEY, 10 * 1024 * MiB)), 'forbidden');
   assert.equal(await outcome(call(b.ctx, archive.textLimits, { key: MINI_KEY })), 'forbidden');
   assert.equal(b.rows('archiveSettings').length, 0);
@@ -666,7 +666,7 @@ test("only the owner key sees and sets the archive's text limit, within bounds, 
   await upsert(b, MINI_KEY, M, MINI);
   const marks = await call(b.ctx, archive.textMarks, { key: MINI_KEY, runnerId: MINI });
   assert.deepEqual([marks.usage.limit, marks.usage.cap, marks.usage.textTotal], [10 * 1024 * MiB, 10 * 1024 * MiB, 0]);
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: false });
+  await letSend(b, MINI, false);
   const hidden = await call(b.ctx, archive.textMarks, { key: MINI_KEY, runnerId: MINI });
   assert.deepEqual([hidden.usage.total, hidden.usage.textTotal, hidden.usage.limit], [undefined, undefined, undefined]);
   // Nor the owner's setting under its old name: the default there.
@@ -814,7 +814,7 @@ test("mid-move, textThread and dropText tell the caller nothing of the other run
 
 test('rev rises with every stretch recorded, across threads and runners; on its rows and mark; kept through a drop to -1', async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, OWNER, T, LAPTOP);
   await upsert(b, MINI_KEY, M, MINI);
   const revs: number[] = [];
@@ -843,7 +843,7 @@ test('rev rises with every stretch recorded, across threads and runners; on its 
 
 test('a thread is numbered once, by addText or nums, never two threads one number; nums is deduped, bounded and the runner\'s own', async () => {
   const b = await setup();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   await upsert(b, OWNER, T, LAPTOP);
   await upsert(b, OWNER, C, LAPTOP);
   await upsert(b, MINI_KEY, M, MINI);
@@ -921,7 +921,7 @@ test('the counters are what is stored, per runner and per kind, after any mix of
     const r = rng(seed);
     const pick = <X,>(xs: readonly X[]): X => xs[Math.floor(r() * xs.length)]!;
     const b = await setup();
-    await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+    await letSend(b, MINI, true);
     // The cloud runner's key isn't allowed to upload: a move to it has no room, its files go.
     const keyOf: Record<string, string> = { [LAPTOP]: OWNER, [MINI]: MINI_KEY, [CLOUD]: CLOUD_KEY };
     // Live threads and whose they are; each clear retires an id for good.
@@ -1602,10 +1602,10 @@ test("S3: a ticket of a put dropped after its claim is refused at the finish, it
   await indexUrl(b, OWNER, LAPTOP, MiB, [], 'q');
   assert.equal(await call(b.ctx, archive.finishTextUpload, { ticket: t, claim: c.claim, storageId: b.file('late', MiB), bytes: MiB }), false);
   assert.deepEqual(indexUsage(b, LAPTOP), [0, 0]);
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const t2 = ticketOf(await indexUrl(b, CLOUD_KEY, CLOUD, MiB, [], 'p'));
   const c2 = await call(b.ctx, archive.claimTextUpload, { ticket: t2 });
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: false });
+  await letSend(b, CLOUD, false);
   assert.equal(await call(b.ctx, archive.finishTextUpload, { ticket: t2, claim: c2.claim, storageId: b.file('charged', MiB), bytes: MiB }), 'later');
   assert.deepEqual(indexUsage(b, CLOUD), [0, 0]);
 });
@@ -1692,7 +1692,7 @@ test("S3: files count at every cap: the deployment's, the margin's, and a charge
   // A runner key's runner pays from an allowance of its own, once the owner allows it.
   await fill(b, 0, 0);
   assert.equal(await part(b, CLOUD, 'k1', MIN, [], { key: CLOUD_KEY }), 'forbidden');
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const row = usage(b, CLOUD) as { _id: string };
   await b.ctx.db.patch(row._id, { bytes: RUNNER_ARCHIVE_BYTES, files: 1 });
   assert.equal(await part(b, CLOUD, 'k2', MIN, [], { key: CLOUD_KEY, put: 'k2' }), 'retryLater', 'net-new past its allowance');
@@ -1712,7 +1712,7 @@ test("S3: files count at every cap: the deployment's, the margin's, and a charge
   // the ticket or, for a ticket given before, at the claim.
   await b.ctx.db.patch(row._id, { bytes: MiB, files: 1 });
   const t9 = ticketOf(await indexUrl(b, CLOUD_KEY, CLOUD, MIN, [mine], 'k9'));
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: false });
+  await letSend(b, CLOUD, false);
   assert.equal(await part(b, CLOUD, 'k8', MIN, [mine], { key: CLOUD_KEY, put: 'k8' }), 'forbidden');
   assert.equal(await call(b.ctx, archive.claimTextUpload, { ticket: t9 }), 'later');
 });
@@ -2165,12 +2165,12 @@ test('S4a F7: the commit checks again what changed since the check: a retired se
   assert.deepEqual(b.rows('archiveStaging').map((r) => [r.put, r.tickets.length]), [['other', 1]]);
   assert.equal(b.hasFile(r2.parts[0]!), false);
   // A runner paying from its own allowance.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const r3 = await between(
     'c',
     [],
     async () => {
-      await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: false });
+      await letSend(b, CLOUD, false);
     },
     CLOUD,
     CLOUD_KEY,
@@ -2640,9 +2640,9 @@ test("S4p: the check's own refusals: replaces not the record's, forbidden (disca
   assert.deepEqual(await putSeg(b, { ...qArgs, replaces: [a, c].sort() }), qPut);
   assert.equal(b.rows('archiveSegments').filter((r) => r.put === 'q').length, 1);
   // Forbidden at the check: the allowance taken back after the upload, before the put.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const f = await upParts(b, CLOUD, padded(CLOUD, span, 9000), 'f', [], undefined, CLOUD_KEY);
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: false });
+  await letSend(b, CLOUD, false);
   let read = false;
   assert.equal(await outcome(putSeg(b, { key: CLOUD_KEY, runnerId: CLOUD, put: 'f', span, segment: { builtRev: 5, buildSeq: 1, parts: f } }, async () => ((read = true), undefined))), 'forbidden');
   assert.deepEqual([read, b.hasFile(f[0]!), indexUsage(b, CLOUD)], [false, false, [0, 0]]);
@@ -2678,7 +2678,7 @@ test("S4b: a segment's caps are one set: Convex's put takes what the runner's SE
 const HOUR = 60 * 60_000;
 async function keyed() {
   const b = await setup4();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   // Its parts uploaded and put with its own key.
   const put = async (name: string, span: Span, replaces: string[] = [], front: Partial<SegmentHeader> = {}, runnerId = MINI, key = MINI_KEY) => {
     const bytes = padded(runnerId, span, 9000, front);
@@ -2700,7 +2700,7 @@ test('S4-1: a runner key puts its own segments once allowed, counted against its
   assert.deepEqual(indexUsage(b, MINI), [18000, 2]);
   assert.deepEqual(indexUsage(b, LAPTOP), [0, 0]);
   const url = await indexUrl(b, MINI_KEY, MINI, 9000, [], 'three');
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: false });
+  await letSend(b, MINI, false);
   // A ticket from before is no good either, for index or text.
   assert.notEqual(await viaRoute(b, url, padded(MINI, span, 9000)), 200);
   assert.equal(await outcome(indexUrl(b, MINI_KEY, MINI, 9000, [], 'four')), 'forbidden');
@@ -2712,7 +2712,7 @@ test('S4-1: text and index uploads under way as sharing is switched off, or the 
     for (const when of ['before its claim', 'after it']) {
       const { b } = await keyed();
       const tickets = [ticketOf(await call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: MINI })), ticketOf(await indexUrl(b, MINI_KEY, MINI, 9000, [], 'p'))];
-      const stop = () => (how === 'off' ? call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: false }) : call(b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI }));
+      const stop = () => (how === 'off' ? letSend(b, MINI, false) : call(b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI }));
       const claims: (string | undefined)[] = [];
       if (when === 'after it') for (const ticket of tickets) claims.push((await call(b.ctx, archive.claimTextUpload, { ticket })).claim);
       await stop();
@@ -2790,7 +2790,7 @@ const FINE4 = { to: 5, gaps: [], threads: [] };
 // The mini and the cloud runner with an archive each: `n` threads of text and an index, a ticket and a report.
 async function twoShared(n = 2) {
   const { b, put } = await keyed();
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: CLOUD, allowed: true });
+  await letSend(b, CLOUD, true);
   const threads: Record<string, string[]> = { [MINI]: [], [CLOUD]: [] };
   for (const [runnerId, key, tag] of [[MINI, MINI_KEY, 'a'], [CLOUD, CLOUD_KEY, 'c']] as const) {
     for (let i = 0; i < n; i++) {
@@ -2836,7 +2836,7 @@ test("S4-2: the main Mac lists each other runner's switch, what it holds and wha
     assert.deepEqual([(await list())[0].there, (await list())[0].shares], [threadSearch, true]);
   }
   // Switched off, and its key gone: listed while it holds anything.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: false });
+  await letSend(b, MINI, false);
   assert.equal((await list())[0].shares, false);
   await call(b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI });
   assert.deepEqual((await list()).map((r: { runnerId: string; live: boolean }) => [r.runnerId, r.live]), [[MINI, false], [CLOUD, true]]);
@@ -2860,13 +2860,13 @@ test("S4-2: clearing one runner's archive leaves no text, index, mark or ticket 
   assert.equal(b.rows('archiveSegmentFiles').length, was.archiveSegmentFiles!.length);
   assert.ok(![...files, 'a-left'].some((f) => b.hasFile(f)), 'the files too');
   const u = usageRow(b, MINI);
-  assert.deepEqual([u.bytes, u.files, ...indexUsage(b, MINI), u.allowed], [0, 0, 0, 0, false]);
+  assert.deepEqual([u.bytes, u.files, ...indexUsage(b, MINI), u.allowed], [0, 0, 0, 0, undefined]);
   assert.ok(!threads[MINI]!.some((id) => JSON.stringify(b.rows('archiveUsage')).includes(id)));
   assert.deepEqual(cloudRows(), was, "another computer's as it was");
   assert.deepEqual(everything(b, ARCHIVE_TABLES), others, 'its threads, messages, key and all else as they were');
   assert.equal(await clear(b, MINI), true, 'nothing left to do, said so');
   // Shared again: everything goes up from the start, and a report from before the clear says something may be missing.
-  await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(b, MINI, true);
   assert.deepEqual((await call(b.ctx, archive.textMarks, { key: MINI_KEY, runnerId: MINI })).marks, []);
   await call(b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report: { ...FINE4, threads: [{ why: 'new', n: 1, from: 1, some: [{ id: threads[MINI]![0]!, from: 1 }] }] } });
   const row = b.rows('archiveReports').find((r) => r.runnerId === MINI)! as unknown as { again?: { many?: number }; threads: { some: unknown[] }[] };
@@ -2874,6 +2874,67 @@ test("S4-2: clearing one runner's archive leaves no text, index, mark or ticket 
   assert.deepEqual(row.threads[0]!.some, []);
   assert.equal(await upload(b, MINI_KEY, MINI, 'again', 5000), true);
   assert.ok((await add(b, MINI_KEY, MINI, threads[MINI]![0]!, 0, 1, [{ storageId: 'again', sha256: SHA('a') }])).ok);
+});
+
+// A runner's heartbeat with a key, as its version writes it (`sendsThreads`: API 195's).
+const beatAs = (b: B, key: string, runnerId: string, more: { threadSearch?: 'off' | 'here' | 'shared'; sendsThreads?: boolean } = {}) => call(b.ctx, sync.heartbeat, { key, runner: { runnerId, name: runnerId, version: 'v', startedAt: '2026-12-16T00:00:00.000Z', draining: false, threadCount: 1, ...more } });
+const allowedOf = (b: B, runnerId: string) => (usage(b, runnerId) as { allowed?: boolean }).allowed;
+
+test("API 195: a runner key's text is taken once its own heartbeat says its user switched sending on there, and on nothing else's word", async () => {
+  for (const was of [undefined, false, true]) {
+    const b = await setup();
+    await upsert(b, MINI_KEY, M, MINI);
+    if (was !== undefined) await letSend(b, MINI, was);
+    await call(b.ctx, archive.allowSearch, { key: OWNER, runnerId: MINI, allowed: true });
+    // An older runner's word, or one's that sends for no choice of its user's.
+    for (const threadSearch of ['shared', 'off', 'shared', 'here', undefined] as const) for (const more of [{}, { sendsThreads: false }]) {
+      await beatAs(b, MINI_KEY, MINI, { ...(threadSearch ? { threadSearch } : {}), ...more });
+      assert.equal(allowedOf(b, MINI), was, `${was}, ${threadSearch}`);
+    }
+    // Nor another's word for it, nor the main key's.
+    for (const key of [CLOUD_KEY, OWNER]) await outcome(beatAs(b, key, MINI, { threadSearch: 'shared', sendsThreads: true }));
+    assert.equal(allowedOf(b, MINI), was);
+    if (!was) assert.equal(await outcome(call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: MINI })), 'forbidden', 'refused, unknown and said no to alike');
+    await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared', sendsThreads: true });
+    assert.equal(allowedOf(b, MINI), true, 'an earlier no of the main Mac\'s ended too');
+    assert.equal(await upload(b, MINI_KEY, MINI, 'f1', 1000), true);
+    assert.equal((usage(b, MINI) as { searches?: boolean }).searches, true, 'what its agents may search is apart');
+    assert.equal(b.rows('runners').find((r) => r.runnerId === MINI)!.sendsThreads, undefined, 'acted on, not kept');
+    // Gone back to an older runner, it stays as it is.
+    await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared' });
+    assert.equal(allowedOf(b, MINI), true);
+    // With another key, from nothing again: its runner says so with that one.
+    const { key } = await call(b.ctx, sync.addRunnerKey, { key: OWNER, runnerId: MINI, name: 'mini', ownerRunnerId: LAPTOP, replace: true });
+    await beatAs(b, key, MINI, { threadSearch: 'shared' });
+    assert.deepEqual([allowedOf(b, MINI), await outcome(call(b.ctx, archive.textUploadUrl, { key, runnerId: MINI }))], [undefined, 'forbidden']);
+    await beatAs(b, key, MINI, { threadSearch: 'shared', sendsThreads: true });
+    assert.equal(allowedOf(b, MINI), true);
+  }
+  // The main key's runner has no such switch.
+  const b = await setup();
+  await beatAs(b, OWNER, LAPTOP, { threadSearch: 'shared', sendsThreads: true });
+  assert.deepEqual(b.rows('archiveUsage'), []);
+});
+
+test("API 195: a computer that's sending isn't cleared; once cleared, an older runner there sends nothing till its user switches it on", async () => {
+  const { b, threads } = await twoShared();
+  await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared', sendsThreads: true });
+  const was = everything(b, []);
+  await assert.rejects(clear(b, MINI), (e: { data?: { kind?: string; message?: string } }) => e.data?.kind === 'badArgs' && /^Thread search is on at .*Turn it off there first/.test(e.data.message ?? ''));
+  assert.deepEqual(everything(b, []), was, 'nothing touched');
+  await beatAs(b, MINI_KEY, MINI, { threadSearch: 'off' });
+  while (!(await clear(b, MINI)));
+  // One of before 195, that says it shares and tries.
+  await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared' });
+  assert.equal(await outcome(call(b.ctx, archive.textUploadUrl, { key: MINI_KEY, runnerId: MINI })), 'forbidden');
+  assert.deepEqual(await add(b, MINI_KEY, MINI, threads[MINI]![0]!, 0, 1, []), { notAllowed: true });
+  assert.equal(await clear(b, MINI), true, "it isn't sending, whatever it says: cleared again, nothing in the way");
+  await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared', sendsThreads: true });
+  assert.equal(await upload(b, MINI_KEY, MINI, 'again', 5000), true);
+  // One gone for good, last heard sending.
+  await call(b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI });
+  while (!(await clear(b, MINI)));
+  assert.equal(b.rows('archiveText').filter((r) => r.runnerId === MINI).length, 0);
 });
 
 test('S4-2: a clear cut off half way hides and refuses everything meanwhile, never says it holds text that has gone, and carries on', async () => {
@@ -2891,12 +2952,12 @@ test('S4-2: a clear cut off half way hides and refuses everything meanwhile, nev
     const { taken } = (await call(b.ctx, archive.textUsage, { key: MINI_KEY, runnerId: MINI })) as { taken: number };
     assert.ok(taken > heard, `${taken}`);
     heard = taken;
-    // The owner's switch turned on in between, by another window: what's marked as held is all there still.
-    await call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+    // Let send again in between: what's marked as held is all there still.
+    await letSend(b, MINI, true);
     for (const m of b.rows('archiveMarks').filter((r) => r.runnerId === MINI)) assert.equal(b.rows('archiveText').filter((r) => r.threadId === m.threadId).length, 2, 'whole while it has a mark');
   }
   assert.ok(done && halves >= 2, `${halves} halves`);
-  assert.equal(usageRow(b, MINI).allowed, false, 'off again with each call');
+  assert.equal(usageRow(b, MINI).allowed, undefined, 'nothing taken again with each call');
   for (const t of ['archiveText', 'archiveMarks', 'archiveSegments', 'archiveUploads']) assert.equal(b.rows(t).filter((r) => r.runnerId === MINI).length, 0, t);
   assert.equal(b.rows('archiveText').length, threads[CLOUD]!.length * 2);
 });
@@ -2905,7 +2966,7 @@ test("S4-2: what a computer said of its index goes, threads' ids and all, as it'
   const { b, threads } = await twoShared();
   const say = (report: unknown, after?: number) => call(b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report, ...(after === undefined ? {} : { after }) });
   const row = () => b.rows('archiveReports').find((r) => r.runnerId === MINI) as unknown as { at: number; off?: true } | undefined;
-  const share = (allowed: boolean) => call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed });
+  const share = (allowed: boolean) => letSend(b, MINI, allowed);
   const named = { ...FINE4, threads: [{ why: 'sending', n: 1, from: 0, some: [{ id: threads[MINI]![0]!, from: 0 }] }] };
   const ways: Record<string, () => Promise<unknown>> = {
     off: () => share(false),
@@ -2927,11 +2988,11 @@ test("S4-2: what a computer said of its index goes, threads' ids and all, as it'
   }
 });
 
-test("S4-2: a computer's word that its search is off stands whatever the owner's switch says, and is taken while it isn't let share", async () => {
+test("S4-2: a computer's word that its search is off stands whether its text is taken or not, and is itself taken either way", async () => {
   const { b } = await twoShared();
   const say = (report: unknown, after?: number) => call(b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report, ...(after === undefined ? {} : { after }) });
   const row = () => b.rows('archiveReports').find((r) => r.runnerId === MINI) as unknown as { at: number; off?: true } | undefined;
-  const share = (allowed: boolean) => call(b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed });
+  const share = (allowed: boolean) => letSend(b, MINI, allowed);
   await share(false);
   // It isn't told when it's let share again, as it asks nothing while its search is off.
   assert.ok('at' in (await say(null)));

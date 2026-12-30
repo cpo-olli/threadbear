@@ -126,14 +126,15 @@ you drop, and Threadbear remembers your order. To leave a section out of the
 list altogether, right-click the list's background or any section heading and
 untick it; a heading's menu starts with **Hide** and its name. The number by
 each section is how much it holds, and **Show All Sections** brings
-them all back. Search still finds threads in a hidden section, the number on
+them all back. A plugin can add a section of its own, below Running until you
+move it ([Plugins](#plugins)). Search still finds threads in a hidden section, the number on
 the Threads icon still counts a hidden Inbox, and Show Hibernating or Show
 Archived in the Go menu brings that one back until you fold it. While scrolling through a long
 section, its heading pins to the top of the list (click it to fold the section
 and snap back to the top, or press the up arrow on the right to scroll to the
 top without folding), alongside a fading overlay scrollbar; clicking the
 Threads icon in the left rail while already on Threads also jumps back to the
-top. Folding Archived resets its list back to the newest 20 rows.
+top, and at the top it folds the list away. Folding Archived resets its list back to the newest 20 rows.
 
 With Tasks on, the Inbox can list tasks too, above its threads.
 On desktop, right-click the list, open **Tasks in the Inbox** and tick the views whose
@@ -193,21 +194,23 @@ When a search runs out of time it says there may be more, and when the messages
 couldn't be searched and no name matches, it says that. The ⌘P box looks at
 names only.
 
-With the same experiment on, agents can search
-every word of this computer's threads, tool output included, with
-`search_threads`, and open what they find with `read_thread`. Ask one
-"find the thread where we fixed the land queue" and it looks there. Text is
-scrubbed of secrets first, and threads in a folder marked private are left
-out. On the main Mac they also search your other computers that share their
-threads (`tb runner archive`), asleep or not, and the answer names each one
-that wasn't searched. A thread started by an email or another tool doesn't get
-`search_threads`. None shares until you say so there, with **Share this
-computer's threads for search** in the same place, and on the main Mac
-(`tb runner archive <runnerId> share on`): that uploads its threads and tool
-output, masked, and never a private folder's. With one computer, leave it off:
-Thread search needs none of it. Agents on your other
-computers search only their own, until you let that computer's search the rest
-(`tb runner archive <runnerId> search on`).
+With the same experiment on, agents can search every word of this computer's
+threads, tool output included, with `search_threads`, and open what they find
+with `read_thread`. Ask one "find the thread where we fixed the land queue" and
+it looks there. Text is scrubbed of secrets first, and threads in a folder
+marked private are left out. With Convex connected, turning it on yourself also
+sends that text to your own Convex, tool output included, so your other
+computers can be searched too: secrets are masked, which can miss one, and
+private folders stay out. Each computer has its own: turn it off there and that
+computer stops sending, and what it sent is in no search. An update never starts
+sending. If `tb status` on a computer says its threads aren't sent, turn it off
+and on again there. On the main Mac
+agents search all
+your computers, asleep or not, and the answer names each one that wasn't
+searched (`tb runner archive` lists them). A thread started by an email or
+another tool doesn't get `search_threads`. Agents on your other computers
+search only their own, until you let that computer's search the rest (`tb
+runner archive <runnerId> search on`).
 
 ### What a row tells you
 
@@ -516,7 +519,7 @@ A reply can have buttons partway through it, beside the line they're
 about, so you can set jobs off as you read without typing: one starts a
 new thread with a brief the agent wrote ("Fill in the form"), another
 sends a message to a thread that's already going, and a third opens a
-panel from another folder's patches beside the thread (the Daily brief's
+web panel from another folder's plugin beside the thread (the Daily brief's
 "Go through comments" opens the YouTube panel), as often as you like. Hover over a button to
 see the brief and where it runs. Nothing happens until you press it, and
 it only runs once: after that it turns green and opens the thread it
@@ -661,21 +664,20 @@ native commands, including Show Writing Tools, Proofread and Rewrite.
 On Windows, file links and their hover cards only read local drives. A UNC
 share, mapped network drive or device path is refused, including through a
 local symbolic link or junction. A local link to another local file works.
-WSL's `\\wsl$` and `\\wsl.localhost` paths count as shares too.
-Files on ordinary disk and CD/DVD volumes work; third-party virtual drives
-such as VeraCrypt and RAM disks are refused until the app can verify them.
-An open Terminal shell holds off an automatic update restart on Windows:
-the app cannot yet tell whether PowerShell is waiting or running a command.
-On Windows, for now, a project's patches only run what you click: their
-buttons work, but their hooks, worktree teardown, and the commands
-their panels and badges run don't run, even once you've trusted the repo.
+WSL's `\\wsl$` and `\\wsl.localhost` paths count as shares too. Files on
+ordinary disk and CD/DVD volumes work; third-party virtual drives such as
+VeraCrypt and RAM disks are refused until the app can verify them. An open
+Terminal shell holds off an automatic update restart on Windows: the app
+cannot yet tell whether PowerShell is waiting or running a command. On
+Windows, for now, a plugin's buttons run when you click them, but its checks
+after a turn wait as a button, and a panel filled by a command stays empty.
+A repo's worktree teardown doesn't run either, even once you've trusted it.
 A new worktree's setup is run by the thread's agent instead, as its first
 step and with the access the thread has, so on Ask before edits you approve
-it like any other command.
-A folder's Claude Code hooks and the settings that run commands stay off
-too. Patches says so beside each patch it affects, and a new worktree's
-thread says who runs its setup, or why it didn't run. A schedule's check doesn't run in a
-repo's folder either.
+it like any other command. A folder's Claude Code hooks and the settings
+that run commands stay off too. Setup and hooks says so beside each one it
+affects, and a new worktree's thread says who runs its setup, or why it
+didn't run. A schedule's check doesn't run in a repo's folder either.
 
 The Browser panel, the globe on a thread's right-hand rail, lists the pages a
 thread's agents have open through [BrowserBear](https://github.com/mikecann/browserbear):
@@ -1002,22 +1004,16 @@ shown on the composer (the box you type in) and changed by clicking it.
   on the Mac.
 
 In Ask before edits and Auto, an edit to a file Threadbear runs by itself
-(a patch, a file a patch uses, or Claude Code's settings) always asks, with
-no Always allow, and the card says Threadbear runs the file as code. If a
-patch runs something Threadbear can't follow, every edit asks, and the card
-says it can't tell whether the file runs as code. The thread then says which
-patch it is, the command and why, and so does that patch in Patches. Usually
-it's a command built from something only known as it runs, like
-`node ${script}`: write it as plain text, or from constants in the patch
-(`node ${join(import.meta.dirname, 'x.mjs')}`), and edits go back to normal.
-URLs, patterns and prompt text in a patch don't count, only what it runs. Even
-once you allow it, a patch from a repo you haven't trusted waits for you in Patches.
+(a repo's setup for new threads, a script it uses, a plugin's files, or Claude
+Code's settings) always asks, with no Always allow, and the card says
+Threadbear runs the file as code. Even once you allow it, a setup from a repo
+you haven't trusted waits for you in [Setup and hooks](#plugins).
 
 Threadbear doesn't sandbox the shell commands of a thread in Ask before
 edits, Auto or Plan first: they run as your Mac user account, as they do in
 Full access. In Auto, Claude's safety check is told that Threadbear's keys and
 the files it runs or trusts by itself (its settings, releases, records and
-`.threadbear` patch folders) are off limits, so it blocks the agent's own
+`.threadbear` folders) are off limits, so it blocks the agent's own
 attempts to read or change them, while running `tb` and reading Threadbear's
 logs and threads stay allowed. A secret you type into an agent's card is
 saved in a folder of its own beside Threadbear's data folder, so the agent's
@@ -1026,7 +1022,7 @@ alone, it's kept with Threadbear's keys, and only Full access can use it).
 Claude's check sees each action that your saved rules don't already allow,
 so a command an Always allow rule covers runs without it.
 Threadbear itself also refuses a command or file tool that names its secrets,
-and an edit to its files or patch folders. None of this stops a program or
+and an edit to its files or a `.threadbear` folder. None of this stops a program or
 script the agent runs from reaching them, just as it could reach your SSH
 keys: Auto is a check on what the agent does, not isolation. To sandbox shell
 commands, turn on Claude Code's own sandbox in your Claude `settings.json`
@@ -1597,11 +1593,11 @@ anyway, a day unless it says otherwise.
 <!-- picture: /docs-img/panels.webp alt: A panel beside the thread: this one lists a project's previews -->
 
 The window is made of panels you can move around: the list of threads,
-the thread you're reading, Highlights, a project's panels, Patches, and
+the thread you're reading, Highlights, a project's panels, and
 the ones you open from the left-hand rail, such as Usage and Updates. Each
 panel has a bar along its top with its title, and panels that share a
 space show as tabs in it. To begin with there are three side by side:
-the list, the thread and Highlights. Highlights, Files, Patches and a
+the list, the thread and Highlights. Highlights, Files and a
 project's panels each show their own content wherever they are, so you can
 keep Files open beside Highlights; a file opened from one opens over that
 one.
@@ -1648,9 +1644,9 @@ stays separate. Clicking another icon opens that panel straight away.
 Files you dragged into their own split or window stay visible.
 
 The icons below it open and close the thread's own panels. There's a pin
-for Highlights, one icon for each panel its patches add,
-the Browser while it has pages for the thread, Files, and Patches at the
-foot when the thread has any. To open a thread in a panel of its own, beside
+for Highlights, one icon for each panel its plugins add,
+the Browser while it has pages for the thread, Files, and Setup and hooks at
+the foot when its folder has either (see [Plugins](#plugins)). To open a thread in a panel of its own, beside
 the one you're reading, right-click it in the list and pick Open in New
 Panel. The × at the end of its title bar closes it, and Move to Main
 Panel, on the same right-click menu, brings it back to the main panel.
@@ -1667,20 +1663,23 @@ Right-click a tab and choose Close Other Tabs to keep that tab and close
 its neighbours, or Close All Tabs to clear the group. Both leave pinned
 panels and the main thread open. You can still close a pinned panel with its ×.
 
-A patch's panel follows the thread you pick, and steps aside for a thread
-that doesn't have it. To keep one in view while you work in another
-thread (one project's Convex dashboard while you're in another project's
-thread, say), right-click its tab and choose Pin. It stays where it is,
-with a pin on its tab, showing the thread it was pinned from whichever
-thread you pick; hover over the tab to see which. That thread's button on
-the rail brings it to the front. Unpin, on the same menu, puts the
+A plugin's panel, or a built-in one, follows the thread you pick, and steps
+aside for a thread that doesn't have it. To keep one in view while you work
+in another thread (one project's Convex dashboard while you're in another
+project's thread, say), right-click its tab and choose Pin. It stays where
+it is, with a pin on its tab, showing the thread it was pinned from
+whichever thread you pick; hover over the tab to see which. That thread's
+button on the rail brings it to the front. Unpin, on the same menu, puts the
 ordinary panel back.
 
 The View menu has the rest: Show or Hide Threads (⌃⌘S) for the list,
 Collapse or Expand Threads (⌘/), which folds the list away while the bar
 of icons on the left stays, gives its room to the thread, and brings it
-back at the same width (clicking Threads, Scheduled, Projects or
-Librarian in that bar brings it back too),
+back at the same width. The icons in that bar do it too: click the one
+that's lit to fold its list away, and any of them to bring the list back.
+If you've scrolled down Threads or opened something from the list, the
+first click goes back to the top or closes it, and the next one folds.
+Then there's
 Show or Hide Sidebar Panels (⇧⌘B), which closes
 whichever of Updates, Usage or Setup are open and
 keeps the list, then brings the same ones back,
@@ -2018,6 +2017,14 @@ and where it is. To have something pinned, ask the thread
 others wait behind Show all, as in Links and Changes, and Show fewer
 folds them away again. Pinning the same file or link again moves it to
 the top, not into a second row.
+
+A pull request pinned by its link alone shows the title it has on GitHub, with
+its repo and number (`acme/app#84`) on hover. One pinned with a title keeps
+that. A project's link to a pull request does the same: added without a title,
+or as only "PR #84", it shows the pull request's own. Threadbear asks the `gh`
+command you're signed into. Without it, or for a pull request you can't see,
+the link keeps the name it has. Only pull requests are looked up: Threadbear
+never opens a web page because an agent mentioned it.
 
 ## Tasks
 
@@ -2402,8 +2409,8 @@ in your Inbox like any other, and under the project's Threads.
 A thread also gets into a project when the librarian files it (below),
 when its agent joins one, or when you put it there, from Projects in its
 right-click menu. A thread can be in more than one. Its agent is told a
-little about each project it's in, and gets the panels and Patches from
-the projects' folders. If one is wrong, Take out in its Highlights keeps
+little about each project it's in, and gets the built-in panels for the
+projects' folders. If one is wrong, Take out in its Highlights keeps
 it out for good.
 
 When a project update needs your approval, its details show the current
@@ -2703,7 +2710,7 @@ into them, and a line for each tool it used; the tool output, diffs and
 tools' pictures stay on that Mac for now, and a tool row says so. A pasted
 picture shows a moment after its message, once that Mac has sent it up
 (not at all with `"sync": { "pastedPictures": false }` there, or for one
-over 10 MB). Editing a message, its highlights and patches, and
+over 10 MB). Editing a message, its highlights, buttons and panels, and
 changing its login or model are done on that Mac. Agents see them the
 same way: `list_threads` lists and searches them (each row says which Mac),
 `read_thread` reads them, `send_message` messages them, and they can stop,
@@ -2771,7 +2778,8 @@ for its disk.
 To set it up, start a new thread and pick Cloud under Runs on (it says "Set
 up…" until it's ready). A window takes you through it, with the bear:
 
-1. What it is says how Cloud differs from running threads on this Mac.
+1. What it is says how Cloud differs from running threads on this Mac, and
+   that all your Cloud threads share one machine.
 2. Where it runs is Fly, the only provider for now, and how big a machine:
    small (2 CPUs, 2 GB), medium (4 CPUs, 4 GB, about 5 cents an hour) or
    large (8 CPUs, 8 GB, about 10 cents). To change the size later, delete
@@ -2789,15 +2797,69 @@ on: Show setup, under the message box, opens it again. A message you send
 meanwhile waits in its thread and goes by itself when Cloud's ready. New
 threads go on starting where they did until Cloud is being made, so closing
 the window before then changes nothing. After that a thread for Cloud
-says "Starting on Cloud" for a moment, then opens there. Cloud works on its
-own copy of the folder's repo, so work you haven't pushed stays on your Mac.
+says "Starting on Cloud" for a moment, then opens there. Each thread there
+gets its own copy of the folder's repo from GitHub (or wherever it's pushed to),
+so threads don't get in each other's way, and work you haven't pushed stays on
+your Mac. Archiving or deleting the thread removes its copy, unless it has
+anything that isn't committed and pushed: then it stays, and the thread says why.
+Its git history is kept for 14 days more, and the thread says where.
+Bring an archived thread back and its copy is made again with your next
+message, without files git ignores, such as installed dependencies.
+A Claude thread there can have a small machine of its own instead, a Fly
+Sprite. It sleeps while the thread is quiet, and goes 14 days after you archive or delete
+the thread, by the same rule. Only that thread works in it. Full access there is full
+inside its Sprite: anything it does to your other threads, or to a project it isn't in, asks
+you first, even on Full access. Its own projects and their tasks it keeps up to date, but it
+can't save to the memory vault. If its Claude login runs out, Cloud checks that for itself
+and the thread moves to another. If the login turns out to be fine, the thread carries on,
+and stops with a note if it happens again.
 The first time it needs a private repo, a card on the thread's message box
 shows a code: Copy code and open GitHub takes you to the page to type it on.
-Run on this Mac, on that card and while a thread waits for the setup, starts
+A Codex thread needs Cloud signed in to Codex, once for each ChatGPT account.
+Its card has Sign in to Codex, which shows a code to type on ChatGPT's page,
+and the thread starts by itself once you've approved it. If ChatGPT says
+device code sign-in is off, ChatGPT security settings on the card opens where
+to turn it on, then get a new code. If Cloud has another account's Codex, the
+card says whose and you can use that instead. Cancel stops a sign-in. Gemini, Grok and OpenCode can't
+run on Cloud, which the line under the message box says when you pick one.
+Run on this Mac, on those cards and while a thread waits for the setup, starts
 the thread here instead.
 
-Settings > Runners says how Cloud is, who pays for it and where it is.
-Delete Cloud… there deletes the machine and everything on its disk, so push
+Archive, hibernate, star, rename or mark a Cloud thread as seen while Cloud is
+asleep and it shows straight away, on your Mac, phone and the website. That
+doesn't turn Cloud on: it catches up when it next wakes. When a hibernated
+thread's time comes, Cloud turns on to bring it back, unless you've archived
+it. Hibernating until something you describe does turn Cloud on, as it has to read it.
+
+Cloud keeps itself up to date with your Mac's Threadbear, at most once a day
+and only while it's asleep. That turns it on for a few minutes, which costs
+less than a cent. A message sent in the middle of one waits for it. If an update
+goes wrong it goes back to the version it had.
+
+Cloud can give each of its Claude threads a small machine of its own, on Fly's
+[Sprites](https://sprites.dev). It needs your say on fly.io once: a new Cloud
+asks with the rest of its setup, and one you already have shows Allow… in
+Settings > Runners. What you allow is a key that can only make, use and delete
+machines named for this Cloud, for a year. The row warns you from a month before it
+runs out. Renew… is the same one approval, at any time: use it too if you've
+removed the key on fly.io. Each thread's machine costs from
+about 3 cents an hour while its agent is thinking to about 50 cents flat out,
+and next to nothing asleep. Without it, Cloud works as before, with all its
+threads on one machine.
+
+Sprites are only in Virginia, so a new Cloud that can use them is made
+there. Move to Virginia… moves one that isn't, with its threads, logins and
+repos: it waits until Cloud is asleep, takes about five minutes, and messages you
+send meanwhile wait. If anything goes wrong Cloud goes back to where it was. If Fly
+has no room for it there, Settings says so and offers the move again. Its old
+disk is kept for 14 days (about 70 cents), and until then Move back… takes it back
+to where it was, with what it's done since.
+
+Settings > Runners says how Cloud is, who pays for it, where it is and which
+Codex logins it has. Sign in to Codex there does so before any thread needs
+it, and its models then show in the model picker of threads on Cloud.
+Delete Cloud… there deletes the machine, everything on its disk and any
+machines its threads have of their own, and says how many, so push
 work you want to keep first. If Fly stops taking Threadbear's key, it names
 the app to delete on fly.io yourself.
 
@@ -2910,10 +2972,24 @@ into the same turn after the first, as they would have without it. A thread
 that's still warm, a shorter one, a slash command and Codex threads are
 left alone.
 
-To add another login, such as a second Claude subscription, give it a
-folder of its own under `accounts` in Threadbear's data folder, named
-`claude-1` (then `claude-2` and so on, or `codex-1` for Codex), and sign in
-there in Terminal:
+To add another Claude account, such as a second subscription, open Usage
+on your Mac and click **Add a Claude account** at the bottom of the Claude
+card. It opens Terminal to sign in, then makes a token so the login lasts a
+year. The row waits until you've signed in, and the account then shows in
+Usage and the account menu. If you've made pools of your own it starts
+under Not in a pool: add it to one in Settings > Pools.
+
+Cancel, closing Terminal or 15 minutes without a sign-in stops the wait. An
+account nobody has signed in to isn't listed anywhere and no thread is given
+it. The next time you add one, it carries on with that sign-in. If you
+finish it in Terminal after cancelling, or with Threadbear closed, the
+account turns up by itself.
+
+The row is only there when the app and its runner are on the same Mac and
+both up to date. The app on Windows and Linux doesn't have it yet. There, for a Codex
+login, or to add a Claude one by hand, give it a folder of its own
+under `accounts` in Threadbear's data folder, named `codex-1` or `claude-1`
+(then `claude-2` and so on), and sign in there in Terminal:
 
 ```
 CLAUDE_CONFIG_DIR=~/Library/Application\ Support/Threadbear/accounts/claude-1 claude
@@ -2963,7 +3039,7 @@ fail overnight. Once it's signed back in, confetti pops from its row
 
 If a thread's login is missing, Threadbear names the runner that needs it.
 For example, if your thread runs on Cloud, sign in to Codex on Cloud
-and send your message again. Signing in on your Mac only changes the
+(Settings > Runners) and send your message again. Signing in on your Mac only changes the
 logins available on your Mac.
 
 To stop signing in every month, a Claude login's row in Usage has
@@ -3920,7 +3996,7 @@ key:
 - Show Librarian: `showLibrarian`, ⌘4
 - Show Recipes: `showRecipes`, ⌘5
 - Show Live Pages: `showLivePages`, ⌘6
-- Show Plugins: `showPlugins`, ⌘7 (while the Plugins experiment is on)
+- Show Plugins: `showPlugins`, ⌘7
 - Show Hibernating: `showHibernating`, no key
 - Show Archived: `showArchived`, no key
 - Settings: `settings`, ⌘,
@@ -4046,7 +4122,7 @@ the thread runs on.
 
 Agent plugins let you load portable [agent-plugins.org](https://agent-plugins.org/) v1.0.0 folders into Threadbear once and use their skills and MCP servers across Claude Code, Codex and OpenCode threads.
 
-You add and manage them in **Settings > Plugins** (⌘,).
+You add and manage them in **Settings > Plugins** (⌘,). The same folder can add buttons, side panels and checks to your threads too: those are on the **Plugins** page, in [Plugins](#plugins).
 
 ### What a plugin folder looks like
 
@@ -4074,23 +4150,11 @@ my-plugin/
 
 Skills and MCP servers both come from a read-only copy of the folder Threadbear makes when you trust it, so a later edit to the folder (yours, a contributor's, or an agent's) reaches no thread until you trust it again, and put anything a server writes in `${PLUGIN_DATA}`. Outside Full access, an agent's edit of any file in an added plugin's folder always asks you first. A server started through a package runner that downloads code as it starts (`npx`, `pnpm dlx`, `bunx`, `uvx` and the like) is skipped, even with a pinned version: install the package into the plugin folder and run it from there (for example `./node_modules/.bin/<tool>`). A folder bigger than 10,000 files or 100 MB, or with a link pointing outside it (a Python venv made without `--copies`, say), can't be trusted to run servers, and a server whose arguments or environment name a file outside the folder (other than in `${PLUGIN_DATA}`) is skipped.
 
-### The Plugins page
-
-While the **Plugins** experiment is on (Settings > Advanced > Experiments), plugins can also add buttons, side panels and checks that run after a turn to your threads, and **Plugins** in the left bar (⌘7) has a page for them:
-
-- **Get a plugin**, at the top of the list, asks what you'd like Threadbear to do. Say it in your own words and it shows the plugins you have, or that are suggested, that would do it. If none does, or you'd rather have your own, **Make it** starts a thread where an agent makes one, for every project or the one you pick. It's kept in `~/.threadbear/plugins`, just for you, and turns up under Suggested when it's ready. Nothing in it runs until you turn it on. The page opens here unless a plugin needs you.
-- The list has the ones you've added, then under **Suggested** the ones suggested by the repos in your projects or that you have a thread in, and any of your own listed in `~/.threadbear/plugins.json` with the projects each is for. Pick one to see its screenshots (press a small one to see it big, and the big one to fill the window), what it's for, how you use it and how it works. One with no screenshots has a drawing of it in a thread, with made-up rows. For one that's a clone of a GitHub repo, **See it on GitHub** and **Suggest a change** are at the foot of its page.
-- **Turn on** asks once: it lists everything the plugin will be able to do, with each command in full, and what it can't. Nothing runs before you say yes, and a list too long to fit is read to its end first. A suggested one is then on for the repo that suggested it, or where your own list says. **Open a thread with it** takes you to one that has it. With more than one suggested, **Turn on all** beside Suggested lists what each can do and turns them on together, each only where it says (not one with Full access, which has a page of its own).
-- **Add a folder** adds one of your own. Each has a switch, where it's on (**Every project**, or the ones you pick), its earlier versions with **Go back**, and **Remove** at the foot. Saying yes once is enough: turning on **Every project** asks nothing again. Only one that runs commands to fill its panel or buttons, or after every turn, has to have its projects picked, so a project you've just downloaded can't have its code run by opening it.
-- A check runs a command by itself after a turn that changed the files it's about, and tells the agent if it fails. In a thread without Full access it waits as a button above the message box instead, and a panel that runs a command to fill itself is only filled when you open it.
-- One with no skills or MCP servers updates itself, and only asks when a new version wants to do more. The left bar's button gets a dot, **Review** shows what's new, and until you say yes you keep the version you have. **Stay on** that version and it stops asking until there's another.
-- A plugin with skills or MCP servers is **Full access**: it can do anything you can do on this computer, and it waits for you to trust it again whenever its files change. A suggested one is only added, turned off, and turning it on warns you and lists what it starts.
-
 ### How plugins bridge across harnesses
 
 - **Skills** from enabled, trusted plugins are symlinked into your Claude Code (`~/.claude/skills`), Codex (`~/.codex/skills`) and OpenCode (`~/.config/opencode/skills`) skills folders, pointing at the read-only copy, never the plugin folder itself. Threadbear records the exact links it created in `agent-plugins-links.json` inside its data folder, never overwrites a skill you already have, and removes its own links when you turn a plugin off or remove it (and any link an older Threadbear made straight into an enabled plugin's folder).
 - **MCP servers** from enabled, trusted plugins are passed into new sessions on Claude Code, Codex and OpenCode, with each plugin given its own writable `PLUGIN_DATA` folder.
-- **Safety boundaries:** Agent threads cannot add, trust, enable, reload or remove plugins over RPC. Only you can manage plugins in **Settings > Plugins**.
+- **Safety boundaries:** Agent threads cannot add, trust, enable, reload or remove plugins over RPC. Only you can manage plugins, in **Settings > Plugins** or on the **Plugins** page.
 
 ## Email watcher
 <!-- slug: email-watcher -->
@@ -4192,17 +4256,25 @@ An open thread keeps up with new messages while you're at the bottom. Scroll
 up to read back and it stays where you are, whatever comes in, until you
 scroll back down or send something. The website does the same.
 
-Your picture at the top left of the iPhone Inbox opens a menu with **Settings**,
+Your picture at the top left of the Inbox, on the iPhone and on Android, opens a menu with **Settings**,
 **Notify me**, which of your computers are online (**Runners**), and **Change picture**. The
 first picture is the one on the GitHub account your main Mac's `gh` command line tool is
 signed in to. Without one you get the first letter of your name. A picture you choose
-shows on every iPhone you've paired, and **Remove picture** goes back to the letter.
-In version 1.0.11 there's no picture, and **Settings** is in the bar at the bottom.
+shows on every phone you've paired, and **Remove picture** goes back to the letter.
+In version 1.0.11 of the iPhone app there's no picture, and **Settings** is in the bar at the bottom.
 
 The bar at the bottom of the iPhone Inbox opens **Tasks**
 (when enabled), **Projects** and **Live pages**, with a round **New** beside it. With Tasks
 on, **New** asks whether you want a new thread or a new task. It hides while you search.
 In the sample app, **Settings**, under your picture, is where you can **Leave the demo**.
+
+On an iPhone Duo that's unfolded, your threads stay in a list on the left with the open
+one on the right. Tap another in the list to switch to it: the open one's row is marked, and
+anything you'd typed is there when you come back to it, until you close the app. Tasks and the
+other pages open on the right too, over the thread, and Back returns to it. Archive or hibernate
+the open thread and the right side says **No thread open** until you pick another. Fold or unfold
+it whenever you like: the same thread stays open where you were reading, with what you were
+typing. Folded, and on every other iPhone, a thread opens over the list.
 
 The Inbox sorts threads the way the Mac's does, into Starred, Inbox,
 Running, Hibernating and Archived. A thread that finished saying it needs nothing from you is done
@@ -4458,29 +4530,70 @@ and your threads stay. Take your proxy's rules for both addresses down
 first: setup can't do that for you, and it stops, naming the address,
 while either still reaches the backend from this Mac.
 
-## Patches: your own buttons and panels
-<!-- slug: patches -->
+## Plugins: your own buttons and panels
+<!-- slug: plugins -->
 
-<!-- picture: /clips/patches.mp4 alt: A patch adds a button or a panel to a project's threads -->
+<!-- picture: /clips/plugins.mp4 alt: Plugins add buttons over the message box and panels beside a thread -->
 
-A patch adds buttons and panels (beside the thread) for the threads in a
-folder. A button can run a command, like your tests, send the agent a
+A plugin adds buttons, panels and checks to your threads. It can add a section
+to the list of them too, and a panel that's there whichever thread is open.
+A button can run a command, like your tests, send the agent a
 message you use a lot, or open a web page in your browser (App Store
 Connect, say), without adding anything to the thread. The web page
-buttons show on the iPhone too, over the message box, and open there. A panel can show a web page, such as your app
-running on localhost, or a list. A link in a panel's page to another site
-opens in your browser, so the patch's page stays put; if the page moves on to
-another of its own pages, a Back shows in the panel's bar, and Reload goes
-back to where it started. A link in a reply to a panel's own site (a Storybook
-story, say) opens in that panel; ⌘-click it, or use its right-click menu,
-to open it in your browser instead. Closing a panel, or picking another thread,
-pauses anything it's playing. A panel's address can carry the thread
-it's beside, as `{threadId}` (docs/protocol/patches.md, "Patches"), and an agent
-that has changed a panel's page can have it load afresh as it shows you
-(`show_panel` with `reload`). The desktop app shows a panel's page, and the Convex dashboard, with the same
-Chromium it draws diagrams with: until that's installed the panel asks for
-it (Install web runtime, or Not now) and has Open in browser, and there a
-link to another site always opens in your browser.
+buttons show on the iPhone too, over the message box, and open there. A panel
+can show a web page, such as your app running on localhost, or a list. A
+check runs a command after a turn, a typecheck say, and tells the agent if it
+fails.
+
+You don't need to write one yourself. In a thread in that folder, ask
+"add a button that runs the tests" or "add a panel showing localhost:3000",
+and the agent writes the plugin into the folder's `.threadbear/plugins/`.
+Nothing in it runs until you turn it on, on the Plugins page.
+[How to write one](https://github.com/mikecann/threadbear/blob/main/docs/writing-plugins.md)
+has the format.
+
+### The Plugins page
+
+**Plugins** in the left bar (⌘7) has the plugins you've added and the ones you could:
+
+- **Get a plugin**, at the top of the list, asks what you'd like Threadbear to do. Say it in your own words and it shows the plugins you have, or that are suggested, that would do it. If none does, or you'd rather have your own, **Make it** starts a thread where an agent makes one, for every project or the one you pick. It's kept in `~/.threadbear/plugins`, just for you, and turns up under Suggested when it's ready. Nothing in it runs until you turn it on. The page opens here unless a plugin needs you.
+- The list has the ones you've added, then under **Suggested** the ones suggested by the repos in your projects or that you have a thread in, and any of your own listed in `~/.threadbear/plugins.json`. Pick one to see its screenshots (press a small one to see it big, and the big one to fill the window), what it's for, how you use it and how it works. One with no screenshots has a drawing of it in a thread, with made-up rows. For one that's a clone of a GitHub repo, **See it on GitHub** and **Suggest a change** are at the foot of its page.
+- **Turn on** asks once: it lists everything the plugin will be able to do, with each command in full, and what it can't. Nothing runs before you say yes, and a list too long to fit is read to its end first. It's then on wherever it works, with no projects to pick: a Storybook plugin shows up in the threads of any project with a Storybook, and nowhere else. One a repo keeps in its own `.threadbear` folder works only in that repo, and says so. **Open a thread with it** takes you to one that has it, and **Open its panel** opens one that's in no thread. With more than one suggested, **Turn on all** beside Suggested lists what each can do and turns them on together (not one with Full access, which has a page of its own).
+- **Add a folder** adds one of your own. Each has a switch, its earlier versions with **Go back**, and **Remove** at the foot.
+- One that runs commands by itself, to fill its panel say, waits for you in each project: press **Start** and its name above the message box there, once. That way a project you've just downloaded can't have its code run by opening it. Turning the plugin off forgets where you've pressed it.
+- A check runs a command by itself after a turn that changed the files it's about, and tells the agent if it fails. In a thread without Full access it waits as a button above the message box instead, and a panel that runs a command to fill itself is only filled when you open it.
+- A plugin can add a **section to your thread list**: pull requests waiting on your review, say. It sits below Running until you drag it somewhere else, folds and hides like the others, and has its count beside its name. It shows five rows, then the rest with **Show 3 more** (or however many there are), and isn't there when it has none. A row with an arrow opens a web page in your browser (its tooltip says which site), and one without opens a thread. Its rows aren't threads, so they never count on the Threads icon. It keeps itself up to date while your threads are on screen, as often as it said when you turned it on: right-click its heading for **Refresh** to do it now. A small warning beside the heading means the last try failed. Hover it for why, and how old the rows are. It's there from the moment you turn its plugin on, with no **Start** to press: what it runs, and how often, is in the list you said yes to. Its commands run in an empty folder, never in one of your projects. A plugin a repo keeps in its own `.threadbear` folder can't add one. Sections are only in the desktop app, for plugins on this computer: not on your phone, the website or another computer's threads, and on Windows one that runs a command can't.
+- A plugin can also add a **panel that's in no thread**: the comments on your videos, or whether your servers are up. Its button is on the right in every thread, under a thin line below the thread's own panels, and it's there with no thread open too. There's one of it: open it and it stays just as it is, scrolled where you left it, as you go from thread to thread, until you close it. Its tooltip says which project it's for and what it last found, and **Refresh** at the top of a list looks again now. If it runs that project's commands, nothing runs until you press **Start** in the panel, which shows each command and the project's folder first (a page shows before that, with a line over it offering **Start** for its count). It's the same Start as the one above the message box in that project's threads. While an agent in that project asks before it runs things, the panel is only read when you open it or press **Refresh**, and it says so. One that's in no project has no Start: like a section, what it runs and how often is in the list you said yes to. It can't be pinned, as it's everywhere already, and these too are only in the desktop app, for plugins on this computer.
+- A plugin can **use an account of yours** on another site: your issue tracker, say. What it asks for, and which sites it's sent to, is in the list you say yes to. Once it's on, its page has a card to **Sign in**, and so has its panel until you do. For a key, paste it in the box that comes up (**Make one at** the site's name goes to the page to get one). For a sign-in in your browser, the page opens there and the card waits, with **Open it again** and **Cancel**. Threadbear keeps the key or the sign-in on this computer and puts it on what the plugin asks those sites for, and the plugin never sees it. If the site stops taking it, the card comes back and says so. **Sign out** is at the foot of the plugin's page. It makes Threadbear forget it, but the site still has it until you remove it there. Removing the plugin signs you out too.
+- One with no skills or MCP servers updates itself, and only asks when a new version wants to do more. The left bar's button gets a dot, **Review** shows what's new, and until you say yes you keep the version you have. **Stay on** that version and it stops asking until there's another.
+- A plugin with skills or MCP servers is **Full access**: it can do anything you can do on this computer, and it waits for you to trust it again whenever its files change. A suggested one is only added, turned off, and turning it on warns you and lists what it starts.
+
+### Buttons and panels in a thread
+
+Buttons sit on shelves along the top edge of the message box, one shelf
+for each place they came from, starting with a badge that says which: a
+jigsaw piece for plugins, or one of the panels' (below). Buttons that don't fit go under a "+2" (or however many)
+at the end, which lists them.
+
+Each panel has a button on the right-hand rail. One that isn't a plugin's has
+a small badge in its bottom corner (and on the panel's tab) saying where it
+came from: a box for one built into Threadbear, and the project's
+own icon when it's for one of the thread's projects' folders.
+Hover over the button to see it in words.
+
+A link in a panel's page to another site opens in your browser, so the
+panel's page stays put; if the page moves on to another of its own pages, a
+Back shows in the panel's bar, and Reload goes back to where it started. A
+link in a reply to a panel's own site (a Storybook story, say) opens in that
+panel; ⌘-click it, or use its right-click menu, to open it in your browser
+instead. Closing a panel, or picking another thread, pauses anything it's
+playing. A panel's address can carry the thread it's beside, as
+`{threadId}`, and an agent that has changed a panel's page can have it load
+afresh as it shows you (`show_panel` with `reload`). The desktop app shows a
+panel's page, and the Convex dashboard, with the same Chromium it draws
+diagrams with: until that's installed the panel asks for it (Install web
+runtime, or Not now) and has Open in browser, and there a link to another
+site always opens in your browser.
 
 To tell the agent what to change on a panel's page, press the pin on the
 panel's bar and click anything on the page to pin a note to it (Return
@@ -4497,21 +4610,6 @@ message box names it, and your next message tells the agent which story
 you're looking at and its address. Click × on the chip to leave it out.
 Either way the chip comes back only when you move to another story.
 
-On a Mac, click a Simulator picture panel to open Simulator. A patch can use
-an application's icon, an icns file or a PDF for its buttons and panels too.
-
-Buttons sit on shelves along the top edge of the message box, one shelf
-for each place they came from, starting with the same badge the panels
-wear (below). Buttons that don't fit go under a "+2" (or however many)
-at the end, which lists them.
-
-Each panel has a button on the right-hand rail, with a small badge in its
-bottom corner (and on the panel's tab) saying where it came from: the project's own icon when it came
-from one of the thread's projects' folders, a folder for the thread's own
-folder, a house for `~/.threadbear`, a wrench for a tool patch (one that's
-there because of a file, like a video's `.tandem`) and a box for one built
-into Threadbear. Hover over the button to see it in words.
-
 A thread in a Convex project gets a built-in Convex panel: the
 deployment's own dashboard (data, functions, logs and so on), with a menu
 to switch between Development and Production. A project set up on a
@@ -4525,62 +4623,48 @@ it opens on the Mac you're at), and the dashboard loads by itself once you
 have. If the signed-in account can't reach the project, Sign in as someone
 else switches to one that can.
 
-A patch can also show in only some of a folder's threads: those in a
-project, or with a word in their title. Ask for that when you ask for the
-panel ("only in my acceptance testing threads").
+On a Mac, a thread in an Xcode project gets a built-in Simulator panel, with a
+picture of the running simulator. Click it to open Simulator.
 
-You don't need to write one yourself. In a thread in that folder, ask
-"add a button that runs the tests" or "add a panel showing localhost:3000",
-and the agent writes the patch into the folder's `.threadbear/patches/`
-(the format is under "Patches" in `docs/protocol/patches.md`, in your
-Threadbear folder). It shows up within a few seconds. A patch is code that runs on your
-Mac, so keep only the ones you'd be happy to run.
+A project's page has its own panels on the right-hand rail: the built-in ones
+for its folders, and the ones plugins add to its threads.
 
-Patches only run once you've trusted the repo they're in, the way you'd
-install an editor extension: you say yes once, and after that your own
-edits, a pull and a new worktree's copy all load without asking. A
-trusted patch runs as you and can do anything you can, so trust a repo's
-patches only when you'd run its code. One the agent writes for you in a
-Claude thread on Full access is trusted as it wrote it. One that arrives
-some other way, in a repo you've cloned, waits: a "patch to trust" chip
-shows above the composer, and Patches lists it as "Not run yet" with a
-Trust button. Open its files to read them first. To stop trusting a repo
-later, run `tb untrust-patches <thread id> <patch file>`.
+### Setup and hooks
+
+Two things a repo can bring with it run code on your computer, so they're not
+used until you've read them and said yes. They wait in **Setup and hooks**, at
+the foot of the right-hand rail when a thread's folder has either, and a chip
+above the message box says when one is waiting.
+
+A repo can have a script that sets up each new thread's own copy of its
+code, named in `.threadbear/worktree.json`: the chip says "Setup script to
+trust". Open its files to read them first. You say yes once for the repo, and
+that covers each new worktree's copy. An agent writing one for you doesn't
+count as your yes. To stop trusting it later, run
+`tb untrust-patches <thread id> <repo>/.threadbear/worktree.json`.
+
+The setup, and its teardown, each have to be one script in the repo with plain
+words after it, like `./scripts/setup.sh --fast`. One like `cd scripts &&
+./setup.sh` or `npm run setup` never runs, and Setup and hooks says to put the
+steps in a script. That script, and what it runs in turn (another script, a
+package.json script by name, a Makefile), are approved when you trust the
+repo, and one that changes asks again, saying which files changed, in which
+commits, with the changed lines. A script that runs something worked out as
+it runs (`eval`, `bash -c "$x"`, `curl ... | sh`, a command in a variable)
+can't be covered, so a setup naming it never runs, and Setup and hooks
+says which line.
 
 A thread in Ask before edits, Auto or Plan, or Codex or another agent
 below Full access, can't write a `.threadbear` folder with its edit
 tools, and in Auto Claude's safety check is told not to write one. Its
-shell commands aren't confined, though. Where one could have changed a
-patch folder (on Linux and Windows while a Claude thread is below Full,
+shell commands aren't confined, though. Where one could have changed that
+folder (on Linux and Windows while a Claude thread is below Full,
 and anywhere while a Codex turn has extra access or another agent runs a
-command you allowed), the repo's patches in that folder wait for you
+command you allowed), the repo's setup waits for you
 again, saying "Changed while a thread without Full access could have
 written it". On a Mac, a Claude thread's shell command below Full can
-change a patch folder without that being noticed, so for work you don't
+change it without that being noticed, so for work you don't
 trust, use a separate machine or a cloud runner.
-
-A patch may import only files inside its own `.threadbear` folder and
-Node's built-ins (`node:fs`), as anything else is a file any agent may
-edit: one that imports a package or a file elsewhere in the repo never
-runs, and Patches says why. Put shared helpers in `.threadbear/patches/`.
-A repo can also have a script that sets up each new thread's own copy of its
-code, named in `.threadbear/worktree.json`. It's asked about the same way, as
-"Setup script to trust" above the message box.
-
-A command a patch runs by itself, a worktree's setup or teardown, or a
-hook, has to be one script in the repo with plain words after it, like
-`./scripts/setup.sh --fast`. One like `cd scripts && ./setup.sh` or `npm
-run setup` never runs, and Patches says to put the steps in a script.
-That script, what it runs in turn (another script, a package.json script
-by name, a Makefile) and the scripts a patch's badges and list panels
-run are approved when you trust the repo, and one that changes asks
-again, saying which files changed, in which commits, with the changed
-lines. A script that runs something worked out as it runs (`eval`, `bash
--c "$x"`, `curl ... | sh`, a command in a variable) can't be covered, so
-a setup or hook naming it never runs, and Patches says which line. A
-chip's command runs as you when you press it, as if you'd typed it. A
-thread's worktree counts as its repo, and repos whose patches you'd
-trusted before this arrived stay trusted.
 
 A repo's own Claude Code settings are asked about the same way. When its
 `.claude/settings.json` or `.claude/settings.local.json` has hooks, a
@@ -4589,30 +4673,36 @@ settings (`env`, which can change where Claude sends your messages and
 login, like `ANTHROPIC_BASE_URL`, or which keys it uses), or its
 `.mcp.json` starts an MCP server, or one of its agents, skills or slash
 commands has hooks or MCP servers of its own, Claude starts without those
-until you trust them: the chip says "Hooks to trust", Patches lists
-"claude-settings" with the files and the scripts they run, and the
+until you trust them: the chip says "Hooks to trust", Setup and hooks lists
+"Claude Code settings" with the files and the scripts they run, and the
 thread says they were skipped. In a thread set to "Ask before edits" or
 Auto, its permission rules that let tools run without asking (allow
 rules, extra folders, a default mode, the sandbox, a skill's
-`allowed-tools`) wait too, and Patches lists what they'd allow; in Full
+`allowed-tools`) wait too, and Setup and hooks lists what they'd allow; in Full
 they change nothing, so they don't ask there. The rest of the folder's
 settings (deny rules, a model) and its CLAUDE.md still apply; its own
 skills, agents and slash commands, and CLAUDE.md files in the folders
 above it, wait too. Trust them and your next message starts Claude afresh
 with all of it, carrying on the same conversation. A change to them, or
 to a script they run, asks again; ones the agent writes for you on Full
-access are trusted as it wrote them, as patches are. Ones that run something Threadbear can't
+access are trusted as it wrote them. Ones that run something Threadbear can't
 check (a package by name with `npx`, `python -m`, a formatter or test
 runner that loads its own config and tests, a script that imports code by
 a name worked out as it runs), or allow Threadbear's own tools,
-can't be trusted at all, and Patches says why. Settings with none of this
+can't be trusted at all, and Setup and hooks says why. Settings with none of this
 in them never ask.
 
 Once trusted, they load in every mode, Ask, Auto and Plan first
 included, as they do in Claude Code.
 
-A project's page has its own panels and Patches on the right-hand rail:
-the ones its folders give its threads.
+### Old patches
+
+Before plugins, buttons and panels came from patches: files in a
+`.threadbear/patches` folder. Threadbear doesn't run those any more. If any of
+your folders still has some, they're under **Old patches** at the end of the
+Plugins page's list. **Make them plugins** starts a thread that does that for
+you, and you turn the plugins on when they're ready. **Hide** takes the folder
+off the list and leaves its files where they are.
 
 ## Changing Threadbear itself
 <!-- slug: changing-threadbear -->
@@ -4621,7 +4711,7 @@ the ones its folders give its threads.
 
 You can change Threadbear by asking a thread to. Start one in your
 Threadbear folder (your fork, the copy setup ran from) and say what you'd
-like different. If a setting or a patch would do it, the agent uses that
+like different. If a setting or a plugin would do it, the agent uses that
 rather than changing Threadbear's own code, so Mike's updates come in
 cleanly later. A thread there gets its own copy of the code to work in, and when
 the change is ready and its checks pass, the agent lands it on your `main`
@@ -4980,7 +5070,8 @@ with its own switch in its Settings, and marks its lines as its own.
 
 While any thread is working, and for three minutes after, your Mac won't
 go to sleep on its own, so a long turn, or one you started from your
-phone, isn't cut off halfway. The screen still dims and locks as usual.
+phone, isn't cut off halfway. The same goes while Threadbear builds an
+update for itself. The screen still dims and locks as usual.
 It stops below 15% battery when you're not plugged in, and closing the
 lid on battery still puts the Mac to sleep. It's on unless you turn off
 Keep the Mac awake while threads work in Settings (⌘,) > General > Sleep.
@@ -5000,8 +5091,15 @@ diffs too, even when your Mac's asleep: its output, its input and diffs go up, a
 the same scrubbing, and are kept 30 days; output from files and commands that
 usually hold secrets stays on your Mac, and so do tool screenshots. Send tool output to Convex in Settings
 (⌘,) > Phone & browser > Full sync, or `tb settings full on|off`, sets it any time, from the
-runner's next start. `tb status` estimates how much of Convex's Free plan you're using and
-warns before you get near its limits. Pictures you paste into
+runner's next start. The
+[Thread search](#experiments) experiment, once you turn it on yourself, sends whole threads
+and their tool output to that same deployment too, scrubbed the same way, so your other
+computers can search them; threads in a private folder stay out. `tb status` estimates how much of Convex's Free plan you're using and
+warns before you get near its limits. Each of your other computers can keep
+150 MB of pictures and other files there. If one fills up, its new pictures wait on that
+computer, and it and your main Mac both say so. `tb runner pictures 500M` on your main
+Mac lets each keep more (Convex's Free plan holds 1 GB of files in all), and
+`tb runner pictures` shows how full each is. Pictures you paste into
 a message go up as they are, so your website can show them, and nothing can
 scrub a secret out of a picture: `"sync": { "pastedPictures": false }` in
 `runner.json` keeps them on your Mac. A photo you send from your phone passes
@@ -5009,7 +5107,7 @@ through that deployment on its way to the Mac and is deleted once the Mac has
 it; one you picked and never sent goes after a day. A message from the phone
 waits up to two weeks for its Mac to take it.
 Your name and your GitHub account's picture go up too, for the top of the
-iPhone's Inbox.
+Inbox on your phone.
 A thread you share can be read by anyone with its link, and only that thread.
 Its pictures are included unless you turn off Include pictures. The pictures are uploaded only while it's shared,
 and only real pictures from its own media folder: your attachments, the
@@ -5073,8 +5171,7 @@ you round the window, one part at a time: the window dims, one part lights
 up, and a card beside it says what it is, with an ⓘ that opens its page of
 these docs. A few made-up sample threads give it something to point at: a
 sample's row with its star, moon and box out, your views down the left,
-Highlights, moving a panel, and an example patch's button, Roll a die (it
-lives in `~/ThreadbearThreads/Welcome`). The samples are deleted when the
+Highlights, moving a panel, and Plugins. The samples are deleted when the
 tour ends. A Mac that joined a Threadbear you already use (setup's
 `--existing`) skips both, as does one that finished the tour in the Mac
 app.

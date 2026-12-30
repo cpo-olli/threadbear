@@ -1,8 +1,8 @@
 // What the pane beside the thread draws (`dump`'s `panels.pane`, the same
-// shape on both apps), for the highlights, previews, patches and folder steps.
+// shape on both apps), for the highlights, previews, panels and folder steps.
 import type { Dump } from './driver.ts';
 
-type PaneRow = { title: string; lead?: string | null; trailing?: string | null; note?: string | null; detail?: string | null; symbol?: string | null; ticked?: boolean | null; tone?: string | null; /** A list row's drawn symbol: its own icon, else its tone's shape. */ mark?: string | null; /** Its tone's shape beside the title, for a row with its own icon. */ toneMark?: string | null; /** A list row's switch (`toggle`); `pending` while a press is on its way. */ switch?: { id: string; on: boolean; symbol: string; pending: boolean } | null };
+type PaneRow = { title: string; lead?: string | null; trailing?: string | null; note?: string | null; detail?: string | null; symbol?: string | null; ticked?: boolean | null; tone?: string | null; /** A list row's drawn symbol: its own icon, else its tone's shape. */ mark?: string | null; /** Its tone's shape beside the title, for a row with its own icon. */ toneMark?: string | null; };
 type PaneBriefQuestion = { id: string; title: string; note?: string | null; tag: string; urgent: boolean; kind: string };
 type PaneBriefThread = { id: string; title: string; running: boolean; tag: string };
 export type PaneSection = {
@@ -23,9 +23,8 @@ export type Pane = {
   section: string;
   empty?: string | null;
   brief?: string[] | null;
-  cards?: string[] | null;
   sections?: PaneSection[] | null;
-  patches?: { id: string; source: string; waiting?: string | null; trusting?: boolean | null; gives?: string | null; error?: string | null; file?: string | null; changes?: string[]; diffs?: string[] }[] | null;
+  setupHooks?: { id: string; name: string; waiting: string | null; trusting: boolean | null; error: string | null; file: string | null; changes: string[]; diffs: string[] }[] | null;
   list?: PaneSection[] | null;
   image?: string | null;
   previewKind?: string | null;

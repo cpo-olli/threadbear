@@ -46,7 +46,8 @@ export const sendParams = (threadId: string, text: string, why: string) => ({ th
 //   (none) / green -> red    gone red: a fix thread is started, or the last
 //                            one, still open, is told it's red again
 //   red -> red               failed again on a newer run: its thread is told
-//   red -> green             passed: its thread is told
+//   red -> green             that run, run again, or a newer one passed: its
+//                            thread is told
 // GitHub not answering, or no finished run, moves nothing.
 export type Watch =
   | { state: 'green'; since: string; thread?: string }
@@ -88,6 +89,9 @@ async function step(w: HeldWorkflow, was: Watch | undefined, v: Verdict, threads
   if (v.state === 'unknown' || v.state === 'none') return {};
   if (v.state === 'green') {
     if (was?.state !== 'red') return was ? {} : { next: { state: 'green', since: now } };
+    // A pass from before the failure: the failed run is being run again, so
+    // it has no verdict and the one before it answered. Not green yet.
+    if (v.run && v.run.createdAt < was.told) return {};
     const next: Watch = { state: 'green', since: now, thread: was.thread };
     return (await threads.state(was.thread)) === 'gone' ? { next } : { next, act: { kind: 'send', thread: was.thread, text: greenText(w, v), why: "Main's CI passed again" } };
   }

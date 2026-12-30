@@ -16,7 +16,10 @@
 # 30 Nov: it starts the pretend ACP agent, a .mjs run by its #! line, as
 # acp-grok does), and nightly parity reports' (parity-report, 30 Nov: it
 # tests nightly.sh, which runs /usr/bin/python3 and only runs on a Mac, as
-# parity does).
+# parity does), and Cloud's copies of repos' (cloud-folders, 29 Dec: they
+# are only ever made on its own machine, which is Linux), and what a thread
+# in a Sprite names (sprite-files and sprite-tools, 29 Dec: only Cloud's own
+# machine has Sprites, and their paths are Linux's).
 account-isolation.test.ts
 acp-adapter.test.ts
 acp-background.test.ts
@@ -31,6 +34,7 @@ check-remote-line.test.ts
 check-remote-room-failures.test.ts
 claude-path.test.ts
 claude-trust.test.ts
+cloud-folders.test.ts
 codex-approvals.test.ts
 contracts.test.ts
 desktop-ci-paths.test.ts
@@ -42,7 +46,6 @@ gpui-driver-evidence.test.ts
 grok-out-of-usage.test.ts
 hangup-guard.test.ts
 highlights.test.ts
-home-patch-edits.test.ts
 instructions.test.ts
 land-alone-hosts.test.ts
 land-alone.test.ts
@@ -96,6 +99,8 @@ shared-cargo.test.ts
 shell-allowlist.test.ts
 site-build-check.test.ts
 slash-commands.test.ts
+sprite-files.test.ts
+sprite-tools.test.ts
 stage-update-hosts.test.ts
 stuck-jobs.test.ts
 sync-main.test.ts

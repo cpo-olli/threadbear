@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.mikerosoft.threadbear.kit.AccentChoice
 import com.mikerosoft.threadbear.kit.BackendApi
 import com.mikerosoft.threadbear.kit.CommandKey
@@ -34,10 +35,12 @@ import com.mikerosoft.threadbear.kit.PhoneAccount
 import com.mikerosoft.threadbear.kit.PhoneBackend
 import com.mikerosoft.threadbear.kit.PhoneCounts
 import com.mikerosoft.threadbear.kit.PhoneIdentity
+import com.mikerosoft.threadbear.kit.PhoneProfile
 import com.mikerosoft.threadbear.kit.PhoneProject
 import com.mikerosoft.threadbear.kit.PhoneRunner
 import com.mikerosoft.threadbear.kit.PhoneSection
 import com.mikerosoft.threadbear.kit.PhoneThread
+import com.mikerosoft.threadbear.kit.ProfileKeeper
 import com.mikerosoft.threadbear.kit.ScheduleWake
 import com.mikerosoft.threadbear.kit.SectionFolds
 import com.mikerosoft.threadbear.kit.ShareAsk
@@ -87,7 +90,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppModel(context: Context, private val scope: CoroutineScope) {
-    private val appContext = context.applicationContext
+    internal val appContext: Context = context.applicationContext
     private val store = PairingStore(context)
     private val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
     /** The client this pairing uses, for a command waiting for a connection to go out on the newest; another pairing has its own. */
@@ -606,6 +609,14 @@ class AppModel(context: Context, private val scope: CoroutineScope) {
             enqueueUserPrefsSave(UserPrefsPatch(accent = choice.wire), onlyIfUnset = false, baseline = UserPrefsPatch(accent = before.wire))
         }
     }
+    /** Whose Threadbear it is (API 193), kept so the picture's there before the backend answers. */
+    val profile = ProfileKeeper<ImageBitmap>(
+        scope,
+        saved = prefs.getString("profile", null)?.let { text -> runCatching { PhoneProfile.read(parseJson(text) as JsonObject) }.getOrNull() } ?: PhoneProfile(),
+        remember = { p -> prefs.edit().apply { if (p == null) remove("profile") else putString("profile", p.json.toString()) }.apply() },
+        failed = ::note,
+    )
+
     // Above init, which may connect: an initializer after it would set this
     // back to null once askIdentity had started.
     private var identityJob: Job? = null
@@ -913,6 +924,15 @@ class AppModel(context: Context, private val scope: CoroutineScope) {
                 }
             }.collect { remote -> receiveUserPrefs(remote) }
         }
+        scope.launch {
+            backendAnd { it >= BackendApi.PROFILE }.flatMapLatest { (b, supported) ->
+                val epoch = pairingEpoch
+                if (b == null || !supported) emptyFlow()
+                else b.profile().retryWhen { cause, _ ->
+                    if (cause is TransportError.Unauthorized) { report(cause); false } else { delay(2000); true }
+                }.catch { }.map { epoch to it }
+            }.collect { (epoch, heard) -> if (epoch == pairingEpoch) profile.receive(heard) }
+        }
         // Back online, or the socket came back: ask phone:me again (askIdentity).
         scope.launch {
             var was = false
@@ -1171,6 +1191,7 @@ class AppModel(context: Context, private val scope: CoroutineScope) {
         refusedWords.value = emptyMap()
         refusalsSaid.clear()
         _pushToken.value = null
+        profile.forget()
         shell.clear()
         shell.pushToken.value = null
         if (forget) scope.launch { pushLock.withLock { Push.forget(appContext) } }

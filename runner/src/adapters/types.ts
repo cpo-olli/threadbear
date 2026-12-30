@@ -2,6 +2,7 @@
 // turns, persistence and the protocol; an adapter only drives one CLI
 // process per live thread and reports normalised output. Claude and Codex
 // are the two implementations of AgentAdapter.
+import type { SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import type { SlashCommand } from '../slash-commands.ts';
 import type { CodeWrite } from '../code-writes.ts';
 import type {
@@ -24,6 +25,29 @@ import type {
   UsageResets,
   UsageWindow,
 } from '../protocol.ts';
+
+// Somewhere else the CLI runs: a thread's own Sprite (cloud-sprites.ts). The
+// folder has the same path there, and nothing of it is on this machine: what
+// the adapter reads of files it asks here. What comes back is untrusted, as the
+// agent has root there.
+export type SpriteHost = {
+  // The home folder there.
+  home: string;
+  // Starts the CLI there. `failure`: why it ended, when that wasn't its own
+  // doing. `hold`: reads no more of what it says for now. `unheard`: which of
+  // these messages (UserInput.id) its input isn't known to have taken.
+  start(o: { args: string[]; env: Record<string, string | undefined>; signal: AbortSignal; onStderr: (line: string) => void }): SpawnedProcess & { failure?: Error; hold(on: boolean): void; unheard(sent: string[]): string[] };
+  // That failure in words, as the kind of error that says whether to try again.
+  trouble(e: unknown): Error;
+  // A folder of this machine's the agent is told of by its path, put there too.
+  share(folder: string): void;
+  // A file there, by its path or from the thread's folder. Undefined when it can't be had, or is bigger.
+  read(file: string, max: number): Promise<Buffer | undefined>;
+  // What it was given to sign in with, blotted out of what it says.
+  clean(bytes: Buffer): Buffer;
+  // Which of these aren't there.
+  missing(files: string[]): Promise<string[]>;
+};
 
 export type StartSessionOptions = {
   threadId: string;
@@ -69,7 +93,7 @@ export type StartSessionOptions = {
   // to restricted threads (`main-vouch.ts`).
   followCheckout?: string;
   // Whether an edit of this file (absolute) changes code Threadbear runs
-  // by itself: a patch, what a hashed patch covers, Claude settings and
+  // by itself: a worktree.json and what it runs, Claude settings and
   // what they name (code-writes.ts). Outside Full access such an edit
   // always asks, with no "Always allow". The adapter checks the names in
   // code-writes.ts too, so leaving this out never asks less.
@@ -79,6 +103,8 @@ export type StartSessionOptions = {
   // the session must be able to stop them applying if the thread leaves
   // Full (askBeforeEveryTool).
   heldGrants?: boolean;
+  // Where the CLI runs, when it isn't this machine. Claude only.
+  sprite?: SpriteHost;
 };
 
 export type TurnResult = {
@@ -158,10 +184,10 @@ export type AdapterOutput =
   // Files an Edit or Write call left, sent only for one the CLI says it
   // made, just before its successful tool.result. Never for a preview (an
   // edit.diff before approval) or a denied or failed edit: the runner
-  // trusts patch files by these alone (patch-trust.ts). `sha256` is the
+  // trusts the scripts a setup or a hook runs by these alone (patch-trust.ts). `sha256` is the
   // hash of the bytes the edit wrote, rebuilt from the result. Only
   // Claude's adapter sends it: a Codex patch's result doesn't say what it
-  // wrote, so a patch file Codex writes waits for Mike. `mode`: the
+  // wrote, so one of those Codex writes waits for Mike. `mode`: the
   // thread's permission mode when the CLI let the call through, recorded
   // with the call (not read when the result comes, after a switch to Full
   // access); only 'full' trusts anything (code-writes.ts). Absent when it
@@ -285,6 +311,8 @@ export class SessionUsageLimitError extends Error {
 // network- or sleep-caused stall) can still report a lost connection.
 export class SessionNetworkError extends Error {
   override name = 'SessionNetworkError';
+  // From a CLI elsewhere (SpriteHost): the messages its input isn't known to have taken.
+  unheard?: string[];
 }
 
 export interface AgentSession {
@@ -393,6 +421,11 @@ export const MODEL_LIST_RETRY_MS = 5 * 60_000;
 // model on its server (GPT-6.3 Astra) with no CLI update to set off a read.
 export const MODEL_LIST_REFRESH_MS = 60 * 60_000;
 
+/** What became of a few words sent on a login: an answer, or it was refused as out of room or signed out. */
+export type LoginTry =
+  | { answered: true }
+  | { answered: false; errorKind: 'usageLimit' | 'auth'; error: string; limits?: Extract<AdapterOutput, { kind: 'limits' }> };
+
 export interface AgentAdapter {
   readonly provider: Provider;
   start(opts: StartSessionOptions, sink: SessionSink): AgentSession;
@@ -413,6 +446,9 @@ export interface AgentAdapter {
   // that has none yet, and for polling providers every limitsPollMs. null if the CLI
   // said nothing.
   readLimits?(account: Account): Promise<Extract<AdapterOutput, { kind: 'limits' }> | null>;
+  // Sends a few words on the login's year-long token, on `model`, to see
+  // whether it gets an answer. Undefined when that can't be told.
+  tryLogin?(account: Account, model?: string): Promise<LoginTry | undefined>;
   // Read even with room when the last reading is this old. Providers
   // without turn readings are also checked shortly after a turn.
   readonly limitsPollMs?: number;

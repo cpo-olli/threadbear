@@ -834,7 +834,12 @@ impl Threadbear {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if cmd["show"] == true {
-            cloud::hint_link(self.cloud.answer.state()).ok_or("Cloud has nothing to set up")?;
+            cloud::hint_link(
+                self.cloud.answer.state(),
+                &threadbear_core::chrono::Local::now(),
+            )
+            .filter(|l| l.press == Press::Show)
+            .ok_or("Cloud has nothing to set up")?;
             self.press_cloud(None, Press::Show, window, cx);
             return Ok(());
         }

@@ -5,7 +5,6 @@
 // Roaming.
 
 import fs from './trusted-fs.ts';
-import { startupEnv } from './startup-env.ts';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -13,27 +12,24 @@ type Probe = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; home?: strin
 
 export const IS_WINDOWS = process.platform === 'win32';
 
-// Windows, for now: a project's patch trusted by its hash, and a folder's
-// Claude Code settings, run nothing by themselves (hooks, worktree setup
-// and teardown, a live function's commands, Claude's hooks). Only a
-// patch's buttons run, when they're clicked. Following a script there
-// still has gaps a repo written to get round it could use: each of four
+// Windows, for now: a repo's worktree.json and a folder's Claude Code
+// settings run nothing by themselves (worktree setup and teardown, Claude's
+// hooks). Following a script there still has gaps a repo written to get round it could use: each of four
 // reviews found about six more ways to run a program the hash didn't
 // cover (Mike, 19 Nov 2026). THREADBEAR_CLICKS_ONLY=1 turns it on
 // anywhere, and =0 off, both for tests: the unit tests turn it off
 // (test/helpers/clean-env.ts), as most check what the follow lets run once
 // this goes, and clicks-only.test.ts turns it on. The runner's own
 // variables are set by its Scheduled Task, which no thread can change.
-// Read once, as this loads, before any patch's code runs in the runner's
-// process: one that set process.env later would otherwise turn the rule
-// off (Codex's review, 19 Nov).
+// Read once, as this loads: anything that set process.env later would
+// otherwise turn the rule off (Codex's review, 19 Nov).
 const CLICKS_ONLY_SET = process.env.THREADBEAR_CLICKS_ONLY;
 export function clicksOnly(env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): boolean {
   const set = env ? env.THREADBEAR_CLICKS_ONLY : CLICKS_ONLY_SET;
   return set === '1' || (platform === 'win32' && set !== '0');
 }
 
-export const CLICKS_ONLY_NOTE = "On Windows, a project's hooks, teardown and live commands don't run by themselves for now. Its buttons still run when you click them, and a new worktree's setup is run by its agent.";
+export const CLICKS_ONLY_NOTE = "On Windows, a project's teardown doesn't run by itself for now, and a new worktree's setup is run by its agent.";
 
 // %LOCALAPPDATA%, or where Windows puts it when the variable is missing. A
 // home other than this user's (a test's temp folder) gets its own, so a
@@ -119,8 +115,7 @@ export function realPath(p: string, q: RealProbe = {}): string {
 // safe-git.ts turns those off by name.
 export function noHooksPath(p: Probe = {}): string {
   if ((p.platform ?? process.platform) !== 'win32') return '/dev/null';
-  // From before any patch ran (startup-env.ts): git is told this path.
-  const env = p.env ?? startupEnv();
+  const env = p.env ?? { ...process.env };
   return path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'ntdll.dll');
 }
 
@@ -145,6 +140,24 @@ export function isLocalPath(p: string, windows: boolean = IS_WINDOWS): boolean {
   if (!windows) return true;
   if (/^[\\/]{2}/.test(p)) return false;
   return !p.split(/[\\/]/).some((part) => /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\.|:|$)/i.test(part));
+}
+
+// What `named`, a path in a file in `dir` (a .git file's), leads to, or
+// undefined for one isLocalPath keeps clear of: on Windows, another computer.
+// From a folder that's on a share already, the same share will do.
+export function pathNamedIn(dir: string, named: string, windows: boolean = IS_WINDOWS): string | undefined {
+  if (!windows) return path.posix.resolve(dir, named);
+  const to = path.win32.resolve(dir, named);
+  // A computer with no share after it, which Node takes for a folder of the drive or share `dir` is on, and Windows doesn't.
+  if (/^[\\/]{2}/.test(named) && !/^[\\/]{2}/.test(path.win32.resolve('C:\\', named))) return undefined;
+  // \\?\C:\x is C:\x, and \\?\UNC\nas\team is \\nas\team, which Node takes for a
+  // share called UNC whoever's it is. Any other of those is a device.
+  const plain = (p: string) => p.replaceAll('/', '\\').replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
+  const at = plain(to);
+  if (isLocalPath(at, true)) return to;
+  const from = plain(dir);
+  const share = (p: string) => path.win32.parse(`${p}\\`).root.toLowerCase();
+  return !/^\\\\[?.]\\/.test(at) && !isLocalPath(from, true) && share(from) === share(at) && isLocalPath(at.slice(1), true) ? to : undefined;
 }
 
 // npm beside a Node: its `npm` link elsewhere, and on Windows its script,

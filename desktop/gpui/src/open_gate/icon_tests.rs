@@ -121,7 +121,7 @@ fn an_application_icon_is_its_own_icns_read_off_the_main_thread() {
 }
 
 /// An icon file that climbs out, is a link out, or isn't there, is no icon:
-/// the patch shows its symbol.
+/// its panel shows its symbol.
 #[test]
 fn an_application_icon_never_leaves_its_bundle() {
     let climbs = bundle("climbs", "../../../../Multi", true);

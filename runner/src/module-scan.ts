@@ -1,5 +1,5 @@
 // What a script or module loads, read from its syntax (scanModule), and how
-// patch trust follows it from a folder (followOptions). Split out of
+// Threadbear follows it from a folder (followOptions). Split out of
 // patch-trust.ts (24 Nov 2026) as a plain move, so claude-trust.ts can follow
 // a settings file's scripts without importing patch-trust.ts, which imports it
 // (mikecann-lint's no-import-cycle).
@@ -10,7 +10,7 @@ import { parseSync } from 'oxc-parser';
 import { programMemo, Reads, type FollowOptions } from './script-trust.ts';
 import { realPath } from './platform.ts';
 
-// scanModule for a script a patch's command runs: its problem as words.
+// scanModule for a script a command runs: its problem as words.
 // `reads`: the follow's (FollowOptions.scanJs), which the package.json that
 // says whether it's a module is read through; `moduleFrom` is that file.
 export function scriptScan(src: string, file: string, reads: Reads = new Reads()): { specifiers: string[]; packages: string[]; strings: string[]; launches?: string; problem?: string; moduleFrom?: string } {
@@ -22,7 +22,7 @@ export function scriptScan(src: string, file: string, reads: Reads = new Reads()
   const sloppy = found === undefined && sloppyThis !== undefined && !/\.m[jt]s$/.test(file) && !strict;
   const mode = sloppy && /\.[jt]sx?$/.test(file) ? typeModule(path.dirname(file), reads) : undefined;
   const moduleFrom = mode?.from;
-  const big = mode?.module === 'big' ? `its package.json (${mode.from}) is over ${MAX_PACKAGE_JSON_BYTES / 1024} KB, more than patch trust reads to tell whether it's a module.` : undefined;
+  const big = mode?.module === 'big' ? `its package.json (${mode.from}) is over ${MAX_PACKAGE_JSON_BYTES / 1024} KB, more than Threadbear reads to tell whether it's a module.` : undefined;
   const problem = found ?? (sloppy && mode?.module !== true ? { kind: 'computed' as const, line: sloppyThis!, code: 'this' } : undefined);
   const launches = at ? `line ${at.line} starts other programs itself (\`${at.code}\`), and what it runs isn't followed: it could be read from a file no hash covers. Run them from a shell script instead.` : undefined;
   if (!problem) return { specifiers, packages, strings, ...(launches ? { launches } : {}), ...(moduleFrom ? { moduleFrom } : {}) };
@@ -32,7 +32,7 @@ export function scriptScan(src: string, file: string, reads: Reads = new Reads()
     strings,
     ...(launches ? { launches } : {}),
     ...(moduleFrom ? { moduleFrom } : {}),
-    problem: problem.kind === 'parse' ? `can't be read (${problem.code}, line ${problem.line}), so patch trust can't check what it loads.` : (big ?? `line ${problem.line} loads code by a name worked out as it runs (\`${problem.code}\`), which patch trust can't follow.`),
+    problem: problem.kind === 'parse' ? `can't be read (${problem.code}, line ${problem.line}), so Threadbear can't check what it loads.` : (big ?? `line ${problem.line} loads code by a name worked out as it runs (\`${problem.code}\`), which Threadbear can't follow.`),
   };
 }
 
@@ -85,23 +85,17 @@ export const SCANNED = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.tsx', '.
 //
 // Covers how a module loads code by name: the module system and what hands
 // it out (`createRequire`, `node:module`, `getBuiltinModule`), workers, vm
-// and eval. Not shell commands or child processes: a patch's commands run
-// anything by design, and the scripts they name are hashed (namedPaths).
+// and eval. Not shell commands or child processes (`launches`).
 // `strings`: every plain string in it, which a script's checks read for
 // paths of files it may run (script-trust.ts).
-// `packages`: the bare specifiers it imports (`zod`, `node:fs`). A patch
-// may import only builtins (patchHash); a script's are followed only when
-// the repo commits them (tracked-packages.ts).
-//
-// `data` and `worktree`: strings found only as fields of the default export
-// that aren't commands (patchRoles), or only as its `worktree` setup and check
-// (writeRunsAsCode). Never a reason to hash less: `strings` still has them.
+// `packages`: the bare specifiers it imports (`zod`, `node:fs`), followed only
+// when the repo commits them (tracked-packages.ts).
 //
 // `launches`: where it starts other programs itself (a child_process or
 // cluster import, a package known to wrap them, `Bun`, `Deno`,
 // `process.execve`), which a script's follow can't see past: what it runs
 // may be read from data no hash covers (Daybreak 165).
-export type ModuleScan = { specifiers: string[]; packages: string[]; strings: string[]; data?: string[]; worktree?: string[]; launches?: { line: number; code: string }; sloppyThis?: number; strict?: true; problem?: { kind: 'computed' | 'parse'; line: number; code: string } };
+export type ModuleScan = { specifiers: string[]; packages: string[]; strings: string[]; launches?: { line: number; code: string }; sloppyThis?: number; strict?: true; problem?: { kind: 'computed' | 'parse'; line: number; code: string } };
 
 export function scanModule(src: string, file: string): ModuleScan {
   const ext = path.extname(file);
@@ -120,16 +114,6 @@ export function scanModule(src: string, file: string): ModuleScan {
   const specifiers = new Set<string>();
   const packages = new Set<string>();
   const strings = new Set<string>();
-  // Each string by what it's for: one used as anything else even once is
-  // kept out of `data` and `worktree`, as it might be a command.
-  const roles = new Map<AstNode, 'data' | 'worktree'>();
-  const seen = { data: new Set<string>(), worktree: new Set<string>(), other: new Set<string>() };
-  const giveRole = (n: AstNode, role: 'data' | 'worktree') => {
-    if (plainString(n) === undefined) return;
-    roles.set(n, role);
-    if (n.type === 'TemplateLiteral') roles.set(n.quasis[0], role);
-  };
-  let readsBack = false;
   let problem: { start: number; end: number } | undefined;
   let launches: AstNode | undefined;
   const launch = (n: AstNode) => {
@@ -282,15 +266,7 @@ export function scanModule(src: string, file: string): ModuleScan {
     if (text !== undefined && strings.size < 5000) strings.add(text);
     // The fixed parts of `node ${x}`, which may name files too.
     if (node.type === 'TemplateElement' && typeof node.value?.cooked === 'string' && strings.size < 5000) strings.add(node.value.cooked);
-    // `this` or a getter can read a literal back as something else (a hook's
-    // `get run() { return this.title; }`), so nothing here has a role.
-    if (node.type === 'ThisExpression' || (node.type === 'Property' && node.kind !== 'init')) readsBack = true;
-    const said = text ?? (node.type === 'TemplateElement' && typeof node.value?.cooked === 'string' ? (node.value.cooked as string) : undefined);
-    if (said !== undefined) seen[roles.get(node) ?? 'other'].add(said);
     switch (node.type) {
-      case 'ExportDefaultDeclaration':
-        if (node.declaration.type === 'ObjectExpression') patchRoles(node.declaration, giveRole);
-        break;
       case 'ImportDeclaration':
       case 'ExportNamedDeclaration':
       case 'ExportAllDeclaration':
@@ -444,8 +420,6 @@ export function scanModule(src: string, file: string): ModuleScan {
     specifiers: [...specifiers],
     packages: [...packages],
     strings: [...strings],
-    data: readsBack ? [] : [...seen.data].filter((s) => !seen.other.has(s) && !seen.worktree.has(s)),
-    worktree: readsBack ? [] : [...seen.worktree].filter((s) => !seen.other.has(s)),
     ...(launches ? { launches: { line: lineAt(launches.start), code: src.slice(launches.start, launches.end).replace(/\s+/g, ' ').slice(0, 80) } } : {}),
     ...(problem ? { problem: { kind: 'computed' as const, line: lineAt(problem.start), code: src.slice(problem.start, problem.end).replace(/\s+/g, ' ').slice(0, 80) } } : {}),
   };
@@ -475,7 +449,7 @@ const WHOLE_MEMBERS = [...PROCESS_WHOLE, 'children', 'parent', 'main', 'cache', 
 // Not a class's own `constructor() {}` or an object literal's key, which
 // define rather than read. What can't be refused by a scan is a script
 // written to hide it (`o[a][b](c)` with keys worked out as it runs), and a
-// child process running whatever it's handed, which a patch's commands do
+// child process running whatever it's handed, which a repo's scripts do
 // by design: the card that trusts it is what reads for those.
 const CODE_REACH = [
   'eval', 'Function', 'constructor', 'AsyncFunction', 'GeneratorFunction', 'AsyncGeneratorFunction',
@@ -490,7 +464,7 @@ const LOADER_MODULES = [
 ];
 // Modules that start other programs (ModuleScan.launches): Node's own, and
 // the packages most used to wrap them. Any installed package could, and
-// isn't followed, as for patches; these are the ones named for it.
+// isn't followed; these are the ones named for it.
 const LAUNCHER_PACKAGES = new Set([
   'child_process', 'cluster', 'bun', 'execa', 'cross-spawn', 'zx', 'shelljs', 'node-pty', '@homebridge/node-pty-prebuilt-multiarch', 'tinyexec',
   'nano-spawn', 'spawn-sync', 'cross-spawn-async', '@npmcli/promise-spawn', '@npmcli/run-script', '@expo/spawn-async', 'spawndamnit',
@@ -536,38 +510,6 @@ function plainString(n: AstNode): string | undefined {
   return undefined;
 }
 
-// The literals of a patch's `export default { ... }` that aren't commands:
-// shown, sent to an agent or matched, never handed to a shell
-// (readPatchModule in patches.ts). Only there, written in place: that object
-// has no name, so nothing else in the file can run what's in it, where
-// `{ title: 'x' }` anywhere else might be read back as `run: o.title` (Codex's
-// review). Anything less plain than this isn't given a role.
-const PATCH_FIELDS = new Set(['icon', 'appliesTo']);
-const ITEM_FIELDS = new Set(['title', 'note', 'icon', 'on', 'tell', 'prompt', 'url', 'edited']);
-function patchRoles(patch: AstNode, give: (n: AstNode, role: 'data' | 'worktree') => void): void {
-  const fields = (o: AstNode): [string, AstNode][] => o.properties.flatMap((p: AstNode) => {
-    const name = p.type === 'Property' ? propertyKey(p) : undefined;
-    return name === undefined ? [] : [[name, p.value] as [string, AstNode]];
-  });
-  const list = (v: AstNode): AstNode[] => (v.type === 'ArrayExpression' ? v.elements.filter(Boolean) : [v]);
-  for (const [name, value] of fields(patch)) {
-    if (PATCH_FIELDS.has(name)) list(value).forEach((v) => give(v, 'data'));
-    else if (name === 'worktree' && value.type === 'ObjectExpression') {
-      for (const [k, v] of fields(value)) {
-        // Not `teardown`: it runs in the thread's worktree as the agent left
-        // it, as the thread is archived, so what it reaches counts as code
-        // like any other command's.
-        if (k === 'setup' || k === 'check') give(v, 'worktree');
-        else if (k === 'keep') list(v).forEach((e) => give(e, 'data'));
-      }
-    } else if ((name === 'actions' || name === 'panels' || name === 'hooks') && value.type === 'ArrayExpression') {
-      for (const item of list(value)) {
-        if (item.type === 'ObjectExpression') for (const [k, v] of fields(item)) if (ITEM_FIELDS.has(k)) give(v, 'data');
-      }
-    }
-  }
-}
-
 // The name of an object literal's `name: value`, unless it's worked out.
 function propertyKey(n: AstNode): string | undefined {
   if (n.computed) return undefined;
@@ -590,8 +532,8 @@ function isReference(parent: AstNode | undefined, key: string | undefined): bool
 
 // Paths a module names that start ./ or ../, anywhere: in a command
 // (`setup: "./scripts/setup.sh --fast"`), an argument, a comment. Extra
-// matches only add files to the hash. Pictures are left out: an icon is
-// only ever shown, and redrawing one shouldn't ask about the patch again.
+// matches only add files to the hash. Pictures are left out: one is
+// only ever shown, and redrawing it shouldn't ask again.
 //
 // Linear in the text: the match is one greedy run with nothing after it to
 // backtrack into, and the trailing dots and colons (a sentence's full stop)
@@ -616,7 +558,7 @@ export function namedPaths(src: string): string[] {
 }
 
 // What script-trust needs to follow a command run from `folder` (a Claude
-// Code hook, claude-trust.ts) the way it follows a patch's: the same
+// Code hook, claude-trust.ts) the way it follows a setup's: the same
 // module scan and import resolution, bounded by the repo's top.
 // A JavaScript file that starts programs itself can't be followed past
 // (FollowOptions.launches): a schedule's check run by its digest, or a hook.

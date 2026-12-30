@@ -45,19 +45,18 @@ It was all this one file once. Work made on that comes across by itself in `tb l
 | [hibernation.md](protocol/hibernation.md) | Hibernate in words, Or if inbox empties |
 | [threads.md](protocol/threads.md) | New threads from a disconnected phone, Pictures in a message, Videos from the phone, Send fast once, Queued calls, Plan first, Slash commands, A council, Context breakdown, Editing a message, Who started a thread, Who archived a thread, Search, Asking for a thread, Searching what was said, Searching Agent Archive, What Mike last asked, What Mike first asked (taken out), Loose ends, Nested threads, A quiet inbox, Inbox guess, Secrets |
 | [patches.md](protocol/patches.md) | Patches, The Convex panel |
-| [trust.md](protocol/trust.md) | Trusting a repo's patches, What changed, Trusting a folder's Claude Code hooks, Git used for worktrees and deployment, Sandboxed threads (taken out) |
+| [trust.md](protocol/trust.md) | Trusting a repo's worktree setup, What changed, Trusting a folder's Claude Code hooks, Git used for worktrees and deployment, Sandboxed threads (taken out) |
 | [panels.md](protocol/panels.md) | Highlights, Worktrees, Showing panels, The Browser panel, Pull requests, Connectors, Shared MCP connections |
 | [projects.md](protocol/projects.md) | Projects, Tasks, Adding tasks from a shortcut, Schedules, Recipes, Habits |
 | [runners.md](protocol/runners.md) | Other runners' threads, Personal cloud runner, Other runners' threads through the backend, Asking another runner, Sharing |
 | [moves.md](protocol/moves.md) | Moving a thread to another runner, Sync, Devices |
 | [keys.md](protocol/keys.md) | Runner keys, Archive text |
 | [tools.md](protocol/tools.md) | Tools for agents, Agent plugins |
-| [cloud-start.md](protocol/cloud-start.md) | `threads.create` with `cloud: true`, `ThreadSummary.cloudStart`, What Cloud is asked, `cloudRunner.changed`, GitHub |
+| [cloud-start.md](protocol/cloud-start.md) | `threads.create` with `cloud: true`, `ThreadSummary.cloudStart`, What Cloud is asked, `cloudRunner.changed`, GitHub, Codex |
 | [outside.md](protocol/outside.md) | Outside content, Switching the hold off, A linked runner.json, and what the watcher runs, What the watcher runs, pinned, The hold's states |
-| [plugins.md](protocol/plugins.md) | Plugins that add things you see, The package, After a turn, A panel with a server, The page, A read, Limited and Full access, Finding one, or having it made, Other people's, from the directory, Requests |
+| [plugins.md](protocol/plugins.md) | Plugins that add things you see, The package, After a turn, A panel with a server, A section in the thread list, A panel in no thread, The page, A read, Asking a site, Signing in, Limited and Full access, Where it's on, Finding one, or having it made, Old patches, Other people's, from the directory, Requests |
 | [quilt.md](protocol/quilt.md) | `quilt.get`, A square's life, `quilt.updated`, The squares |
 | [task-workspace.md](protocol/task-workspace.md) | Status, and whether it needs you, Which threads are linked, Who adds what, Said aloud, Closing an agent's subtask, No task offers, Closing on the done card, On the phone and the website, The Tasks badge, Task management by agents, Asking the librarian about a task, Asking from the phone and the website, Follow-up suggestions, Saved views (desktop), Tasks in the Inbox, Saved views on the website |
-| [trust-shared.md](protocol/trust-shared.md) | What a trusted patch shares |
 <!-- /sections -->
 
 ## Ordering and reconnects

@@ -1517,3 +1517,27 @@ test("tb status names the check hosts main's build is waiting for", async () => 
   assert.match(hostWaitWords({ ...w, hosts: ['a', 'b', 'c'] }), /^waiting for a, b or c to check main \(none has been free since /);
   assert.match(hostWaitWords({ ...w, hosts: [] }), /^waiting for a check host to check main \(none has been free since /);
 });
+
+// main.ts keeps the Mac awake on it: a build left alone was slept through.
+test('building() is true only while a backend deploy or a build of main runs', async () => {
+  const during: boolean[] = [];
+  const h: Harness = harness({}, {
+    deployBackend: async () => {
+      during.push(h.u.building());
+      return { ok: true };
+    },
+    // Asked between the two.
+    pendingRestart: () => {
+      during.push(h.u.building());
+      return undefined;
+    },
+    deploy: async () => {
+      during.push(h.u.building());
+      return { ok: false, error: 'boom' };
+    },
+  });
+  assert.equal(h.u.building(), false);
+  await h.u.check();
+  assert.deepEqual(during, [true, false, true]);
+  assert.equal(h.u.building(), false, 'a failed build lets the Mac sleep again');
+});

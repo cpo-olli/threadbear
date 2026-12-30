@@ -313,10 +313,11 @@ type ThreadSummary = {
   contextWindow?: number // the model's context window, when the CLI reports it
                         // (Claude: its result's modelUsage, for the session's model)
   costUsd?: number      // total for the thread so far, if known (Codex reports none)
-  panels?: Panel[]      // from the folder's patches (see Patches); absent when there are none
+  panels?: Panel[]      // plugins' and the built-in ones (see Patches); absent when there are none
   actions?: Action[]    // likewise
-  hooks?: Hook[]        // likewise
-  patches?: PatchInfo[] // the patches that apply to the folder; absent when there are none
+  patches?: PatchInfo[] // what of the folder's own has a say (see Patches): its
+                        // worktree.json, its Claude Code settings while they
+                        // wait, and what's built in; absent when there's none
   background?: BackgroundTask[] // what the live CLI is still running in
                         // the background: sub-agents and shell jobs
                         // started with run_in_background, Monitor and the
@@ -393,7 +394,7 @@ type ThreadProject = {
 }
 
 type Action = {
-  id: string            // "<patch>.<slug of the title>": "reseed.reseed-dev-db"
+  id: string            // "plugin.<plugin id>.<its id>", or a built-in's: "worktree.land"
   title: string
   kind: "command" | "prompt" | "url"
   command?: string      // kind "command": run by `actions.run`, in `folder`
@@ -403,87 +404,73 @@ type Action = {
                         // on: no RPC, nothing in the transcript. The phone
                         // gets these through Sync (`links`) for active
                         // (unarchived) threads; archived threads omit them so
-                        // listing the den never kicks off folder patch reads.
+                        // listing the den never reads their folders.
                         // An older
                         // client reads the unknown kind as a command and
                         // calls `actions.run`, which opens it on the runner's
                         // Mac and answers `{ ok: true, durationMs }`
-  patch: string
-  folder?: string       // where the command runs: the project folder the
-                        // patch came from. Absent: the thread's own folder
-  projectId?: string    // the project whose folder gave it (see Projects)
+  patch: string         // who gave it: "plugin:<plugin id>", or "worktree" or
+                        // "council" for the runner's own
+  folder?: string       // where the command runs: the project folder it's
+                        // for. Absent: the thread's own folder
   note?: string
-  icon?: string         // an SF Symbol for the chip: the action's own `icon`,
-                        // else its patch file's; absent: the client's default
-  badge?: number        // see Patches, "Live state"
-}
-
-type Hook = {
-  id: string            // "<patch>.<slug of the title>"
-  title: string
-  on: "turn.end"        // when it runs: after a turn the agent completed (not one it was interrupted in, or failed)
-  command: string       // run in `folder`, as an action's command is
-  exec?: string         // for a patch trusted by its hash: what the runner
-                        // really runs, `command`'s script by absolute path
-                        // (see "Trusting a repo's patches"); show `command`
-  edited?: string       // only after a turn that edited a file matching this glob, relative to `folder` ("**/*.ts")
-  tell: "failures" | "always" | "never"  // when its result is sent to the agent as a message (see Patches)
-  patch: string
-  folder?: string       // as Action's; a hook from a project folder only
-                        // sees edits inside that folder
-  projectId?: string
-  note?: string
+  icon?: string         // an SF Symbol for the chip; absent: the client's default
+  iconFile?: string     // or a picture for it instead (absolute path)
+  badge?: number        // a count on it, from what its plugin read
 }
 
 type PatchInfo = {
-  id: string            // "convex", "xcode", or a patch file's name without its extension
-  source: "builtin" | "home" | "project" | "claude" // claude: the thread
+  id: string            // "worktree-setup", "claude-settings", or a built-in's:
+                        // "convex", "xcode"
+  source: "builtin" | "project" | "claude" // project: the repo's
+                        // `.threadbear/worktree.json`. claude: the thread
                         // folder's Claude Code settings, listed only while
                         // they're waiting (see "Trusting a folder's Claude
                         // Code hooks"); a client that doesn't know it shows
                         // it as a project's
-  file?: string         // the module, for home and project patches
+  file?: string         // the worktree.json, or the first settings file
   folder?: string       // set (with projectId) when it came from one of
                         // the thread's projects' folders rather than its
-                        // own: the folder holding `.threadbear/`, or a
-                        // built-in's project folder
+                        // own: a built-in's project folder
   projectId?: string
-  error?: string        // the file couldn't be loaded, and gives nothing until it's fixed
-  untrusted?: "new" | "changed" // a project's patch file that isn't trusted, so
-                        // wasn't loaded and gives nothing: "new" when its repo
-                        // isn't trusted, "changed" when it is but this folder
-                        // waits again or a script it runs by itself changed
-                        // (see "Trusting a repo's patches")
+  error?: string        // it can't be used as it is, and nothing in it runs until it's fixed
+  liveError?: string    // why part of it doesn't run here (a teardown, on Windows)
+  untrusted?: "new" | "changed" // it isn't trusted, so nothing in it runs:
+                        // "new" when its repo's never was, "changed" when it
+                        // was but this folder waits again or a script it runs
+                        // by itself changed (see "Trusting a repo's worktree
+                        // setup")
   hash?: string         // with untrusted: the version patches.trust is checked against
-  helpers?: string[]    // with untrusted: the files in its .threadbear folder
-                        // it imports (absolute)
+  helpers?: string[]    // with untrusted: the other files the hash covers
+                        // (absolute)
+  grants?: string[]     // with untrusted, a folder's Claude Code settings in a
+                        // thread that asks first: what they'd let run without
+                        // asking, in words
   changes?: {          // with untrusted "changed": why (see "What changed")
     note?: string       // the folder waits again, and why
     since?: string      // ISO time the scripts were last approved
-    recheck?: true      // older runners only
     files?: { path: string; was: "changed" | "added" | "removed";
               commits?: { sha: string; subject: string }[]; moreCommits?: number;
               uncommitted?: true; diff?: string }[] // path from the folder holding
                         // .threadbear/; diff: "- ", "+ ", "  " lines, "…" between hunks
   }
-  editsAsk?: string     // a patch that loads without a hash runs something
-                        // Threadbear can't follow, so threads in Ask and Auto
-                        // ask before every file edit: which, why, and what to
-                        // change (see "Agent writes that run as code")
 }
 
 type Panel = {
-  id: string            // unique within the thread: "convex.dashboard", "xcode.simulator"
+  id: string            // unique within the thread: "convex.dashboard", "plugin.<plugin id>.<its id>"
   title: string         // the tab's label
   kind: "url" | "image" | "list" // a page in a web view, a picture the runner
-                        // draws on request, or rows the runner gets from the
-                        // patch on request (see Patches)
+                        // draws on request, or rows the runner gets from its
+                        // plugin on request
   url?: string          // kind "url": the page; also what Open in browser opens
   icon?: string         // an SF Symbol name for its button on the right-hand
                         // rail; absent: the client picks one by kind
-  patch: string         // the patch it came from: "convex", "xcode"
-  projectId?: string    // as Action's
+  iconFile?: string     // or a picture instead (absolute path)
+  patch: string         // where it's from: "plugin:<plugin id>", "convex", "xcode"
+  projectId?: string    // a built-in one's: the project whose folder gave it (see Projects)
   note?: string         // one line about it: the deployment, the project
+  badge?: number        // a count on its button, from what its plugin read
+  summary?: string      // a line or few (at most four) for its card in Highlights
   convex?: {            // the built-in Convex panel for a cloud deployment,
                         // or a project's local one (`local:`):
     deployment: string  // its name, "happy-otter-123"
@@ -500,7 +487,7 @@ type Panel = {
                         // dashboard with panels.convexKey (see "The Convex
                         // panel"); one that doesn't shows `url`
   from?: string         // a panel button's (see Reply buttons): the folder
-                        // whose patch it is, as the thread isn't there
+                        // it's from, as the thread isn't there
 }
 
 // One row of a `list` panel (panels.render).
@@ -520,15 +507,6 @@ type PanelItem = {
                         // section, drawn where it changes ("Waiting · 1"); at most 80 characters
   trailing?: string     // short and faint at the end of the title's line, like a date
                         // ("5d"); at most 24 characters
-  toggle?: {            // a switch drawn as an icon at the end of the title's line, lit
-                        // when on and faint when off; a press sends panels.toggle. Only
-                        // on rows of a panel whose patch has a `toggle` function (see
-                        // Patches, "Row toggles"); dropped from any other panel's rows
-    id: string          // what panels.toggle hands back; at most 200 characters
-    on: boolean
-    icon?: string       // an SF Symbol name; absent: "power"
-    title?: string      // its tooltip ("Auto-fix #812"); at most 80 characters
-  }
 }
 
 // A grouping above folders that carries goals, state and notes forward
@@ -536,7 +514,7 @@ type PanelItem = {
 type Project = {
   id: string            // "p_" and 8 hex characters
   title: string
-  folders: string[]     // absolute paths, in the order patches load from them
+  folders: string[]     // absolute paths, in the order their panels come
   goals: string         // a few lines: what it's for, what done looks like
   state: string         // a few lines: where it's up to, what's next
   notes: string         // markdown: decisions, gotchas, commands, links

@@ -176,8 +176,10 @@ export function conversionSide(input: string, cap: number): number {
   return Math.min(cap, Math.max(width, height));
 }
 
-// convertImageSync without blocking: true when `out` was made.
-export function convertImage(src: string, out: string, o: ConvertOptions, timeoutMs = 20_000): Promise<boolean> {
+// convertImageSync without blocking: true when `out` was made. Longer on
+// Windows, where starting PowerShell on a busy machine can take most of the
+// time: one that usually took 3 s ran past 20 on GitHub's (29 Dec 2026).
+export function convertImage(src: string, out: string, o: ConvertOptions, timeoutMs = WINDOWS ? 60_000 : 20_000): Promise<boolean> {
   const cmd = convertCommand(src, out, o);
   if (!cmd) return Promise.resolve(false);
   return new Promise((resolve) => execFile(cmd[0], cmd[1], { timeout: timeoutMs, windowsHide: true }, (err) => resolve(!err && fs.existsSync(out))));

@@ -167,8 +167,7 @@ impl Threadbear {
             DragSurface::Threads => self
                 .shown_sections(cx, now_ms())
                 .iter()
-                .filter(|s| !s.rows.is_empty() || s.key == "inbox")
-                .filter(|s| self.section_shows(s.key))
+                .filter(|s| self.section_drawn(s, false))
                 .map(|s| s.key)
                 .collect(),
         }
@@ -346,7 +345,8 @@ impl Threadbear {
         if changed {
             match active.heading.surface {
                 DragSurface::Threads => {
-                    self.sidebar.section_order = new_order;
+                    // One turned on since it was picked up isn't in it.
+                    self.sidebar.section_order = self.with_plugins_placed(&new_order);
                     self.sidebar_settings_changed(cx);
                 }
             }
@@ -578,11 +578,10 @@ pub(crate) async fn section_drag_command(
     let from_raw = cmd["from"]
         .as_str()
         .ok_or("from must name a sidebar section")?;
-    let (surface, key_by_name): (DragSurface, fn(&str) -> Option<&'static str>) = (
-        DragSurface::Threads,
-        threadbear_core::section_drag::section_key_by_name,
-    );
-    let from_key = key_by_name(from_raw).ok_or_else(|| format!("unknown section {from_raw:?}"))?;
+    let surface = DragSurface::Threads;
+    let key_by_name = |name: &str, cx: &AsyncApp| app.read_with(cx, |t, _| t.section_named(name));
+    let from_key =
+        key_by_name(from_raw, cx).ok_or_else(|| format!("unknown section {from_raw:?}"))?;
 
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .map_err(|e| e.to_string())?;
@@ -628,7 +627,7 @@ pub(crate) async fn section_drag_command(
 
     let target_idx = if let Some(to_raw) = cmd["to"].as_str() {
         let to_key =
-            key_by_name(to_raw).ok_or_else(|| format!("unknown target section {to_raw:?}"))?;
+            key_by_name(to_raw, cx).ok_or_else(|| format!("unknown target section {to_raw:?}"))?;
         visible
             .iter()
             .position(|k| *k == to_key)

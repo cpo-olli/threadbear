@@ -158,6 +158,34 @@ test('a red stretch gets one fix thread, told when it fails again and when it pa
   assert.equal(fs.readdirSync(cache.dir).filter((n) => n.startsWith('other')).length, 0);
 });
 
+test('a failed run being run again is not green on the strength of the pass before it', async () => {
+  const root = repo();
+  let now = Date.parse('2026-12-29T20:00:00Z');
+  const cache = { dir: path.join(tmpDir(), 'gate'), now: () => now };
+  const { s, gh } = github();
+  const r = runner();
+  const look = async () => {
+    now += FRESH_MS + 1;
+    return watchRed(root, { gh, threads: r.threads, cache, now: () => now });
+  };
+  const before = run(1, 'success', '2026-12-29T14:00:00Z');
+  s.runs = [run(2, 'failure', '2026-12-29T20:31:00Z', '2026-12-29T20:53:00Z'), before];
+  await look();
+  assert.equal(r.started.length, 1);
+
+  // gh run rerun: run 2 has no verdict while it goes, so GitHub's last finished run is the old pass.
+  s.runs = [{ ...run(2, '', '2026-12-29T20:31:00Z', '2026-12-29T21:01:00Z'), status: 'in_progress' }, before];
+  assert.deepEqual(await look(), []);
+  assert.equal(r.sent.length, 0);
+  assert.equal(readWatch(cache.dir, 'desktop.yml')?.state, 'red');
+
+  // It passes: told now, about that run.
+  s.runs = [run(2, 'success', '2026-12-29T20:31:00Z', '2026-12-29T21:10:00Z'), before];
+  await look();
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0].text, /is green on main again: https:\/\/github\.com\/o\/r\/actions\/runs\/2/);
+});
+
 test("a thread that couldn't be started is tried again next look, and two looks at once start one", async () => {
   const root = repo();
   let now = Date.parse('2026-11-24T00:00:00Z');

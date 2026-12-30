@@ -16,6 +16,7 @@ import type { Config } from './config.ts';
 import { CONVEX_BIN } from './convex-keys.ts';
 import { convexEnv, localOnly, readConvexAdmin, SELF_HOSTED_ENV_FILE, type ConvexAdmin } from './convex-admin.ts';
 import { convexPoster, forbiddenText, readSyncKey, type Post } from './sync.ts';
+import { runnerPictures } from './storage-full.ts';
 
 type Run = { ok: boolean; out: string; err: string };
 type Ssh = (host: string, command: string, input?: string) => Run;
@@ -275,7 +276,7 @@ export async function runnerKeysCommand(cfg: Pick<Config, 'home' | 'sync'>, args
     } catch (e) {
       const refused = forbiddenText(e);
       if (refused) throw new Error(`${refused} Run tb runner on the main Mac.`);
-      if (/could not find (public )?function/i.test(String((e as Error)?.message))) throw new Error("The Convex backend is older than this runner (it has no runner keys yet). It deploys with the runner's next update; try again in a few minutes.");
+      if (/could not find (public )?function/i.test(String((e as Error)?.message))) throw new Error("The Convex backend is older than this runner (it has no such command yet). It deploys with the runner's next update; try again in a few minutes.");
       throw e;
     }
   };
@@ -316,8 +317,9 @@ export async function runnerKeysCommand(cfg: Pick<Config, 'home' | 'sync'>, args
     if (sub === 'add') return await add(rest[0], f, call, deps.ssh ?? realSsh, print, fail, url, cfg.sync.runnerId, cfg.sync.site);
     if (sub === 'logins') return await logins(rest, f, call, print, fail);
     if (sub === 'memory') return await memory(rest, f, call, print, fail, cfg.sync.runnerId);
+    if (sub === 'pictures') return await runnerPictures(rest, f, call, print, fail);
     // After a rotation, what the old key could have left (auditCommand).
-    return fail('tb runner add <name> --ssh <host> | --out <file> [--id <runnerId>], tb runner list, tb runner logins [<runnerId> <provider:email>... | none], tb runner memory [<runnerId> on|off], tb runner revoke <runnerId>, tb runner check [--ssh <host>], or tb runner rotate-owner [--finish].');
+    return fail('tb runner add <name> --ssh <host> | --out <file> [--id <runnerId>], tb runner list, tb runner logins [<runnerId> <provider:email>... | none], tb runner memory [<runnerId> on|off], tb runner pictures [<size>|default], tb runner revoke <runnerId>, tb runner check [--ssh <host>], or tb runner rotate-owner [--finish].');
   } catch (e) {
     return fail((e as Error).message);
   }

@@ -250,6 +250,80 @@ test('/phone/upload: a revoked phone or one over its day reads nothing', async (
   assert.equal(b2.seen.bytes, 0);
 });
 
+// Issue #205: a second Mac's storage filled up, which was answered as the
+// hour's allowance is, so its runner tried again for ever and nothing said why.
+test("/runner/upload: a runner's storage being full is said apart from the hour's allowance, to the main Mac too, until there's room", async () => {
+  const r = ROUTES[0]!;
+  const s = await setup();
+  const beat = async (key: string, runnerId: string) => (await call(s.ctx, sync.heartbeat, { key, runner: { runnerId, name: runnerId === MINI ? 'mac-mini' : 'laptop', version: 'v', startedAt: 'x', draining: false, threadCount: 1 } })) as { storageFull?: unknown };
+  const LAPTOP = 'laptop000001';
+  const send = async (n: number) => {
+    const b = body(n);
+    const a = actionCtx(s);
+    const answer = await take(a, r, post(await r.url(s), b.stream));
+    return { status: answer.status, said: (await answer.json()) as { full?: unknown; storageId?: string }, read: b.seen.bytes, left: a.stores.filter((id) => s.hasFile(id)).length };
+  };
+  const limit = 150 * MB;
+  await s.ctx.db.insert('runnerStorage', { runnerId: MINI, bytes: limit - MB });
+  // One that doesn't fit is read, and not kept; a smaller one still goes.
+  const big = await send(2 * MB);
+  assert.deepEqual([big.status, big.said.full, big.left], [429, { held: limit - MB, limit }, 0]);
+  // However many keys filled up and were revoked before it, this one's said.
+  for (let i = 0; i < 20; i++) await s.ctx.db.insert('storageFull', { runnerId: `gone${i}`, held: 1, limit: 1, at: Date.now() - (i % 2 ? 0 : 60 * 60_000) });
+  for (const x of s.rows('storageFull').filter((x) => x.runnerId === 'gone1')) x.at = Date.now() + 1;
+  assert.deepEqual((await beat(OWNER, LAPTOP)).storageFull, [{ runnerId: MINI, name: 'mac-mini', held: limit - MB, limit }]);
+  assert.equal((await beat(MINI_KEY, MINI)).storageFull, undefined, 'only the owner hears of the others');
+  assert.equal((await send(MB)).status, 200);
+  assert.equal((await beat(OWNER, LAPTOP)).storageFull, undefined, 'one was kept');
+  // Full to the brim: nothing is read.
+  const next = await send(1000);
+  assert.deepEqual([next.status, next.said.full, next.read], [429, { held: limit, limit }, 0]);
+  // Not tried again for a while (nothing waits there now, or it's off): not said.
+  s.rows('storageFull').find((x) => x.runnerId === MINI)!.at = Date.now() - 46 * 60_000;
+  assert.equal((await beat(OWNER, LAPTOP)).storageFull, undefined);
+  s.rows('storageFull').find((x) => x.runnerId === MINI)!.at = Date.now();
+  // The owner sees who's full, and more room lets it go.
+  const list = await call(s.ctx, sync.storedFiles, { key: OWNER });
+  assert.deepEqual(list, { limit, isDefault: true, min: 10 * MB, max: 1024 * 1024 * MB, runners: [{ runnerId: MINI, name: 'mac-mini', held: limit, full: true }] });
+  const more = await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: 1024 * MB });
+  assert.deepEqual([more.limit, more.isDefault, more.runners[0].full], [1024 * MB, false, undefined]);
+  assert.equal((await beat(OWNER, LAPTOP)).storageFull, undefined);
+  assert.equal((await send(MB)).status, 200);
+  // The hour's allowance used up, with room left: only for now.
+  for (let i = 0; i < 20; i++) await s.ctx.db.insert('uploadTickets', { ticketHash: `h${i}`, runnerId: MINI, issuedAt: Date.now(), usedAt: Date.now(), bytes: 10 * MB });
+  const hour = await send(1000);
+  assert.deepEqual([hour.status, hour.said.full], [429, undefined]);
+  assert.equal(s.rows('storageFull').length, 0);
+  // Both at once: the one no waiting fixes is said.
+  await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: limit + MB });
+  assert.deepEqual((await send(1000)).said.full, { held: limit + MB, limit: limit + MB });
+  // One too big for the room left, which only the hour is said to stop: still full.
+  s.rows('runnerStorage').find((x) => x.runnerId === MINI)!.bytes = limit;
+  s.rows('storageFull')[0]!.at = Date.now() - 44 * 60_000;
+  assert.deepEqual((await send(2 * MB)).said.full, undefined);
+  assert.ok(s.rows('storageFull')[0]!.at > Date.now() - 60_000);
+  s.rows('runnerStorage').find((x) => x.runnerId === MINI)!.bytes = limit + MB;
+  // Never lowered under what one keeps, the default included; one whose key is revoked doesn't count.
+  for (const lower of [null, limit]) await assert.rejects(call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: lower }), (e: { data?: { message?: string } }) => /mac-mini keeps 151 MB already.*set it to 151M/.test(e.data?.message ?? ''));
+  assert.equal((await call(s.ctx, sync.storedFiles, { key: OWNER })).limit, limit + MB);
+  await call(s.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: MINI });
+  assert.equal((await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: null })).limit, limit);
+});
+
+test("what each runner may keep is the main Mac's alone to see and set, within bounds", async () => {
+  const s = await setup();
+  const refused = async (p: Promise<unknown>) => p.then(() => 'ok', (e) => (e as { data?: { kind?: string } }).data?.kind);
+  assert.equal(await refused(call(s.ctx, sync.storedFiles, { key: MINI_KEY })), 'forbidden');
+  assert.equal(await refused(call(s.ctx, sync.setStoredLimit, { key: MINI_KEY, limit: 1024 * MB })), 'forbidden');
+  for (const limit of [0, -1, 10 * MB - 1, 1.5 * MB + 0.5, 1024 * 1024 * MB + 1, NaN]) assert.equal(await refused(call(s.ctx, sync.setStoredLimit, { key: OWNER, limit })), 'badArgs', String(limit));
+  assert.equal(s.rows('storageSettings').length, 0);
+  await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: 500 * MB });
+  await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: 600 * MB });
+  assert.deepEqual(s.rows('storageSettings').map((x) => x.runnerLimit), [600 * MB]);
+  assert.equal((await call(s.ctx, sync.setStoredLimit, { key: OWNER, limit: null })).isDefault, true);
+  assert.equal(s.rows('storageSettings').length, 0);
+});
+
 test("an upload is kept as a picture's or video's type, anything else as plain bytes, so its URL never opens as a page", () => {
   assert.equal(storedType('image/png'), 'image/png');
   assert.equal(storedType('Video/MP4; codecs=avc1'), 'video/mp4');

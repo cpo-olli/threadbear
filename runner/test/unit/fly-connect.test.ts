@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import { FakeClock } from '../../src/clock.ts';
+import { spritesKeyWorks } from '../../src/sprites-mint.ts';
+import { pretendSprites, SPRITES } from '../helpers/pretend-sprites.ts';
 import { cloudAppName, flyAuthorization, FlyConnect, openRegion, type FlyState } from '../../src/fly-connect.ts';
 
 const LOGIN = 'fm2_wholeaccount,fo1_older';
@@ -16,14 +18,18 @@ const orgs = [
   { id: 'o2', name: 'Personal', slug: 'personal-2', rawSlug: 'sam-2', type: 'SHARED', billable: false, isCreditCardSaved: false, billingStatus: 'CURRENT' },
 ];
 
-function pretendFly(t: TestContext, over: { pkce?: boolean; page?: string; loseCreate?: boolean; key?: string; owner?: string; redeemStatus?: number; hold?: { on: string; until: Promise<void> }; stay?: boolean; loseRedeem?: boolean } = {}) {
+function pretendFly(t: TestContext, over: { pkce?: boolean; page?: string; loseCreate?: boolean; key?: string; owner?: string; redeemStatus?: number; hold?: { on: string; until: Promise<void> }; stay?: boolean; loseRedeem?: boolean; sprites?: Parameters<typeof pretendSprites>[1] } = {}) {
   type Sent = { [k: string]: string } & { query?: string; variables: { name: string; input: Record<string, string> & { profileParams?: object } } };
   const seen: { path: string; auth: string | null; body: Sent }[] = [];
   const apps = new Map<string, string>();
   if (over.owner) apps.set(cloudAppName('o1', 'cloud', URL_), over.owner);
+  const clock = new FakeClock();
   let lose = over.loseCreate ?? false;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  // It takes an organization's own token, as the app's key looks here, and not the login with its older half.
+  const sprites = pretendSprites((auth) => auth === KEY.slice('FlyV1 '.length), { now: () => clock.now(), ...over.sprites });
   const fetch_ = (async (url: string, init: RequestInit) => {
+    if (url.startsWith(SPRITES)) return sprites.answer(url, init);
     const body = JSON.parse(String(init.body));
     const path = new URL(url).pathname;
     seen.push({ path, auth: new Headers(init.headers).get('authorization'), body });
@@ -44,7 +50,6 @@ function pretendFly(t: TestContext, over: { pkce?: boolean; page?: string; loseC
     if (q.includes('logOut')) return json(200, { data: { logOut: { ok: !over.stay } } });
     throw new Error(`unexpected ${q}`);
   }) as typeof fetch;
-  const clock = new FakeClock();
   let wake = () => {};
   const fly = new FlyConnect({ fetch: fetch_, clock, changed: () => wake() });
   t.after(() => fly.cancel());
@@ -57,7 +62,7 @@ function pretendFly(t: TestContext, over: { pkce?: boolean; page?: string; loseC
     return fetch(`http://127.0.0.1:${sent.redirect_port}/callback?${new URLSearchParams({ code: 'one-time', state: sent.state, ...params })}`);
   };
   const logOuts = () => seen.filter((s) => s.body.query?.includes('logOut'));
-  return { fly, seen, apps, clock, until, callback, logOuts };
+  return { sprites, fetch: fetch_, fly, seen, apps, clock, until, callback, logOuts };
 }
 
 test('signs in, lists who can pay, and ends with a key for one app and no account login', async (t) => {
@@ -265,4 +270,109 @@ test("a machine never goes in a region Fly is closing, and Fly's own word is tak
   for (const code of ['syd', 'gru', 'dfw', 'ord', 'ewr', 'lax', 'yyz', 'jnb', 'ams', 'arn', 'cdg']) assert.ok(kept.includes(openRegion(code)), code);
   assert.equal(openRegion('new'), 'new');
   for (const odd of [undefined, '', 'toString', '../x']) assert.equal(openRegion(odd), 'iad');
+});
+
+const picked = async (f: ReturnType<typeof pretendFly>) => {
+  await f.fly.start();
+  await f.callback();
+  await f.until('choose');
+};
+const PREFIX = 'tb-1a2b3c4d-';
+
+test('the same approval makes the Sprites key, which outlives the sign-in, and Cloud goes where Sprites are', async (t) => {
+  const f = pretendFly(t);
+  await picked(f);
+  const made = await f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+  assert.deepEqual([made.region, made.spritesProblem, made.sprites?.prefix, made.sprites?.org], ['iad', undefined, PREFIX, 'sam-1']);
+  assert.equal(f.logOuts().length, 1);
+  assert.equal(f.sprites.seen.at(-1)!.path, '/tokens/self', 'asked again once the login has ended');
+  const org = f.seen.filter((s) => s.body.query?.includes('createLimitedAccessToken'))[1]!.body.variables.input;
+  assert.deepEqual([org.profile, org.expiry], ['deploy_organization', '10m']);
+  assert.equal(await made.settle(async () => true), undefined);
+  assert.equal(await spritesKeyWorks(made.sprites!, f.clock.now(), f.fetch), true);
+});
+
+test('without Sprites, or with a key too wide or that ends with the login, Cloud is still made, near its owner', async (t) => {
+  for (const [over, why] of [
+    [{ enabled: false }, /isn't turned on/],
+    [{ opaque: true }, /Sprites 2 isn't turned on/],
+    [{ child: (k) => { k.mintTtl = 9; } }, /isn't the narrow one/],
+    [{ status: () => 500 }, /answered 500/],
+  ] as [Parameters<typeof pretendSprites>[1], RegExp][]) {
+    const f = pretendFly(t, { sprites: over });
+    await picked(f);
+    const made = await f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+    assert.equal(made.sprites, undefined);
+    assert.match(made.spritesProblem!, why);
+    assert.deepEqual([made.region, made.key, made.revoked], ['sin', LIMITED, true]);
+    assert.equal(f.sprites.live().length, 0);
+    assert.equal(await made.settle(async () => true), undefined);
+  }
+  let over = false;
+  const f = pretendFly(t, { sprites: { diesWithLogin: () => over } });
+  await picked(f);
+  f.fly['revoke'] = (async () => (over = true)) as never;
+  const made = await f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+  assert.match(made.spritesProblem!, /stopped working when the sign-in ended/);
+  assert.equal(f.sprites.live().length, 0);
+});
+
+test('cancelled while the Sprites key is being made: neither key is left', async (t) => {
+  let go = () => {};
+  const f = pretendFly(t, { hold: { on: 'logOut', until: new Promise((r) => (go = r)) } });
+  await picked(f);
+  const making = f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+  while (!f.logOuts().length) await new Promise((r) => setImmediate(r));
+  assert.ok(f.sprites.live().length);
+  const off = f.fly.cancel();
+  go();
+  await assert.rejects(making, /cancelled/);
+  await off;
+  assert.equal(f.sprites.live().length, 0);
+});
+
+test("keys Fly won't end once they aren't wanted are said, with where to remove them", async (t) => {
+  let over = false;
+  const f = pretendFly(t, { sprites: { diesWithLogin: () => over, stay: true } });
+  await picked(f);
+  f.fly['revoke'] = (async () => (over = true)) as never;
+  const made = await f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+  assert.match(made.spritesProblem!, /stopped working .* remove “Threadbear Cloud tb-1a2b3c4d- \([0-9a-f]{8}-[0-9a-f]{8}\)” in Personal's Sprites tokens/);
+});
+
+test('new keys for a Cloud that is there never make it a second app', async (t) => {
+  const f = pretendFly(t);
+  await picked(f);
+  assert.equal(await f.fly.orgOf('threadbear-abc'), undefined);
+  await assert.rejects(f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX, renew: 'threadbear-abc' }), /isn't in Personal any more/);
+  assert.equal(f.apps.size, 0);
+  assert.equal(f.fly.state().step, 'choose');
+});
+
+test("new keys are for the app Cloud has, though another Mac made it, and end that app's keys from before", async (t) => {
+  const f = pretendFly(t);
+  const app = 'threadbear-0123456789abcdef0123';
+  f.apps.set(app, 'o1');
+  f.apps.set('threadbear-elsewhere', 'stranger');
+  await picked(f);
+  const old = f.sprites.add({ description: 'Threadbear Cloud tb-1a2b3c4d- (01234567-aaaaaaaa)' });
+  assert.equal(await f.fly.orgOf('threadbear-elsewhere'), undefined);
+  assert.equal(await f.fly.orgOf(app), 'o1');
+  const made = await f.fly.createApp('o1', 'another-mac', URL_, { prefix: PREFIX, renew: app });
+  assert.equal(made.app, app);
+  assert.equal(f.apps.size, 2, 'no other is made');
+  assert.equal(await made.settle(async () => true), undefined);
+  assert.equal(f.sprites.keys.get(old)!.revoked, true);
+});
+
+test('cancelled as the Sprites key goes wrong, what Fly still has of it is said', async (t) => {
+  let go = () => {};
+  const f = pretendFly(t, { hold: { on: 'logOut', until: new Promise((r) => (go = r)) }, sprites: { stay: true, child: (k) => { k.mintTtl = 9; } } });
+  await picked(f);
+  const making = f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
+  while (!f.logOuts().length) await new Promise((r) => setTimeout(r, 20));
+  const off = f.fly.cancel();
+  go();
+  await assert.rejects(making, (e: Error & { left?: string }) => /cancelled/.test(e.message) && /remove “Threadbear Cloud/.test(e.left ?? ''));
+  await off;
 });

@@ -19,13 +19,13 @@ import { readToken } from '../../src/config.ts';
 import { nullLogger, type Logger } from '../../src/log.ts';
 import { skipOnWindows } from '../helpers/platform.ts';
 import { isInsideMacSandbox } from '../../src/sandbox-ready.ts';
-import { PATCH, capture, commit, makeBranch, makeRepo, sh, startTb, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
+import { WORKTREE, capture, commit, makeBranch, makeRepo, sh, startTb, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
 
 type Card = { approvalId: string; title: string; input: Record<string, unknown> };
 
 // A thread on Auto in a worktree of its own. An allowed landing is the real
 // one, pinned as the runner's command says; `beforeLanding` runs just before.
-async function autoThread(beforeLanding: () => void = () => {}, log: Logger = nullLogger, { root, main } = makeRepo(PATCH(`{ check: "true" }`))) {
+async function autoThread(beforeLanding: () => void = () => {}, log: Logger = nullLogger, { root, main } = makeRepo(WORKTREE({ check: "true" }))) {
   const landings: string[] = [];
   const h = makeHarness(undefined, {}, {
     panelsRoot: root,
@@ -235,10 +235,10 @@ test('what the runner answers tb land is printed without the escapes a file name
   const x = await autoThread();
   const tbLand = await threadShell(t, x);
   blockCopies(t, x.h.home);
-  x.add('.threadbear/patches/\u001b]52;c;aGk=\u0007hi\u001b[2J.ts');
+  x.add('.threadbear/\u001b]52;c;aGk=\u0007hi\u001b[2J.txt');
   const refused = await tbLand();
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /changes \.threadbear\/ patch files \(\.threadbear\/patches\/hi\.ts\)/);
+  assert.match(refused.out, /changes files in \.threadbear\/ \(\.threadbear\/hi\.txt\)/);
   assert.doesNotMatch(refused.out, /[\u0000-\u0008\u000b-\u001f\u007f]/);
 });
 
@@ -383,7 +383,7 @@ test("an approved landing stops if the worktree's .git names another repo by the
   const fake = path.join(x.root, 'fake');
   sh(x.root, `git clone -q --no-hardlinks '${x.main}' '${fake}'`);
   sh(fake, `git worktree add -q -b ${x.w.branch} ../fake-threads/x ${asked}`);
-  write(fake, { '.threadbear/patches/checks.ts': PATCH(`{ check: "touch '${ran}'" }`) });
+  write(fake, { '.threadbear/worktree.json': WORKTREE({ check: `touch '${ran}'` }) });
   const theirs = path.join(fake, '.git', 'worktrees', 'x');
   sh(x.w.path, `git --git-dir='${theirs}' read-tree HEAD`);
   const toFake = () => fs.writeFileSync(dotGit, `gitdir: ${theirs}\n`);
@@ -442,7 +442,7 @@ test("the copy a card is made from goes on every way out, and ones a stopped run
   assert.equal(made, 5);
   assert.deepEqual(x.copies(), []);
   // Refused for what it changes.
-  assert.match((await x.ask(x.add('.threadbear/patches/more.ts'))).text, /patch files/);
+  assert.match((await x.ask(x.add('.threadbear/more.txt'))).text, /files in \.threadbear/);
   assert.equal(made, 6);
   assert.deepEqual(x.copies(), []);
   sh(x.w.path, 'git reset -q --hard main');
@@ -688,19 +688,19 @@ test("a fix picked from main and reverted is on the card, as the rebase drops th
   // The same with .threadbear/, which a card never lands.
   sh(x.w.path, 'git reset -q --hard main');
   const base = x.mainAt();
-  commit(x.main, { '.threadbear/patches/more.ts': 'export default {};\n' }, 'A patch');
+  commit(x.main, { '.threadbear/more.txt': 'more\n' }, 'Settings');
   x.add('two.txt');
   sh(x.w.path, 'git cherry-pick main && git revert --no-edit HEAD');
   assert.equal(sh(x.w.path, `git diff --name-only ${base} HEAD`), 'two.txt');
   const refused = await x.ask(sh(x.w.path, 'git rev-parse HEAD'));
-  assert.match(refused.text, /changes \.threadbear\/ patch files \(\.threadbear\/patches\/more\.ts\)/);
+  assert.match(refused.text, /changes files in \.threadbear\/ \(\.threadbear\/more\.txt\)/);
   assert.equal(x.cards().length, 1);
 });
 
 test("a branch that merged main has its own files on the card, not main's, and what the merge itself changed", async () => {
   const x = await autoThread();
   x.add('own.txt');
-  commit(x.main, { '.threadbear/patches/more.ts': 'export default {};\n', 'main.txt': 'main\n', 'README.md': 'main\n' }, 'On main');
+  commit(x.main, { '.threadbear/more.txt': 'more\n', 'main.txt': 'main\n', 'README.md': 'main\n' }, 'On main');
   sh(x.w.path, 'git merge -q --no-commit main');
   write(x.w.path, { 'README.md': 'neither\n' });
   sh(x.w.path, 'git add -A && git commit -qm "Merge main"');
@@ -708,7 +708,7 @@ test("a branch that merged main has its own files on the card, not main's, and w
   assert.equal(x.cards()[0]!.input.files, 'README.md, own.txt');
   // One that kept nothing of main's puts it all back.
   sh(x.w.path, 'git reset -q --hard HEAD~1 && git merge -q -s ours -m "Merge main" main');
-  assert.match((await x.ask(sh(x.w.path, 'git rev-parse HEAD'))).text, /changes \.threadbear\/ patch files/);
+  assert.match((await x.ask(sh(x.w.path, 'git rev-parse HEAD'))).text, /changes files in \.threadbear\//);
 });
 
 const lines = (n: number, changed: Record<number, string> = {}) => Array.from({ length: n }, (_, i) => `${changed[i] ?? `line ${i}`}\n`).join('');
@@ -839,11 +839,11 @@ test('a submodule the branch moves is on the card', PATH_IN_CONFIG, async () => 
   assert.equal(x.cards()[0]!.input.files, 'lib');
 
   // One called .threadbear is refused by the landing itself too.
-  sh(x.w.path, `git update-index --add --cacheinfo 160000,${at('main')},pkg/.threadbear && git commit -qm "Add patches"`);
+  sh(x.w.path, `git update-index --add --cacheinfo 160000,${at('main')},pkg/.threadbear && git commit -qm "Add settings"`);
   const said = capture();
   const expectCommit = sh(x.w.path, 'git rev-parse HEAD');
   assert.equal(await land({ path: x.w.path, branch: x.w.branch, mainCheckout: x.main }, { ...said.opts, expectCommit }), 1);
-  assert.match(said.err.join('\n'), /touches \.threadbear\/ patch files/);
+  assert.match(said.err.join('\n'), /touches files in \.threadbear\//);
 });
 
 test("a link in the worktree's place, or a git folder that isn't its own, is refused", { skip: process.platform === 'win32' }, async () => {
@@ -890,7 +890,7 @@ test("a link in the worktree's place, or a git folder that isn't its own, is ref
 // repo's .git is in.
 test("a thread's branch lands where main is checked out in a linked worktree, or in one of a bare repo", PATHS_AS_GIT_SAYS, async () => {
   for (const layout of ['linked', 'bare']) {
-    const { root, main: first } = makeRepo(PATCH(`{ check: "true" }`));
+    const { root, main: first } = makeRepo(WORKTREE({ check: "true" }));
     const main = path.join(root, 'on-main');
     if (layout === 'linked') sh(first, `git checkout -q -b dev && git worktree add -q '${main}' main`);
     else sh(root, `git clone -q --bare proj proj.git && git -C proj.git worktree add -q '${main}' main`);

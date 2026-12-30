@@ -835,6 +835,8 @@ pub enum PrTone {
 /// How long a PR's status counts as new: Highlights asks again after this
 /// as it redraws (the runner keeps its own answer 30 seconds).
 pub const PR_STATUS_FRESH_MS: i64 = 30_000;
+/// How long before a PR GitHub gave no state or title for is asked about again.
+pub const PR_ASK_AGAIN_MS: i64 = 10 * 60_000;
 /// The most statuses the runner gets at once (its `STATUS_MAX`).
 pub const PR_STATUS_MAX: usize = 40;
 
@@ -916,6 +918,29 @@ impl PrStatus {
 /// "api#4940": a PR's short name, the repo without its owner.
 pub fn short_ref(url: &str) -> Option<String> {
     PrRef::parse(url).map(|r| format!("{}#{}", r.repo, r.number))
+}
+
+/// "acme/app#84": a PR's full name, as GitHub writes it and as the runner
+/// names a PR in Highlights.
+pub fn full_ref(url: &str) -> Option<String> {
+    PrRef::parse(url).map(|r| format!("{}/{}#{}", r.owner, r.repo, r.number))
+}
+
+/// Whether `title`, what a link to a PR is called, says only which PR it is:
+/// "PR #84", "acme/app#84", its address, or github.com, which a project's
+/// link added without a title gets. Then the PR's own title can stand in for
+/// it. Any other words are ones somebody chose, and stay.
+pub fn only_names_pr(title: &str, url: &str) -> bool {
+    let Some(pr) = PrRef::parse(url) else {
+        return false;
+    };
+    let title = title.trim();
+    let lower = title.to_ascii_lowercase();
+    lower.is_empty()
+        || lower == "github.com"
+        || lower == pr.number.to_string()
+        || lower == format!("pr{}", pr.tab_title())
+        || PrName::of(title, &pr).is_some_and(|name| name.words.is_none())
 }
 
 /// One PR in a project's Pull Requests list (`github.repoPrs`).
@@ -1376,6 +1401,57 @@ mod tests {
             (PrTone::Plain, "Merged", true)
         );
         assert_eq!(status(json!({ "state": "open" })).line(), "Open");
+    }
+
+    #[test]
+    fn a_link_that_only_names_its_pr_can_take_its_title() {
+        let url = "https://github.com/acme/app/pull/84";
+        for name in [
+            "acme/app#84",
+            "Acme/App#84",
+            "app#84",
+            "#84",
+            "84",
+            "PR #84",
+            "pr 84",
+            "PR#84",
+            "Pull request #84",
+            "github.com",
+            "github.com/acme/app/pull/84",
+            "https://github.com/acme/app/pull/84/",
+            " ",
+        ] {
+            assert!(only_names_pr(name, url), "{name:?}");
+            assert!(only_names_pr(name, &format!("{url}/files")), "{name:?}");
+        }
+        for name in [
+            "Uploads resume after a crash",
+            "Uploads resume #84",
+            "Review this",
+            "PR #85",
+            "acme/site#84",
+            "github.com/acme/app/pull/85",
+            "GitHub",
+        ] {
+            assert!(!only_names_pr(name, url), "{name:?}");
+        }
+        for other in [
+            "https://github.com/acme/app/issues/84",
+            "https://github.com.evil.example/acme/app/pull/84",
+            "https://github.com/-acme/app/pull/84",
+            "https://github.com",
+        ] {
+            assert!(!only_names_pr("github.com", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_full_ref_is_the_runners_name_for_a_pr() {
+        assert_eq!(
+            full_ref("https://github.com/acme/app/pull/84/files").as_deref(),
+            Some("acme/app#84")
+        );
+        assert_eq!(full_ref("https://github.com/acme/app/issues/84"), None);
     }
 
     #[test]

@@ -13,6 +13,8 @@ import { accountRoom, MIN_ROOM_PERCENT, resetTime, spendLimited } from './usage.
 // How long a wait lasts when no login in the pool says when it's back, and
 // how long a login that hit its limit counts as blocked with no reset time.
 export const UNKNOWN_WAIT_MS = 30 * 60_000;
+// How long a thread goes on waiting like that, as for the network (NET_WAIT_MAX_MS).
+export const ROOM_WAIT_MAX_MS = 24 * 3_600_000;
 // A wait ends a minute after the reset, so the provider has caught up.
 export const WAIT_SLACK_MS = 60_000;
 

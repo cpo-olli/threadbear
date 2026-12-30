@@ -24,8 +24,7 @@ type Rec = {
   runnerName: string;
   starter: string;
   // The most access the starter may have when a reply reaches its agent:
-  // what it had when it started the thread there (or the thread's own mode,
-  // if that was more), saved on this Mac, never read from the backend or
+  // what it had when it started the thread there, saved on this Mac, never read from the backend or
   // the other runner. Raised above it since, a reply is Mike's to read
   // instead (runner/ceiling.ts; Daybreak finding 163). A watch saved before
   // this (22 Nov 2026) counts as the least, Ask.
@@ -49,7 +48,14 @@ type Rec = {
   // last changed: a thread busy lately is looked at every tick.
   activity?: string;
   changedAt?: number;
+  // When it was last seen running.
+  runningAt?: number;
   nextAt?: number;
+  // The `activity` its messages were last read at with it quiet and nothing
+  // left to pass on, and when: until that moves they aren't read again,
+  // but for a look now and then (REREAD_MS).
+  readActivity?: string;
+  readAt?: number;
   // The newest turn passed on, and a hash of the reply that went with each
   // of the last few: if a turn's rows change later (its last reply reached
   // the backend late, even with the next turn's) the new reply follows.
@@ -98,6 +104,14 @@ const HOLDS_KEPT = 200;
 // A thread quiet this long is looked at every five minutes, not every tick.
 const HOT_MS = 30 * 60_000;
 const COLD_MS = 5 * 60_000;
+// Its row says when anything last happened there, so a quiet thread's
+// messages (up to ROWS each look) are read again only when that moves.
+// Reading them every five minutes for a month cost 2 MB of Convex I/O a day
+// for each finished thread (36 MB on 28 Dec 2026). Read now and then
+// anyway, as a reply can reach the backend after its row, which doesn't move
+// for it: once it's been a quarter as long again as it has been quiet, and at
+// least this often.
+const REREAD_MS = 6 * 3600_000;
 // Gone from the backend, or quiet, this long and it's forgotten; a starter
 // gone from here (deleted) a day.
 const FORGET_MS = 30 * 24 * 3600_000;
@@ -211,12 +225,15 @@ export class FarReports {
         const rec = this.read().get(id);
         if (!rec || (rec.nextAt ?? 0) > this.deps.now()) continue;
         const before = mark(rec);
+        const pending = rec.pending;
         try {
           const keep = await this.look(rec, before);
           // What another process (a handover's other runner) passed on
           // meanwhile stands: this look's view of it is old.
           const now = this.read().get(id);
           if (now && mark(now) !== before && mark(now) !== mark(rec)) continue;
+          // Nor is a reply it has just found, and is to look at once more, undone.
+          if (now && mark(now) === before && now.pending !== pending) continue;
           if (keep) this.write(rec);
           else this.write(undefined, rec.threadId);
         } catch (e) {
@@ -308,21 +325,34 @@ export class FarReports {
     if (row.runnerId && row.runnerId !== rec.runnerId) {
       rec.runnerId = row.runnerId;
       rec.runnerName = this.deps.runnerName(row.runnerId) ?? rec.runnerName;
+      // The new one sends up what the old one hadn't, without the row's time moving.
+      rec.readActivity = undefined;
+      rec.changedAt = now;
     }
     rec.seenAt = now;
     if (row.lastActivityAt !== rec.activity) {
       rec.activity = row.lastActivityAt;
       rec.changedAt = now;
     }
-    const quiet = now - (rec.changedAt ?? rec.at);
-    if (quiet > FORGET_MS) return false;
     const running = RUNNING.has(row.status);
+    if (running) rec.runningAt = now;
+    if (now - (rec.changedAt ?? rec.at) > FORGET_MS) return false;
+    // Quiet from when it stopped, too: a long turn can end without the row's
+    // time moving. (Not for forgetting it: a row can say running for ever.)
+    const quiet = now - Math.max(rec.changedAt ?? rec.at, rec.runningAt ?? 0);
     rec.nextAt = running || rec.pending || quiet < HOT_MS ? 0 : now + COLD_MS;
     // Its starter on the other runner of a handover comes here soon; one
     // gone a day was deleted.
     if (this.deps.has(rec.starter)) rec.starterAt = now;
     else return now - (rec.starterAt ?? rec.at) <= STARTER_GONE_MS;
+    const settled = !running && !rec.pending && quiet >= HOT_MS && row.lastActivityAt !== undefined;
+    if (settled && rec.readActivity === row.lastActivityAt && now - (rec.readAt ?? 0) < Math.min(REREAD_MS, quiet / 4)) return true;
     const rows = await this.deps.rows(rec.threadId);
+    const noteRead = () => {
+      if (!settled) return;
+      rec.readActivity = row.lastActivityAt;
+      rec.readAt = now;
+    };
     const turns = turnsOf(rows);
     // While it runs, its newest turn isn't done.
     const done = running ? turns.slice(0, -1) : turns;
@@ -336,6 +366,7 @@ export class FarReports {
     const todo = [...changed, ...done.slice(from + 1)];
     if (!todo.length) {
       rec.pending = undefined;
+      noteRead();
       return true;
     }
     let allRead: boolean | undefined;

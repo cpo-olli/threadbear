@@ -118,8 +118,8 @@ pub(crate) struct ProjectsState {
     pub(crate) page_scroll: ScrollHandle,
     /// `pane_thread`'s answer on a project's page, by project, until the app
     /// next changes (the observer in app.rs clears it): the dock and the rail
-    /// ask several times a frame, and finding it reads each of the project's
-    /// threads' patches.
+    /// ask several times a frame, and finding it reads what each of the
+    /// project's threads has.
     pub(crate) pane_cache: std::cell::RefCell<Option<(String, Option<ThreadSummary>)>>,
     /// Each picture icon's blurred copy for its card's backdrop, by path;
     /// None while it's being made or when it can't be (projects_page.rs).
@@ -643,7 +643,7 @@ impl Threadbear {
         .detach();
     }
 
-    /// Asks for a folder and adds it: the project's patches load from it.
+    /// Asks for a folder and adds it to the project.
     pub(crate) fn add_project_folder(
         &mut self,
         id: &str,
@@ -1492,7 +1492,6 @@ impl Threadbear {
             "subview": self.projects.subview.name(),
             "folders": project.folders,
             "threads": threads.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-            "patches": rules::patches_across(project, &threads).iter().map(|(p, _)| p.id.clone()).collect::<Vec<_>>(),
             "archived": project.archived,
             "goals": TextField::Goals.text(project),
             // A text section's draft while its box is open, on any project's page.

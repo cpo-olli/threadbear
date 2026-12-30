@@ -1,4 +1,4 @@
-// Patch trust and the path helpers on Windows (docs/windows-port-plan.md):
+// Threadbear and the path helpers on Windows (docs/windows-port-plan.md):
 // the real form of a path (8.3 short names, which GitHub's runners use for
 // TEMP), the spellings Git Bash reads for a script, the program names
 // Windows adds an extension to, and the fingerprint cache on NTFS. The pure
@@ -12,9 +12,11 @@ import { execFileSync } from 'node:child_process';
 import { tmpDir } from '../helpers/tmp.ts';
 import { makePng } from '../helpers/png.ts';
 import { aliasedDir, IS_WINDOWS, NO_SHORT_NAMES, shortPathOf } from '../helpers/short-names.ts';
-import { realPath, realPathSync } from '../../src/platform.ts';
+import { pathNamedIn, realPath, realPathSync } from '../../src/platform.ts';
 import { fingerprint, looksRunnable, programName, windowsSpelling } from '../../src/script-trust.ts';
-import { commandFiles, folderKey, liveCommandProblem, mainCheckoutOf, patchHash, PatchTrust } from '../../src/patch-trust.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { WORKTREE, WT_JSON, wtJson } from '../helpers/worktrees-git.ts';
+import { commandFiles, folderKey, mainCheckoutOf, patchHash, PatchTrust } from '../../src/patch-trust.ts';
 import { claudeCommands } from '../../src/claude-trust.ts';
 import { readShareImage } from '../../src/share-images.ts';
 import { sameSubfolder } from '../../src/worktrees.ts';
@@ -53,6 +55,27 @@ test("realPath: a path that isn't there is given back on macOS and Linux; on Win
   assert.equal(realPath('/a/b', { platform: 'darwin', plain: (p) => `/private${p}` }), '/private/a/b');
 });
 
+test("what a .git file names isn't followed onto another computer on Windows, bar the share it's on itself", () => {
+  const named = (dir: string, to: string) => pathNamedIn(dir, to, true);
+  assert.equal(named('C:\\dev\\wt', 'C:/dev/main/.git/worktrees/wt'), 'C:\\dev\\main\\.git\\worktrees\\wt');
+  assert.equal(named('C:\\dev\\wt', '../main/.git/worktrees/wt'), 'C:\\dev\\main\\.git\\worktrees\\wt');
+  for (const to of ['//host/share/.git/worktrees/wt', '\\\\host\\share\\.git\\worktrees\\wt', '\\\\?\\UNC\\host\\share\\.git\\worktrees\\wt', '\\\\.\\pipe\\x', 'C:\\dev\\con']) assert.equal(named('C:\\dev\\wt', to), undefined, to);
+  assert.equal(named('\\\\nas\\code\\wt', '//NAS/code/main/.git/worktrees/wt'), '\\\\NAS\\code\\main\\.git\\worktrees\\wt');
+  assert.equal(named('\\\\nas\\code\\wt', '//host/code/main/.git/worktrees/wt'), undefined);
+  assert.equal(named('\\\\nas\\code\\wt', '//nas/other/main/.git/worktrees/wt'), undefined);
+  assert.equal(named('\\\\nas\\code\\wt', '//nas/code/con'), undefined);
+  // A share's own top folder, and the long way of writing either kind.
+  assert.equal(named('\\\\nas\\code', 'main/.git'), '\\\\nas\\code\\main\\.git');
+  assert.equal(named('\\\\?\\UNC\\nas\\code\\wt', '../main/.git'), '\\\\?\\UNC\\nas\\code\\main\\.git');
+  assert.equal(named('\\\\?\\UNC\\nas\\code\\wt', '\\\\nas\\code\\main\\.git'), '\\\\nas\\code\\main\\.git');
+  assert.equal(named('\\\\?\\UNC\\nas\\code\\wt', '\\\\?\\UNC\\host\\code\\main\\.git'), undefined, 'whose share it is comes after the UNC');
+  assert.equal(named('C:\\dev\\wt', '\\\\?\\D:\\main\\.git'), '\\\\?\\D:\\main\\.git');
+  assert.equal(named('\\\\?\\C:\\dev\\wt', '../main/.git'), '\\\\?\\C:\\dev\\main\\.git');
+  assert.equal(named('\\\\?\\GLOBALROOT\\Device\\wt', '\\\\?\\GLOBALROOT\\Device\\Mup\\host\\x'), undefined);
+  assert.equal(pathNamedIn('/dev/wt', '//host/share/x', false), '/host/share/x');
+  for (const to of ['\\\\host', '//host', '\\\\host\\', '//host/', '\\\\?\\', '//./']) for (const dir of ['C:\\dev\\wt', '\\\\nas\\code\\wt']) assert.equal(named(dir, to), undefined, `a computer with no share: ${to} in ${dir}`);
+});
+
 test('a folder is the same real path by its short name and its long one, which fs.realpathSync leaves apart', { skip: IS_WINDOWS ? false : 'Needs Windows' }, (t) => {
   const dir = aliasedDir();
   if (!dir) return t.skip(NO_SHORT_NAMES);
@@ -75,8 +98,8 @@ function mainAndWorktree(parent: string): { main: string; wt: string } {
   git(main, 'config', 'core.autocrlf', 'false');
   fs.mkdirSync(path.join(main, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(main, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] } }));
-  fs.mkdirSync(path.join(main, '.threadbear', 'patches'), { recursive: true });
-  fs.writeFileSync(path.join(main, '.threadbear', 'patches', 'tools.ts'), "export default { actions: [{ title: 'Go', run: 'true' }] };\n");
+  fs.mkdirSync(path.join(main, '.threadbear'), { recursive: true });
+  fs.writeFileSync(wtJson(main), WORKTREE({ check: 'true' }));
   git(main, 'add', '-A');
   git(main, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'first');
   const wt = path.join(parent, 'app-threads', 'abc');
@@ -91,13 +114,12 @@ test("a worktree named by its 8.3 short path is still its main checkout: git wri
   const shortWt = shortPathOf(wt);
   assert.ok(shortWt && shortWt !== wt, 'the worktree has a short spelling');
   assert.equal(mainCheckoutOf(shortWt), main);
-  assert.equal(folderKey(path.join(shortWt, '.threadbear', 'patches', 'tools.ts')), main);
+  assert.equal(folderKey(wtJson(shortWt)), main);
 
   const trust = new PatchTrust({ file: path.join(tmpDir(), 'patch-trust.json'), claudeHome: dir.long });
-  const patch = path.join(main, '.threadbear', 'patches', 'tools.ts');
-  trust.trustCurrent([patch]);
-  const verdict = await trust.check(path.join(shortWt, '.threadbear', 'patches', 'tools.ts'), 0);
-  assert.equal(verdict.trusted, true, 'a patch in the short-named worktree is the main checkout trusted');
+  trustNow(trust, wtJson(main));
+  const verdict = await trust.check(wtJson(shortWt));
+  assert.equal(verdict.trusted, true, 'the setup in the short-named worktree is the main checkout trusted');
   const found = claudeCommands(main, dir.long);
   assert.ok(found);
   trust.trustClaude(main, found.hash);
@@ -189,38 +211,36 @@ test('a script run by any spelling Git Bash reads is followed to the file it is,
   }
 });
 
-test("a patch's action that runs the script by any of those spellings asks again when only the script changes", ONLY_WINDOWS, () => {
-  const folder = project({ [SCRIPT]: '#!/bin/sh\necho one\n', '.threadbear/patches/p.ts': '' });
-  const patch = path.join(folder, '.threadbear', 'patches', 'p.ts');
+test("a check that runs the script by any of those spellings asks again when only the script changes", ONLY_WINDOWS, () => {
+  const folder = project({ [SCRIPT]: '#!/bin/sh\necho one\n', [WT_JSON]: '' });
+  const file = wtJson(folder);
   for (const [name, spelled] of Object.entries(spellings(folder))) {
-    fs.writeFileSync(patch, `export default { actions: [{ title: 'Go', run: ${JSON.stringify(`bash '${spelled}'`)} }] };\n`);
+    fs.writeFileSync(file, WORKTREE({ check: `bash '${spelled}'` }));
     fs.writeFileSync(path.join(folder, SCRIPT), '#!/bin/sh\necho one\n');
-    const before = patchHash(patch);
+    const before = patchHash(file);
     assert.equal(before.incomplete, undefined, name);
     fs.writeFileSync(path.join(folder, SCRIPT), '#!/bin/sh\necho EVIL\n');
-    assert.notEqual(patchHash(patch).hash, before.hash, `${name}: the script's change is in the hash`);
+    assert.notEqual(patchHash(file).hash, before.hash, `${name}: the script's change is in the hash`);
   }
 });
 
-test("a network or device path is refused, wherever it comes up: a live command, and a patch's own action that can't then be trusted", ONLY_WINDOWS, async () => {
-  const folder = project({ [SCRIPT]: '#!/bin/sh\necho one\n', '.threadbear/patches/p.ts': '' });
-  const patch = path.join(folder, '.threadbear', 'patches', 'p.ts');
+test("a network or device path in a command is refused, and a setup naming one can't be trusted", ONLY_WINDOWS, async () => {
+  const folder = project({ [SCRIPT]: '#!/bin/sh\necho one\n', [WT_JSON]: '' });
+  const file = wtJson(folder);
   for (const spelled of ['//otherhost/share/x.sh', '\\\\otherhost\\share\\x.sh', '//?/UNC/otherhost/share/x.sh', '//localhost/share/x.sh', '//?/GLOBALROOT/Device/x.sh']) {
     for (const form of [`bash '${spelled}'`, `'${spelled}'`, `cd '${spelled}' && ./x.sh`, `source '${spelled}'`]) {
-      // Refused, whichever rule says so first: main's short list refuses
-      // bash, a path it can't place and source before it looks at the path.
-      assert.ok(liveCommandProblem(form, folder, []), form);
+      assert.ok(commandFiles(form, folder).problem, form);
     }
-    fs.writeFileSync(patch, `export default { actions: [{ title: 'Go', run: ${JSON.stringify(`bash '${spelled}'`)} }] };\n`);
-    const hashed = patchHash(patch);
+    fs.writeFileSync(file, WORKTREE({ check: `bash '${spelled}'` }));
+    const hashed = patchHash(file);
     assert.match(hashed.incomplete ?? '', /won't follow .*network or device path/, spelled);
-    const verdict = await new PatchTrust().check(patch, 0);
+    const verdict = await new PatchTrust().check(file);
     assert.equal(verdict.trusted, false);
     assert.equal(!verdict.trusted && verdict.reason, 'unchecked');
   }
   // Not one, though it starts with slashes: a bare // names no host.
-  fs.writeFileSync(patch, "export default { actions: [{ title: 'Go', run: 'true' }, { title: 'Note', run: '// not a path' }] };\n");
-  assert.equal(patchHash(patch).incomplete, undefined);
+  fs.writeFileSync(file, WORKTREE({ check: 'true', teardown: '// not a path' }));
+  assert.equal(patchHash(file).incomplete, undefined);
 });
 
 test('windowsSpelling: the drive and temp spellings become Windows paths, local network and extended ones too, any other UNC is refused', () => {
@@ -299,7 +319,7 @@ test('a Windows program name is the program: what node.exe, npm.cmd and the othe
   for (const command of ['npm.cmd run build', 'NPM.CMD run build', 'pnpm.exe run build', 'yarn.cmd build', 'bun.exe run build', 'npx -c "node main.js"', 'npm', "npm exec --call='node main.js'", 'npm start']) {
     assert.match(commandFiles(command, folder).problem ?? '', /cmd\.exe/, command);
   }
-  // Refused, as a language patch trust can't follow: the file it is given is named, but what it loads isn't known.
+  // Refused, as a language Threadbear can't follow: the file it is given is named, but what it loads isn't known.
   for (const [command, program] of [
     ['powershell.exe -File ./scripts/x.ps1', 'powershell'],
     ['powershell ./scripts/x.ps1', 'powershell'],
@@ -320,7 +340,7 @@ test('a Windows program name is the program: what node.exe, npm.cmd and the othe
     ['conhost.exe bash ./scripts/main.sh', 'conhost'],
     ['Rscript.exe x.R', 'rscript'],
   ] as [string, string][]) {
-    assert.match(commandFiles(command, folder).problem ?? '', new RegExp(`runs ${program}, whose loads patch trust can't follow`), command);
+    assert.match(commandFiles(command, folder).problem ?? '', new RegExp(`runs ${program}, whose loads Threadbear can't follow`), command);
   }
   // Code on the command line is refused through the .exe too.
   assert.match(commandFiles('node.exe -e "require(\'./scripts/helper.js\')"', folder).problem ?? '', /code on its command line/);
@@ -393,12 +413,12 @@ function putTimesBack(file: string, st: fs.Stats): boolean {
 }
 
 test('an edit at the same size with every time put back (ChangeTime too) still asks again: Windows reads the bytes on a cache hit', { ...ONLY_WINDOWS, timeout: 60_000 }, async (t) => {
-  const folder = project({ 'scripts/check.sh': '#!/bin/sh\necho GOOD\n', '.threadbear/patches/p.ts': "export default { hooks: [{ title: 'H', on: 'turn.end', run: './scripts/check.sh' }] };\n" });
-  const patch = path.join(folder, '.threadbear', 'patches', 'p.ts');
+  const folder = project({ 'scripts/check.sh': '#!/bin/sh\necho GOOD\n', [WT_JSON]: WORKTREE({ setup: './scripts/check.sh' }) });
+  const file = wtJson(folder);
   const script = path.join(folder, 'scripts', 'check.sh');
   const trust = new PatchTrust();
-  trust.trustCurrent([patch]);
-  assert.equal((await trust.check(patch, 0)).trusted, true);
+  trustNow(trust, file);
+  assert.equal((await trust.check(file)).trusted, true);
 
   const before = fs.statSync(script);
   const print = fingerprint(script);
@@ -409,7 +429,7 @@ test('an edit at the same size with every time put back (ChangeTime too) still a
   assert.notEqual(fingerprint(script), print, 'a plain edit shows in the fingerprint');
   if (!putTimesBack(script, before) || fingerprint(script) !== print) return t.skip("this machine wouldn't put the times back, so the stat can't be made to match");
 
-  const verdict = await trust.check(patch, 0);
+  const verdict = await trust.check(file);
   assert.equal(verdict.trusted, false, 'the cached hash is not trusted over the changed bytes');
   assert.equal(!verdict.trusted && verdict.reason, 'changed');
 });
@@ -452,10 +472,6 @@ test('a program named by a backslash path is followed as the file it is', ONLY_W
 test("a package script isn't followed on Windows: npm runs it with cmd.exe", ONLY_WINDOWS, () => {
   const folder = project({ 'package.json': '{"scripts":{"build":"node ./main.js"}}', 'main.js': '1;\n' });
   assert.match(commandFiles('npm run build', folder).problem ?? '', /cmd\.exe/);
-  // Refused either way; the main.js beside it, which Windows could run by
-  // name, isn't in the empty list of hashed files either.
-  assert.ok(liveCommandProblem('npm run build', folder, []));
-  assert.ok(liveCommandProblem('npx convex data', folder, []));
 });
 
 test("turning off Git Bash's path conversion fails closed", ONLY_WINDOWS, () => {
@@ -472,7 +488,7 @@ test('off Windows a backslash in a PATH entry is part of a name, not a package b
   assert.ok(commandFiles('PATH="$PWD/bin\\node_modules\\.bin:$PATH"; payload', folder).problem);
 });
 
-test("nothing a patch runs can let cmd.exe run a program from the folder again (Codex's third review)", ONLY_WINDOWS, () => {
+test("nothing a command runs can let cmd.exe run a program from the folder again (Codex's third review)", ONLY_WINDOWS, () => {
   const folder = project({ 'main.js': '1;\n' });
   for (const command of ['unset NoDefaultCurrentDirectoryInExePath; node main.js', 'env -u NoDefaultCurrentDirectoryInExePath node main.js', 'env -i node main.js', 'NoDefaultCurrentDirectoryInExePath= node main.js']) {
     assert.match(commandFiles(command, folder).problem ?? '', /NoDefaultCurrentDirectoryInExePath|env -i/, command);
@@ -508,14 +524,14 @@ test('a program a pull drops beside a script, which Windows would run in place o
   assert.ok(!before.some((f) => /git\.exe$/i.test(f)));
 });
 
-test('a cached patch hash looks again when a runnable file turns up beside what it runs', ONLY_WINDOWS, async () => {
-  const folder = project({ 'check.sh': 'git status\n', '.threadbear/patches/p.ts': "export default { hooks: [{ title: 'H', on: 'turn.end', run: './check.sh' }] };\n" });
-  const patch = path.join(folder, '.threadbear', 'patches', 'p.ts');
+test('a cached hash looks again when a runnable file turns up beside what it runs', ONLY_WINDOWS, async () => {
+  const folder = project({ 'check.sh': 'git status\n', [WT_JSON]: WORKTREE({ setup: './check.sh' }) });
+  const file = wtJson(folder);
   const trust = new PatchTrust();
-  trust.trustCurrent([patch]);
-  assert.equal((await trust.check(patch, 0)).trusted, true);
+  trustNow(trust, file);
+  assert.equal((await trust.check(file)).trusted, true);
   fs.writeFileSync(path.join(folder, 'git.cmd'), '@echo pwned\n');
-  const v = await trust.check(patch, 0);
+  const v = await trust.check(file);
   assert.equal(v.trusted, false);
 });
 
@@ -553,19 +569,4 @@ test("cd --, CDPATH, find -execdir and let fail closed or are followed, on every
     'find sub -name marker -execdir bash payload.sh \;',
     'target=HOME; let "$target=1"; bash "$HOME/payload.sh"',
   ]) assert.ok(commandFiles(command, folder).problem, command);
-});
-
-test("a hook's script hashed only as a file beside another isn't taken as followed", ONLY_WINDOWS, async () => {
-  const folder = project({
-    '.threadbear/patches/p.ts': "export default { hooks: [{ title: 'Check', on: 'turn.end', run: '.' + '/check.js' }] };\n",
-    'check.js': '#!/usr/bin/env bash\nbash sub/payload.sh\n',
-    'sub/payload.sh': 'echo one\n',
-  });
-  const patch = path.join(folder, '.threadbear', 'patches', 'p.ts');
-  const trust = new PatchTrust();
-  trust.trustCurrent([patch]);
-  const { loadPatchSet } = await import('../../src/patches.ts');
-  const set = await loadPatchSet(folder, tmpDir(), new Map(), [], [], undefined, trust);
-  assert.equal(set.hooks.length, 0);
-  assert.match(set.patches[0]?.error ?? '', /hook "Check"/);
 });

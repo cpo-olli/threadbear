@@ -9,7 +9,9 @@
 # worktree has gone are deleted when a new one is made. The main checkout can
 # be shared by threads, so a thread there is refused rather than given a
 # simulator another thread could be using. SIM_NAME picks one by name, for
-# anything that isn't a thread's (the App Store screenshots).
+# anything that isn't a thread's (the App Store screenshots). SIM_DEVICE makes
+# it that kind of iPhone rather than a Pro Max ("iPhone Duo", which gets a
+# simulator of its own beside the worktree's other one).
 #
 #   ios/scripts/sim.sh        prints its id, making it if needed
 #   ios/scripts/sim.sh boot   the same, booted; refused if MAX_BOOTED others are up
@@ -30,7 +32,7 @@ prune_gone() {
   # A copy without git (desktop/scripts/remote.sh) can't say what's gone.
   git rev-parse --git-dir >/dev/null 2>&1 || return 0
   kept=$(git worktree list --porcelain | sed -n 's|^worktree .*/||p')
-  xcrun simctl list devices | grep -E "^ +Threadbear slot-[0-9]+ \(.*\(Shutdown\)" | while IFS= read -r device; do
+  xcrun simctl list devices | grep -E "^ +Threadbear slot-[0-9]+( iPhone Duo)? \(.*\(Shutdown\)" | while IFS= read -r device; do
     name=$(print -r -- "$device" | grep -oE "slot-[0-9]+")
     print -r -- "$kept" | grep -qxF "$name" && continue
     sim=$(print -r -- "$device" | grep -oE "[0-9A-F-]{36}")
@@ -49,10 +51,15 @@ if [[ -z "${SIM_NAME:-}" ]]; then
   else
     SIM_NAME="Threadbear $(basename "$(git rev-parse --show-toplevel)")"
   fi
+  [[ -z "${SIM_DEVICE:-}" ]] || SIM_NAME+=" $SIM_DEVICE"
 fi
 
 SIM=$(id_of "$SIM_NAME")
-if [[ -z "$SIM" ]]; then
+if [[ -z "$SIM" && -n "${SIM_DEVICE:-}" ]]; then
+  prune_gone
+  # On the newest runtime that has one.
+  SIM=$(xcrun simctl create "$SIM_NAME" "$SIM_DEVICE") || exit 1
+elif [[ -z "$SIM" ]]; then
   prune_gone
   # Cloned from a stock 6.9" iPhone, since `simctl create` refuses some pairs.
   # Pro Max sizes are what the App Store asks for.

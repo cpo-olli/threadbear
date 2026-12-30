@@ -71,6 +71,7 @@ export type CallerGateDeps = {
     has(threadId: string): boolean;
     get(threadId: string): ThreadLike;
     accessOf(threadId: string): PermissionMode;
+    authoritySaved?(threadId: string): Authority;
   };
   // Threads a draining runner still has (rpc.ts's RemoteThreads).
   remote?: { owns(threadId: string): boolean; authorityMode?(threadId: string): PermissionMode; summaries(include: ('inbox' | 'snoozed' | 'archived')[]): (ThreadLike & { id: string })[] };
@@ -104,7 +105,8 @@ export class CallerGate {
   // anything but a read is refused (check).
   private authority(threadId: string): Authority | undefined {
     const { runner, remote } = this.deps;
-    if (runner.has(threadId)) return { mode: runner.get(threadId).permissionMode ?? 'ask' };
+    // (One in its own Sprite has no key, and would be held to its reach.)
+    if (runner.has(threadId)) return { mode: runner.authoritySaved?.(threadId).mode ?? runner.get(threadId).permissionMode ?? 'ask' };
     const t = remote?.owns(threadId) ? remote.summaries([...ALL]).find((x) => x.id === threadId) : undefined;
     return t ? { mode: remote?.authorityMode?.(threadId) ?? 'ask' } : undefined;
   }
@@ -216,9 +218,8 @@ export class CallerGate {
     // where the user's rules and notes are copied: only the user's switch
     // in Settings > Runners, Full access or not.
     if (method === 'runners.setMemoryAccess') throw new RpcError(ErrorCode.notAllowed, "Choosing which computers get this Mac's memory is the user's to do: Get this Mac's memory in the app's Settings > Runners.");
-    // A computer's threads sent to Convex for search, its agents let search
-    // everyone else's, or what it sent taken out (archive-access.ts): only the user's own terminal, Full access or not.
-    if (method === 'runners.setArchiveAccess') throw new RpcError(ErrorCode.notAllowed, "Choosing which computers share their threads for search is the user's to do: tb runner archive in a terminal of their own.");
+    // A computer's agents let search everyone else's threads, or what it sent
+    // taken out (archive-access.ts): only the user's own terminal, Full access or not.
     if (method === 'runners.setArchiveSearch') throw new RpcError(ErrorCode.notAllowed, "Choosing which computers' agents may search the others' threads is the user's to do: tb runner archive in a terminal of their own.");
     if (method === 'runners.clearArchive') throw new RpcError(ErrorCode.notAllowed, "Clearing what a computer sent for search is the user's to do: tb runner archive in a terminal of their own.");
     // Approving or dismissing Tier-1 Memory Vault rule proposals is strictly
@@ -231,6 +232,8 @@ export class CallerGate {
     // (shared-connectors.ts saveClient): the runner says it's a thread's
     // call, so no thread can swap the app behind a signed-in service.
     if (method === 'connectors.saveClient') p = { ...p, byThread: threadId };
+    // A panel that's in no thread says things from outside (agent-plugins.ts withoutPanels).
+    if (method === 'plugins.list') p = { ...p, byThread: threadId };
     // Adding, trusting, enabling, reloading or removing Agent Plugins runs
     // MCP servers and links skills across harnesses: strictly the user's click
     // in Settings > Plugins, Full access or not.
@@ -238,7 +241,7 @@ export class CallerGate {
       throw new RpcError(ErrorCode.notAllowed, "Managing Agent Plugins is the user's to do from Settings > Plugins in the app.");
     }
     // A cloud runner is the user's own, from the app: someone pays for it.
-    if (method.startsWith('cloudRunner.')) throw new RpcError(ErrorCode.notAllowed, "Setting up or deleting the cloud runner is the user's to do, from Runs on in the app.");
+    if (method.startsWith('cloudRunner.')) throw new RpcError(ErrorCode.notAllowed, "Setting up, signing in or deleting the cloud runner is the user's to do, from Runs on in the app.");
     if (method === 'threads.cloudStart' || (method === 'threads.create' && p.cloud !== undefined)) throw new RpcError(ErrorCode.notAllowed, 'Starting a thread on Cloud is the user\'s to do, from Runs on in the app.');
     // A schedule's ceiling, and Run now's presser (schedules.ts, "Ceilings"),
     // are the caller's, never what it says: Full's is none.

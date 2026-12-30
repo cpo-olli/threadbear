@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { packFiles } from '../../src/archive-format.ts';
 import { readEvents } from '../../src/archive-texts.ts';
 import { call } from '../helpers/convex-memory.ts';
-import { archive, bruce, events, fine, LAPTOP, MIB, MINI, MINI_KEY, OWNER, report, segment, setup, simple, STUDIO, sync, T, T0, thread, U, type Doc, type Read, type S } from '../helpers/archive-memory.ts';
+import { archive, bruce, events, fine, LAPTOP, letSend, MIB, MINI, MINI_KEY, OWNER, report, segment, setup, simple, STUDIO, sync, T, T0, thread, U, type Doc, type Read, type S } from '../helpers/archive-memory.ts';
 
 const seqs = (r: Read) => r && r.events.map((e) => e.seq);
 const drop = (s: S, fromSeq: number, more: Record<string, unknown> = {}) => call(s.b.ctx, archive.dropText, { key: OWNER, runnerId: LAPTOP, threadId: T, fromSeq, ...more });
@@ -16,7 +16,7 @@ const purge = (s: S) => call(s.b.ctx, { handler: (ctx: unknown) => (sync.purgeRu
 const toMini = async (s: S, sharing: 'yes' | 'off' | 'unsaid') => {
   await s.b.ctx.db.patch(s.b.rows('threads').find((x) => x.threadId === T)!._id, { runnerId: MINI });
   await s.b.ctx.db.patch(s.b.rows('archiveMarks').find((x) => x.threadId === T)!._id, { runnerId: MINI, movedTo: MINI, movedAt: 1 });
-  if (sharing !== 'off') await call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: true });
+  if (sharing !== 'off') await letSend(s.b, MINI, true);
   if (sharing === 'yes') assert.ok('at' in (await call(s.b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report: fine() })));
 };
 

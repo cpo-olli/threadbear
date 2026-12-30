@@ -1,53 +1,43 @@
-// The switch for sending this computer's threads to the user's Convex, so
-// agents on their other computers can search them: apart from thread search
-// itself (the archiveSearch experiment), which needs no Convex. Until 24 Dec
-// 2026 the one switch did both, so what a runner did then is carried over
-// once, as a true or a false of its own in runner.json: with the key
-// there, turning search on later never starts sending by itself.
-//
-// An older runner knows only archiveSearch, and leaves this key be: rolled
-// back to one, it sends as it did, and the key still says what the user
-// chose when this one is back.
+// Sending this computer's threads to the user's Convex, so agents on their
+// other computers can search them: with thread search (the archiveSearch
+// experiment) on, and only where the user turned that on.
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from './fsutil.ts';
-import { peekRunnerJson, readRunnerJson, writeRunnerJson, type RunnerJson } from './config.ts';
+import { peekRunnerJson, type RunnerJson } from './config.ts';
+import { experimentOn } from './experiments.ts';
 import { openSqlite } from './sqlite.ts';
 
-export const ARCHIVE_SHARE_EXPERIMENT = 'archiveShare';
 const SEARCH = 'archiveSearch';
-// As the experiment is named (experiments/archiveShare.md).
-export const SHARE_NAME = "Share this computer's threads for search";
-export const SHARE_REFUSED = `Sharing this computer's threads for search is the user's to switch, in Settings > Advanced > Experiments ("${SHARE_NAME}").`;
-export const SHARE_OFF = `"${SHARE_NAME}" is off here (Settings > Advanced > Experiments)`;
+// Whether its threads are sent while search is on. From 24 to 29 Dec 2026 an
+// experiment of its own, written for everyone, so true alone isn't the user's
+// choice: enough for the main computer, which was sending then, while Convex
+// takes nothing on it from one with a key of its own (convex/archiveFiles.ts
+// allowArchive). Kept, as a runner of those days, gone back to, goes by it.
+const SENDS = 'archiveShare';
+// That the user turned search on here, in a version that sends with it.
+const BY_USER = 'archiveShareByUser';
 
-/** The experiments with this switch said, if it isn't there: as search is on in them. Settings.update's too, so search is never turned on with it unsaid. One there that isn't true, whatever it is, is off. */
-export function withShareSaid(experiments: RunnerJson['experiments']): NonNullable<RunnerJson['experiments']> {
-  return experiments && Object.hasOwn(experiments, ARCHIVE_SHARE_EXPERIMENT) ? experiments : { ...experiments, [ARCHIVE_SHARE_EXPERIMENT]: experiments?.[SEARCH] === true };
+type Switches = NonNullable<RunnerJson['experiments']>;
+
+/** For the user, where search is on and nothing is sent. */
+export const HOW_TO_SEND = 'to start it, turn Thread search off and on in Settings > Advanced > Experiments';
+
+/** `experiments` as it's written after a change. Only the user's own turning thread search on sends; theirs off ends that. A thread or a recipe turning it off and on leaves what they chose. */
+export function switched(was: Switches | undefined, now: Switches, user: boolean): Switches {
+  const [before, on] = [was?.[SEARCH] === true, now[SEARCH] === true];
+  if (before === on || (!on && !user)) return now;
+  const chosen = on && (user || (now[BY_USER] === true && now[SENDS] === true));
+  // Always said, either way: a runner of 24 to 28 Dec 2026, gone back to, takes a missing one for sending all along.
+  return { ...now, [SENDS]: chosen, [BY_USER]: chosen };
 }
 
-/**
- * At a start: the switch written down, if it isn't yet. What it answers says
- * whether this computer sends, asked each time: by runner.json, or while the
- * key can't be written there (tried again at the next start), as it was at this start.
- */
-export function carryShare(home: string, failed: (e: unknown) => void = () => undefined): () => boolean {
-  const said = () => peekRunnerJson(home).experiments;
-  const was = withShareSaid(said())[ARCHIVE_SHARE_EXPERIMENT] === true;
-  if (!Object.hasOwn(said() ?? {}, ARCHIVE_SHARE_EXPERIMENT)) {
-    try {
-      // It has shared all along. First, so runner.json failing for a moment leaves only the switch to write at the next start.
-      if (was) new ShareNote(home).tell();
-      const json = readRunnerJson(home);
-      writeRunnerJson(home, { ...json, experiments: withShareSaid(json.experiments) });
-    } catch (e) {
-      failed(e);
-    }
-  }
-  return () => {
-    const now = said();
-    return now && Object.hasOwn(now, ARCHIVE_SHARE_EXPERIMENT) ? now[ARCHIVE_SHARE_EXPERIMENT] === true : was;
-  };
+/** How it is on this computer, read at each use: `sends`, while thread search is on; `here`, what the heartbeat says of both; `byUser`, that it sends as the user turned it on, which lets Convex take it. `copy`: a copy of a real data folder, which sends nothing. */
+export function archiveSwitches(home: string, copy: boolean): { searches: () => boolean; sends: () => boolean; here: () => 'off' | 'here' | 'shared'; byUser: () => boolean } {
+  const is = (id: string) => peekRunnerJson(home).experiments?.[id] === true;
+  const searches = () => experimentOn(home, SEARCH);
+  const sends = () => !copy && is(SENDS);
+  return { searches, sends, here: () => (!searches() ? 'off' : sends() ? 'shared' : 'here'), byUser: () => searches() && sends() && is(BY_USER) };
 }
 
 /** Who asks for something only the user may: they do, by the app or a terminal of their own, and nothing a thread or the runner itself started. */
@@ -63,7 +53,8 @@ type Noted = 'none' | 'on' | 'held' | 'telling' | { off: number | null };
  * - none: nothing was ever sent, so Convex is never asked anything;
  * - held: sharing is on, from before the first of it is sent, and it hasn't
  *   been said yet, as a secret learned while it was off may still be there;
- * - on: said, so Convex must be told once it's off;
+ * - on: said, so Convex must be told once it's off (`on <id>`: with which
+ *   key of its own, as what's said goes with one);
  * - telling: switched off, and Convex hasn't answered that it knows;
  * - off: it was told. An older runner, gone back to, sends without knowing
  *   of this file, but what it says moves Convex's `at` on from the one here.
@@ -71,6 +62,7 @@ type Noted = 'none' | 'on' | 'held' | 'telling' | { off: number | null };
 export class ShareNote {
   private file: string;
   private noted: Noted;
+  private key?: string;
 
   constructor(home: string) {
     this.file = path.join(home, 'archive-search', 'shared');
@@ -85,15 +77,17 @@ export class ShareNote {
       return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'on';
     }
     if (text === 'held' || text === 'telling') return text;
+    this.key = /^on (\S+)$/.exec(text)?.[1];
     const at = /^off (\d+|-)$/.exec(text)?.[1];
     return at === undefined ? 'on' : { off: at === '-' ? null : Number(at) };
   }
 
-  private write(noted: 'on' | 'held' | 'telling' | { off: number | null }): void {
-    if (JSON.stringify(noted) === JSON.stringify(this.noted)) return;
+  private write(noted: 'on' | 'held' | 'telling' | { off: number | null }, key?: string): void {
+    if (JSON.stringify([noted, key]) === JSON.stringify([this.noted, this.key])) return;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    atomicWriteFileSync(this.file, typeof noted === 'string' ? noted : `off ${noted.off ?? '-'}`);
+    atomicWriteFileSync(this.file, typeof noted === 'string' ? `${noted}${key ? ` ${key}` : ''}` : `off ${noted.off ?? '-'}`);
     this.noted = noted;
+    this.key = key;
   }
 
   /** Whether Convex may let others find text of this computer's. */
@@ -123,9 +117,14 @@ export class ShareNote {
     if (again || this.noted !== 'on') this.write('held');
   }
 
-  /** It's said to be shared: after a look that found all of it made sure of, or where it always was (carryShare). */
-  tell(): void {
-    this.write('on');
+  /** It's said to be shared, with this key of its own (keyId): after a look that found all of it made sure of. */
+  tell(key?: string): void {
+    this.write('on', key);
+  }
+
+  /** Whether it's said, with the key of its own this runner has now (`key`: none on the main one, or not known yet). */
+  said(key: string | undefined): boolean {
+    return this.noted === 'on' && (key === undefined || this.key === key);
   }
 
   /** It's switched off, and Convex may still have it as shared. */

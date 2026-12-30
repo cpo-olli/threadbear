@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-/** "Patches: your own buttons and panels" to "patches-your-own-buttons-and-panels". */
+/** "Plugins: your own buttons and panels" to "plugins-your-own-buttons-and-panels". */
 export const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /**

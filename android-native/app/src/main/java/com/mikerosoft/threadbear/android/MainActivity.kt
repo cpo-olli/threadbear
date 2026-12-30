@@ -141,6 +141,7 @@ private fun Root(model: AppModel, openThread: MutableStateFlow<String?>) {
                     open = { id, at -> nav.fromTop(entry) { openThread(id, at) } },
                     newThread = { nav.fromTop(entry) { navigate("new") { launchSingleTop = true } } },
                     settings = { nav.fromTop(entry) { navigate("settings") { launchSingleTop = true } } },
+                    runnerOrder = { nav.fromTop(entry) { navigate("settings/runners") { launchSingleTop = true } } },
                     openTasks = { nav.fromTop(entry) { navigate("tasks") { launchSingleTop = true } } },
                     openLivePages = { nav.fromTop(entry) { navigate("pages") { launchSingleTop = true } } },
                 )

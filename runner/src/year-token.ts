@@ -110,13 +110,71 @@ export function listLegacyTokenPaths(home: string): string[] {
 // reusing a login number must never inherit the previous login's token.
 // A shared login is prepared in staging before its rename to configDir.
 export function getYearTokenPath(configDir: string, staging = configDir, home = layout?.home): string {
+  const { secrets, dir, dev, ino } = tokenPlace(configDir, staging, home);
+  return path.join(secrets, tokenName(dir, dev, ino));
+}
+
+const tokenName = (dir: string, dev: bigint, ino: bigint) => `claude-year-${createHash('sha256').update(`${dir}:${dev}:${ino}`).digest('hex')}.json`;
+
+function tokenPlace(configDir: string, staging: string, home: string | undefined): { secrets: string; dir: string; dev: bigint; ino: bigint } {
   if (!home) throw new Error('The runner has no private token folder.');
   const st = fs.statSync(staging, { bigint: true });
   if (!st.isDirectory()) throw new Error('Missing login folder.');
   const real = fs.realpathSync.native(staging);
   const dir = staging === configDir ? real : path.join(fs.realpathSync.native(path.dirname(configDir)), path.basename(configDir));
-  const key = createHash('sha256').update(`${dir.normalize('NFC')}:${st.dev}:${st.ino}`).digest('hex');
-  return path.join(home, 'secrets', `claude-year-${key}.json`);
+  return { secrets: path.join(home, 'secrets'), dir: dir.normalize('NFC'), dev: st.dev, ino: st.ino };
+}
+
+// A disk can get another device number at a restart: bruce's went from
+// 16777229 to 16777234 on 22 Dec 2026, and its three Claude logins' tokens
+// were never found again. This login's files under another number, by trying
+// every low 16 bits (macOS's disk number; Linux's driver and disk). That's
+// about a tenth of a second, so the answer is kept until the folder's token
+// files change.
+const DEVICE_LOW_BITS = 0xffffn;
+const straysFound = new Map<string, { looked: string; strays: string[] }>();
+function strayTokenPaths(configDir: string, staging = configDir): string[] {
+  const { secrets, dir, dev, ino } = tokenPlace(configDir, staging, layout?.home);
+  let names: string[];
+  try { names = fs.readdirSync(secrets).filter((n) => /^claude-year-[a-f0-9]{64}\.json$/.test(n)); } catch { return []; }
+  const others = new Set(names);
+  others.delete(tokenName(dir, dev, ino));
+  if (!others.size) return [];
+  const place = `${secrets}\n${dir}\n${ino}`;
+  const looked = [dev, ...[...others].sort()].join();
+  const known = straysFound.get(place);
+  if (known?.looked === looked) return known.strays;
+  const out: string[] = [];
+  for (let low = 0n; low <= DEVICE_LOW_BITS; low++) {
+    const name = tokenName(dir, (dev & ~DEVICE_LOW_BITS) | low, ino);
+    if (others.has(name)) out.push(path.join(secrets, name));
+  }
+  straysFound.set(place, { looked, strays: out });
+  return out;
+}
+
+// Puts a stray token under its login's name now. A rename, so it needs no
+// room on a full disk; the newer token wins when there are two.
+function healStrays(configDir: string, file: string): void {
+  for (const stray of strayTokenPaths(configDir)) {
+    const found = findToken(stray);
+    if (!found) continue;
+    try {
+      const current = findToken(file);
+      if (!current || (found.madeAt ?? '') > (current.madeAt ?? '')) fs.renameSync(stray, file);
+      else fs.unlinkSync(stray);
+    } catch {
+      // Tried again on the next account scan.
+    }
+  }
+}
+
+// Takes away a login's token, strays too. The paths are worked out now and
+// the files go when the answer is called: removing a login moves its folder
+// in between.
+export function yearTokenRemover(configDir: string, staging = configDir): () => void {
+  const files = [getYearTokenPath(configDir, staging), ...strayTokenPaths(configDir, staging)];
+  return () => { for (const file of files) fs.rmSync(file, { force: true }); };
 }
 
 function findToken(file: string): YearToken | undefined {
@@ -147,7 +205,10 @@ export function readYearToken(configDir: string): YearToken | undefined {
   const old = path.join(configDir, TOKEN_FILE);
   legacy.add(old);
   let file: string;
-  try { file = getYearTokenPath(configDir); } catch { return undefined; }
+  try {
+    file = getYearTokenPath(configDir);
+    healStrays(configDir, file);
+  } catch { return undefined; }
   let current = findToken(file);
   const previous = migrate ? findToken(old) : undefined;
   if (previous) {

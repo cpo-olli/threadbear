@@ -5,7 +5,7 @@
 // `tests/open_gate_source.rs` fails on an opener anywhere else.
 //
 // A link or path can come from an agent's words, a cloned repo's skill, a
-// patch, the backend or another Mac's runner, and the system opener runs
+// plugin, the backend or another Mac's runner, and the system opener runs
 // whatever app it has for the target: a `file://` URL to a `.command` runs it
 // in Terminal, an `.app` launches, and a `#` left unescaped in a URL built by
 // pasting a path in makes `Inspect.app#help/SKILL.md` open `Inspect.app`
@@ -1488,7 +1488,7 @@ pub fn decide_file_trusting(
 pub const MAX_LINK_PATH: usize = 1_024;
 
 /// `decide_file` for a file a link names: a reply's link or the path in its
-/// inline code, a page's, a pin's or a patch's link, a path in Terminal.
+/// inline code, a page's, a pin's or a plugin's link, a path in Terminal.
 /// Both the path as given (decoded already) and the real file it resolves
 /// to, every symlink followed, must have nothing that hides or reorders text
 /// (`hides_in_name`) and fit in `MAX_LINK_PATH`, or it isn't opened: decoding

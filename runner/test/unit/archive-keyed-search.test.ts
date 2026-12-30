@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { call } from '../helpers/convex-memory.ts';
 import { ElsewhereSearch, writeElsewhere, type FarBackend, type Held } from '../../src/archive-elsewhere.ts';
-import { archive, ASKER, bruce, events, fine, LAPTOP, MIB, MINI, MINI_KEY, OWNER, report, segment, setup, simple, STUDIO, sync, T, thread, U, where, type S } from '../helpers/archive-memory.ts';
+import { archive, ASKER, bruce, events, fine, LAPTOP, letSend, MIB, MINI, MINI_KEY, OWNER, report, segment, setup, simple, STUDIO, sync, T, thread, U, where, type S } from '../helpers/archive-memory.ts';
 
 const BRUCE = 'bruce0000001';
 const kind = (p: Promise<unknown>) => p.then(() => 'ok', (e: { data?: { kind?: string } }) => e.data?.kind);
@@ -40,7 +40,7 @@ test('no key but one the user has let search gets anything of the others, and no
   await its.allow(false);
   assert.deepEqual(await all(s, me), each('searchOff'), 'said no');
   // That it shares its own threads is no leave to search.
-  await call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: BRUCE, allowed: true });
+  await letSend(s.b, BRUCE, true);
   assert.deepEqual(await all(s, me), each('searchOff'), 'shares');
   await its.allow(true);
   assert.deepEqual(await all(s, { ...me, runnerId: MINI }), each('forbidden'), "as a runner that isn't its own");
@@ -93,7 +93,7 @@ test("the switch is the main computer's to set, for a computer with a key of its
   await its.allow(true);
   const is = async () => ((r) => [r.shares, r.searches])(await listed(s));
   assert.deepEqual(await is(), [false, true], "it shares nothing, and searches");
-  const share = (allowed: boolean) => call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: BRUCE, allowed });
+  const share = (allowed: boolean) => letSend(s.b, BRUCE, allowed);
   await share(true);
   assert.deepEqual(await is(), [true, true]);
   await share(false);
@@ -138,12 +138,13 @@ test('it finds what each of the others shares, the main computer too, and nothin
   const minis = events(8, 2);
   await thread(s, U, MINI, 8, minis.map((d) => [[d]]), { key: MINI_KEY });
   await segment(s, MINI, minis);
+  await call(s.b.ctx, archive.indexReport, { key: MINI_KEY, runnerId: MINI, report: fine() });
   const found = async () => where(await s.search('apple', its.as));
   assert.deepEqual(await found(), ['10', '11', '12', '20', '21']);
-  await call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: MINI, allowed: false });
+  await letSend(s.b, MINI, false);
   assert.deepEqual([await found(), await s.read(U, 0, its.reads)], [['10', '11', '12'], null], "one that doesn't share, whatever it may search itself");
   // A thread come over from the main computer is its own now: it has that itself.
-  await call(s.b.ctx, archive.allowTextUploads, { key: OWNER, runnerId: BRUCE, allowed: true });
+  await letSend(s.b, BRUCE, true);
   await s.b.ctx.db.patch(s.b.rows('threads').find((x) => x.threadId === T)!._id, { runnerId: BRUCE });
   assert.deepEqual([await found(), await s.read(T, 0, its.reads)], [[], null]);
   // Asked for by name, itself is still left out.

@@ -68,9 +68,8 @@ export type CrossRunnerDeps = {
   // is on its way doesn't count: the brief was written under it.
   outsideOf?: (threadId: string) => string | undefined;
   // The ceiling for its replies (far-reports.ts, Rec.by), from the starter as
-  // it is when it asks and the mode it asks for: read before the request
-  // goes, so Mike raising the starter while it's on its way doesn't count.
-  ceilingFor?: (starter: string, mode: string | undefined, askerMode?: PermissionMode) => PermissionMode;
+  // it is when it asks: read before the request goes, so Mike raising the starter while it's on its way doesn't count.
+  ceilingFor?: (starter: string, askerMode?: PermissionMode) => PermissionMode;
   // A thread's saved mode here, to check the asker hasn't been lowered
   // below `askerMode` while the request waited (Daybreak finding 222).
   savedMode?: (threadId: string) => PermissionMode | undefined;
@@ -216,7 +215,7 @@ export class CrossRunner {
       const target = await this.resolve(runner);
       if (!target) throw bad(`No runner called ${runner}. Runners: ${(await this.deps.runners()).map((r) => r.name).join(', ')}.`);
       if (target.self) return undefined;
-      const by = this.deps.ceilingFor?.(threadId, request.permissionMode, askerMode) ?? 'ask';
+      const by = this.deps.ceilingFor?.(threadId, askerMode) ?? 'ask';
       // Lowered while the runners were looked up: nothing starts there.
       // One deleted meanwhile counts as Ask.
       if (askerMode && this.deps.savedMode && raises(ceilingMode(askerMode), ceilingMode(this.deps.savedMode(threadId) ?? 'ask'))) throw new RpcError(ErrorCode.notAllowed, LOWERED_SINCE);

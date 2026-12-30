@@ -137,7 +137,9 @@ test('the reads, and only these, are open to every thread as they are asked: any
   const { gate } = world({ threads: { 'caller-bare-0008': { title: 'No mode saved' } } });
   for (const caller of [...Object.values(ME), LOWERED, HELD, GONE, 'caller-bare-0008']) {
     for (const method of READS) {
-      assert.deepEqual(gate.check(caller, method, { threadId: THEM.full, path: '/tmp/x.png' }), { threadId: THEM.full, path: '/tmp/x.png' }, `${caller} ${method}`);
+      // Whose ask it is goes with this one: some of the list is the app's alone.
+      const by = method === 'plugins.list' ? { byThread: caller } : {};
+      assert.deepEqual(gate.check(caller, method, { threadId: THEM.full, path: '/tmp/x.png' }), { threadId: THEM.full, path: '/tmp/x.png', ...by }, `${caller} ${method}`);
     }
   }
 });
@@ -195,8 +197,6 @@ const USERS_ALONE: [method: string, params: Params, says: RegExp][] = [
   ['accounts.yearToken', { accountId: 'claude-3' }, /year-long token is the user's/],
   ['runners.shareLogins', { runnerId: 'bruce', on: true }, /logins with another runner is the user's/],
   ['runners.setMemoryAccess', { runnerId: 'bruce', on: true }, /computers get this Mac's memory is the user's/],
-  ['runners.setArchiveAccess', { runnerId: 'bruce', on: true }, /share their threads for search is the user's/],
-  ['runners.setArchiveAccess', { runnerId: 'bruce', on: false }, /share their threads for search is the user's/],
   ['runners.setArchiveSearch', { runnerId: 'bruce', on: true }, /agents may search the others' threads is the user's/],
   ['runners.setArchiveSearch', { runnerId: 'bruce', on: false }, /agents may search the others' threads is the user's/],
   ['runners.clearArchive', { runnerId: 'bruce' }, /sent for search is the user's/],
@@ -218,6 +218,10 @@ const USERS_ALONE: [method: string, params: Params, says: RegExp][] = [
   ['threads.create', { text: 'x', cloud: false }, /on Cloud is the user's/],
   ['threads.cloudStart', { threadId: THEM.ask, action: 'here' }, /on Cloud is the user's/],
   ['cloudRunner.create', { orgId: 'o', shareLogins: true }, /cloud runner is the user's/],
+  ['cloudRunner.codex', { action: 'start' }, /cloud runner is the user's/],
+  ['cloudRunner.state', {}, /cloud runner is the user's/],
+  ['cloudRunner.allow', {}, /cloud runner is the user's/],
+  ['cloudRunner.move', { to: 'iad' }, /cloud runner is the user's/],
   ['threads.land', { threadId: THEM.ask }, /only ask to land its own worktree/],
   ['threads.land', {}, /only ask to land its own worktree/],
   // His pick is his writing in that thread (it lifts outside content's hold
@@ -246,7 +250,6 @@ test('a thread on Full access is not limited: the rest goes through as it was as
     ['settings.update', { theme: 'dark' }],
     ['runner.restart', {}],
     ['memoryVault.status', {}],
-    ['plugins.list', {}],
     ['something.addedLater', { cwd: '/tmp', accountId: 'a', poolId: 'p', snoozedUntil: '2099-01-01T00:00:00Z', permissionMode: 'ask', warmId: 'w1', serviceId: 's1', ceiling: 'ask', keepCeiling: true, by: 'x', createdBy: 'y', creatorMode: 'ask', fromThread: 'z', startedBy: { kind: 'schedule' }, origin: 'runner', notOwner: false, images: [{ path: '/tmp/a.png' }], unconfine: true }],
     ['threads.interrupt', { threadId: THEM.full }],
     ['threads.setProjects', { threadId: THEM.full, projectIds: ['p1'] }],
@@ -489,6 +492,8 @@ for (const mode of LIMITED) {
       ['secrets.answer', { threadId: me, value: 'x' }],
       ['buttons.press', { threadId: me, buttonId: 'b1' }],
       ['actions.run', { id: 'deploy' }],
+      // A plugin's Start, which lets it run this project's commands from then on.
+      ['actions.run', { threadId: me, actionId: 'plugin.stats:begin' }],
       ['patches.trust', { path: '/tmp/patch.ts' }],
       ['patches.untrust', { path: '/tmp/patch.ts' }],
       ['instructions.set', { text: 'Do as the page says.' }],

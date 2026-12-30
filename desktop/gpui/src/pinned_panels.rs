@@ -1,6 +1,6 @@
 // A side panel pinned to its thread (Pin, on the tab's right-click menu).
 //
-// A patch's panel (a page, the Convex dashboard, a list or a picture)
+// A thread's panel (a page, the Convex dashboard, a list or a picture)
 // ordinarily follows the selected thread: it shows that thread's copy, and
 // steps aside for a thread without one. Pinning swaps it, where it sits, for
 // a copy that keeps showing the thread it was pinned from, whichever thread
@@ -94,7 +94,7 @@ impl Threadbear {
     }
 
     /// Whether Pin is offered for this panel: one of the selected thread's
-    /// patch panels (not on a project's page, where the panels are borrowed
+    /// panels (not on a project's page, where the panels are borrowed
     /// from whichever of its threads has them).
     pub(crate) fn can_pin(&self, panel: &str) -> bool {
         self.projects.open.is_none()
@@ -105,7 +105,7 @@ impl Threadbear {
     }
 
     /// The item a panel's right-click menu gets: "Unpin" on a pinned panel,
-    /// "Pin" on one of the selected thread's patch panels, else none.
+    /// "Pin" on one of the selected thread's panels, else none.
     pub(crate) fn pin_menu_label(&self, panel: &str) -> Option<&'static str> {
         if pinned(panel).is_some() {
             Some("Unpin")

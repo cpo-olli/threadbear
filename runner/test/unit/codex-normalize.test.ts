@@ -814,7 +814,7 @@ test('a tool call written into a message is cut off it', () => {
   for (const keep of ['All done.', 'It wrote `to=functions.exec` into the reply.', 'Set to=5 and rerun.']) assert.equal(stripLeakedToolCall(keep), keep);
 });
 
-test("a patch never says it wrote files, applied or not: patch trust can't tie Codex's result to bytes", () => {
+test("a patch never says it wrote files, applied or not: Threadbear can't tie Codex's result to bytes", () => {
   const n = new CodexNormalizer(env().ctx);
   const changes = [
     { path: '/w/a.ts', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-x\n+y\n' },

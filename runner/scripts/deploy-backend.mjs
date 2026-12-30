@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util';
 import { dataDirFor } from '../src/platform.ts';
 import { ConvexAdminError, convexEnv, prodArgs, readConvexAdmin, websiteBuildAddress } from '../src/convex-admin.ts';
 import { Fail, stepRetryingNetwork } from './deploy-steps.mjs';
-import { BackfillStatusError, backfillsAt, isBackfillDone, lastJson, rearmCursor, STEPPING_FILE, withStepping } from './backend-stones.mjs';
+import { BackfillStatusError, backfillsAt, isBackfillDone, lastJson, rearmAll, STEPPING_FILE, withStepping } from './backend-stones.mjs';
 import { FUNCTION_PATHS, SITE_PATHS, EXPORT_PATHS } from './backend-snapshot.mjs';
 import { npmCommand, toolCommand, withNodeFirst } from './node-tools.mjs';
 import { takeWindowsLock } from './windows-lock.mjs';
@@ -316,7 +316,7 @@ async function main(argv) {
   if (todo.functions) {
     // Stepping stones (backend-stones.mjs): backfills this commit needs to have
     // run on the deployment before its schema can go out.
-    const run = (fn, args) => spawnSync(...convex(['run', fn, JSON.stringify(args), ...prodArgs(admin)]), { cwd: tmp, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const run = (fn, args, more) => spawnSync(...convex(['run', fn, JSON.stringify(args), ...prodArgs(admin)]), { cwd: tmp, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...more });
     let pending = [];
     try {
       pending = backfillsAt(repo, commit).filter((name) => !isBackfillDone(name, prodArgs(admin), opts));
@@ -371,20 +371,11 @@ async function main(argv) {
     // until it has gone through, so an interrupted or failed run does it
     // next time.
     if (readJson(stateFile).rearmDue) {
-      for (let i = 0, cursor = null; ; i++) {
-        const r = run('machines:rearmFailed', { cursor });
-        if (r.status !== 0) {
-          failed('timers', new Fail(`Couldn't deliver again the timers that failed while a machine was off: ${convexError(r)}`));
-        }
-        let next;
-        try {
-          next = rearmCursor(r.stdout);
-        } catch (e) {
-          failed('timers', new Fail(`Delivering again the timers that failed: ${e.message}`));
-        }
-        if (next === null) break;
-        if (i > 2000) failed('timers', new Fail('Delivering again the timers that failed was still going after 2,000 pages.'));
-        cursor = next;
+      try {
+        // With a time limit, so one that hangs is tried again too.
+        rearmAll((args) => run('machines:rearmFailed', args, { timeout: 2 * 60_000, killSignal: 'SIGKILL' }), { wait: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000), describe: (r) => r.error?.message ?? convexError(r) });
+      } catch (e) {
+        failed('timers', new Fail(e.message));
       }
       writeJson(stateFile, { ...readJson(stateFile), rearmDue: undefined });
     }

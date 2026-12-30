@@ -1042,6 +1042,30 @@ impl ThreadPane {
         trim
     }
 
+    /// A relay's seqs aren't comparable with its summary's. Its own
+    /// subscription tells us when the initial catch-up has finished.
+    pub(crate) fn card_is_behind(&self) -> bool {
+        let model = self.feed.model();
+        self.load.shows_old()
+            || self.feed.is_catching_up()
+            || self.feed.has_sequence_gap()
+            || self.feed.has_pending_persisted_events()
+            || (self.summary.runner_id.is_none()
+                && i64::try_from(self.summary.last_seq).unwrap_or(i64::MAX) > model.last_seq())
+    }
+
+    /// A failed subscription ordinarily retries on reopening the pane.
+    /// A card waiting to send needs the same retry while it stays open.
+    pub(crate) fn retry_card_subscription(&mut self, cx: &mut Context<Self>) {
+        if (self.load.shows_old() || self.feed.has_sequence_gap())
+            && !self.feed.is_catching_up()
+            && !self.load.rereading()
+            && self.client.connected_session().is_some()
+        {
+            self.resubscribe(cx);
+        }
+    }
+
     /// Its transcript is from before the connection last went, and the
     /// thread's summary says the turn it shows running has ended: what it
     /// shows is old, so its working line says it's catching up rather than

@@ -60,6 +60,15 @@ export class ThreadbearWorld extends World {
     }
   }
 
+  /**
+   * Waits for the thread list to stop moving: a section folding, rows gliding
+   * to their places. What's pressed, dragged or scrolled to before then has
+   * gone from where it was looked for, which a fast Mac does every time.
+   */
+  async listAtRest(): Promise<void> {
+    await this.until('the thread list at rest', (d) => !d.sidebar.moving);
+  }
+
   thread(d: Dump, title: string): Thread | undefined {
     for (const s of d.sidebar.sections) {
       // Or nested under the thread that started it, in its open group.
@@ -207,10 +216,20 @@ Before(async function (this: ThreadbearWorld, { pickle }) {
   if (pickle.tags.some((t) => t.name === '@live-pages-off')) process.env.TB_MOCK_PAGES_LIST_OFF = '1';
   else delete process.env.TB_MOCK_PAGES_LIST_OFF;
   // The Plugins page: seeds the mock's made-up plugins (@plugins), or lists
-  // the added ones without `ui`, as with the experiment off (@plugins-off).
+  // the added ones without `ui`, as an older runner does (@plugins-off).
   if (pickle.tags.some((t) => t.name === '@plugins')) process.env.TB_MOCK_PLUGINS = '1';
   else if (pickle.tags.some((t) => t.name === '@plugins-off')) process.env.TB_MOCK_PLUGINS = 'off';
   else delete process.env.TB_MOCK_PLUGINS;
+  // With @plugins: one that's on with two sections in the thread list, and
+  // one of your own to turn on.
+  if (pickle.tags.some((t) => t.name === '@plugin-sections')) process.env.TB_MOCK_PLUGIN_SECTIONS = '1';
+  else delete process.env.TB_MOCK_PLUGIN_SECTIONS;
+  // With @plugins: two that are on with panels in no thread.
+  if (pickle.tags.some((t) => t.name === '@plugin-app-panels')) process.env.TB_MOCK_PLUGIN_APP_PANELS = '1';
+  else delete process.env.TB_MOCK_PLUGIN_APP_PANELS;
+  // With @plugins: two that are on, and use an account of yours.
+  if (pickle.tags.some((t) => t.name === '@plugin-sign-ins')) process.env.TB_MOCK_PLUGIN_SIGN_INS = '1';
+  else delete process.env.TB_MOCK_PLUGIN_SIGN_INS;
   // The projectTasks experiment, on in the mock unless @project-tasks-off.
   if (pickle.tags.some((t) => t.name === '@task-workspace')) process.env.TB_MOCK_TASK_WORKSPACE = '1';
   else delete process.env.TB_MOCK_TASK_WORKSPACE;

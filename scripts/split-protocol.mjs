@@ -72,7 +72,7 @@ export const FILES = [
     ],
   },
   { file: 'patches', title: 'Patches', sections: ['Patches', 'The Convex panel'] },
-  { file: 'trust', title: "Trusting a repo's patches and a folder's hooks", sections: ["Trusting a repo's patches", "Trusting a folder's Claude Code hooks"] },
+  { file: 'trust', title: "Trusting a repo's patches and a folder's hooks", sections: ["Trusting a repo's patches", "Trusting a repo's worktree setup", "Trusting a folder's Claude Code hooks"] },
   { file: 'panels', title: 'Highlights, panels and connectors', sections: ['Highlights', 'Worktrees', 'Showing panels', 'The Browser panel', 'Pull requests', 'Connectors'] },
   { file: 'projects', title: 'Projects and schedules', sections: ['Projects', 'Tasks', 'Notion task boards', 'Schedules', 'Recipes'] },
   { file: 'runners', title: "Other runners' threads and sharing", sections: ["Other runners' threads", "Other runners' threads through the backend", 'Asking another runner', 'Sharing'] },
@@ -91,7 +91,7 @@ const LEVEL = new Map([
   ['Runner protocol (v1)', 1],
   ...[
     'Design reviews', 'Reply buttons', 'Warm start', 'Models and effort across providers', "Mike's releases", 'Your changes to the old app', 'App restarts', 'Handovers',
-    'Stopped background work', 'Stuck background jobs', 'Background wait loops', 'Frozen CLIs', "A dialog on a Mac's screen", "Trusting a repo's patches",
+    'Stopped background work', 'Stuck background jobs', 'Background wait loops', 'Frozen CLIs', "A dialog on a Mac's screen", "Trusting a repo's patches", "Trusting a repo's worktree setup",
     "Trusting a folder's Claude Code hooks", 'The Convex panel', 'Worktrees', 'The Browser panel', 'Tasks', 'Notion task boards',
   ].map((n) => [n, 3]),
   ['Reviews on the phone', 4],

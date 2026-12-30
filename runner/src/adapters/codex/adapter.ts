@@ -40,6 +40,7 @@ import type {
   ConsumeAccountRateLimitResetCreditResponse,
   GetAccountRateLimitsResponse,
   GetAccountResponse,
+  LoginAccountResponse,
   ModelListResponse,
   RequestId,
   SandboxPolicy,
@@ -368,6 +369,63 @@ export class CodexAdapter implements AgentAdapter {
       },
       (p, live) => this.track(p, live),
     );
+  }
+
+  // Codex on a login kept as a file in its folder, saying nothing in the log.
+  private onItsDisk(account: Account, label: string): AppServerOptions {
+    const opts = this.shortLived(account, label);
+    return { ...opts, quiet: true, args: [...(opts.args ?? []), '-c', 'cli_auth_credentials_store="file"'] };
+  }
+
+  /** Whose login is in that folder, as Codex reads it: nothing's renewed or asked of OpenAI. */
+  async whoseLogin(dir: string): Promise<string | undefined> {
+    return withShortLivedProcess(
+      this.onItsDisk({ id: 'whose', provider: 'codex', title: 'whose', configDir: dir }, 'whose-login'),
+      async (p) => limitsFromAccount((await p.request<GetAccountResponse>('account/read', { refreshToken: false })) as never)?.email,
+      (p, live) => this.track(p, live),
+    );
+  }
+
+  // ChatGPT's device-code sign-in, written to `home` by Codex itself
+  // (codex-sign-in.ts): `on` hears the code, then that it was approved, and
+  // this says whose login it is. Nothing's in `home` but what Codex puts
+  // there, so it shares nothing with ~/.codex, whose settings could send the
+  // login to a keychain.
+  async deviceSignIn(home: string, on: { code(code: string, url: string): void; approved(): void }, signal: AbortSignal): Promise<{ email?: string; plan?: string }> {
+    signal.throwIfAborted();
+    const account: Account = { id: 'signing-in', provider: 'codex', title: 'signing in', configDir: home };
+    let stop: (() => void) | undefined;
+    try {
+      return await withShortLivedProcess(
+        this.onItsDisk(account, 'sign-in'),
+        async (p) => {
+          const done = new Promise<void>((resolve, reject) => {
+            p.onNotification = (method, params) => {
+              if (method !== 'account/login/completed') return;
+              const r = params as { success?: boolean; error?: string | null };
+              if (r.success !== true) return reject(new Error(r.error ?? "Codex's sign-in didn't finish"));
+              on.approved();
+              resolve();
+            };
+            p.onExit = (e) => reject(e ?? new Error("Codex's sign-in was stopped"));
+          });
+          // Said by whichever of the two below fails first.
+          done.catch(() => {});
+          const r = await p.request<LoginAccountResponse>('account/login/start', { type: 'chatgptDeviceCode' });
+          if (typeof r?.userCode !== 'string' || typeof r.verificationUrl !== 'string') throw new Error("Codex didn't give a code to sign in with");
+          on.code(r.userCode, r.verificationUrl);
+          await done;
+          const who = limitsFromAccount((await p.request<GetAccountResponse>('account/read', {})) as never);
+          return { ...(who?.email ? { email: who.email } : {}), ...(who?.plan ? { plan: who.plan } : {}) };
+        },
+        (p, live) => {
+          this.track(p, live);
+          if (live) signal.addEventListener('abort', (stop = () => p.kill()), { once: true });
+        },
+      );
+    } finally {
+      if (stop) signal.removeEventListener('abort', stop);
+    }
   }
 
   // Archives the thread in Codex (it shows in Codex Desktop's list until
@@ -1141,7 +1199,7 @@ export class CodexSession implements AgentSession {
       if (method === 'item/started') {
         const turnId = typeof p.turnId === 'string' ? p.turnId : undefined;
         if (Array.isArray(item.changes)) {
-          // A rename's new name too: a file moved to .threadbear/patches is
+          // A rename's new name too: a file moved into .threadbear is
           // written there (code-writes.ts).
           this.itemPaths.set(item.id, extractChangePaths(item.changes));
           if (this.itemPaths.size > 200) this.itemPaths.delete(this.itemPaths.keys().next().value!);
@@ -1581,8 +1639,8 @@ export class CodexSession implements AgentSession {
   // Below Full access, from the first thing in a turn that can write
   // outside Codex's read-only sandbox (a command or edit allowed, extra
   // filesystem access, another server's MCP tool) to the turn's end: a
-  // window patch trust watches (patch-exposure.ts), as what runs then runs
-  // as you and could write a patch folder.
+  // window Threadbear watches (patch-exposure.ts), as what runs then runs
+  // as you and could write a .threadbear folder.
   private turnWindow: (() => void) | undefined;
   private busyChildren = new Set<string>();
   private exposeTurn(): void {

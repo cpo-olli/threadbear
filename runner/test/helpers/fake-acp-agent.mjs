@@ -1251,6 +1251,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try {
     const result = h(m.params);
     if (m.method === 'initialize' && env.FAKE_ACP_SLOW_INITIALIZE) return void setTimeout(() => send({ id: m.id, result }), Number(env.FAKE_ACP_SLOW_INITIALIZE));
+    if (m.method === 'session/set_config_option' && env.FAKE_ACP_SET_GATE) {
+      log({ setHeld: true });
+      return void waitWakeGate(env.FAKE_ACP_SET_GATE).then(() => send({ id: m.id, result }));
+    }
     if (m.method === 'session/set_config_option' && env.FAKE_ACP_SLOW_SET) return void setTimeout(() => send({ id: m.id, result }), Number(env.FAKE_ACP_SLOW_SET));
     send({ id: m.id, result });
   } catch (e) {

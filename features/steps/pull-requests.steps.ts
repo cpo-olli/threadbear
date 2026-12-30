@@ -28,6 +28,16 @@ When('I follow the PR link {string} in the thread', async function (this: Thread
   await this.app.do({ cmd: 'link', row: row.id, url });
 });
 
+// With no title of its own, as an agent that gives only the link pins it.
+When('the agent pins the link {string}', async function (this: ThreadbearWorld, url: string) {
+  const threadId = (await this.app.dump()).selection?.id;
+  await this.app.do({ cmd: 'mock', method: 'pin', params: { threadId, url } });
+});
+
+When('the project {string} links to {string} as {string}', async function (this: ThreadbearWorld, title: string, url: string, name: string) {
+  await this.app.do({ cmd: 'mock', method: 'project', params: { title, links: [{ title: name, url }] } });
+});
+
 Then('the pane shows the PR {string}', async function (this: ThreadbearWorld, title: string) {
   await this.until(`the PR "${title}" in the pane`, (d) => loaded(d)?.title === title);
 });

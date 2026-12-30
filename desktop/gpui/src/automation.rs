@@ -2036,8 +2036,8 @@ fn shell_step(
                             .flatten()
                             .filter_map(|p| p["id"].as_str().map(String::from)),
                     );
-                    if thread.patches.as_ref().is_some_and(|p| !p.is_empty()) {
-                        ids.push(shell::PATCHES.to_string());
+                    if thread.has_setup_or_hooks() {
+                        ids.push(shell::SETUP_HOOKS.to_string());
                     }
                     if !ids.iter().any(|i| i == id) {
                         return Err(format!("no panel {id}; this thread has {}", ids.join(", ")));

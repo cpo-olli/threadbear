@@ -85,6 +85,7 @@ export const handoversPart = {
     // New threads start on the new runner, so a CLI started ahead of one here
     // would never be used.
     this.dropSpare('handing over');
+    for (const id of d.keep) this.holdCouncilHere(this.threads.get(id)!);
     // Accounts, PR watches, CI timers and waits are the primary's now; live
     // patch polling stays on for kept threads (via markSummaryDirty, never
     // writing thread.json) and stops if the drain file disappears.

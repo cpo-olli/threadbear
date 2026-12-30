@@ -103,8 +103,7 @@ impl Threadbear {
         if window.has_active_dialog(cx) {
             return;
         }
-        // One for want of a project still says what to send (press_plugin_main).
-        self.plugins_page.refusal = (self.plugins_page.refusal.take()).filter(|r| r.about_place);
+        self.plugins_page.refusal = None;
         self.plugins_page.sheet = Some(Up {
             pick,
             sheet: sheet.clone(),
@@ -174,7 +173,6 @@ impl Threadbear {
             self.plugins_page.refusal = Some(super::Refusal {
                 pick: up.pick,
                 message: CHANGED.to_owned(),
-                about_place: false,
             });
         }
     }
@@ -224,13 +222,13 @@ impl Render for PluginSheet {
                             .font_semibold()
                             .child(s.title.clone()),
                     )
-                    .child(
+                    .children((!s.from.is_empty()).then(|| {
                         div()
                             .text_size(px(12.))
                             .line_height(px(17.))
                             .text_color(style::secondary_text(cx))
-                            .child(s.from.clone()),
-                    ),
+                            .child(s.from.clone())
+                    })),
             )
             .child(
                 div()

@@ -167,7 +167,7 @@ export const stoppedWorkPart = {
     const st = this.threads.get(threadId);
     if (!st || st.rt.turn?.turnId !== turnId) return;
     st.rt.frozen = true;
-    st.rec.forceUnread = true;
+    this.markUnread(st.rec);
     this.emit(st, { type: 'system.note', text }, turnId);
     this.markDirty(st);
   },

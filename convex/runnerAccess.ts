@@ -170,7 +170,7 @@ export const ACCESS: Record<string, Access> = {
   revokeToken: 'owner',
   appendMessages: 'own',
   // The archive's text files (archive.ts): a runner's own threads only, and a
-  // runner key only once the owner allows it (allowTextUploads).
+  // runner key only once its own user switched that on (archiveFiles.ts allowArchive).
   textUploadUrl: 'own',
   addText: 'own',
   dropText: 'own',
@@ -179,12 +179,11 @@ export const ACCESS: Record<string, Access> = {
   nums: 'own',
   textThread: 'own',
   discardText: 'own',
-  allowTextUploads: 'owner',
   listRunnerArchives: 'owner',
   clearRunnerArchive: 'owner',
   // An index segment's part, the runner's live segments and its put (stage
-  // 3, piece B): a runner's own, a runner key's (API 179) only once the owner
-  // allows it, as its text.
+  // 3, piece B): a runner's own, a runner key's (API 179) only once
+  // allowed, as its text.
   indexUploadUrl: 'own',
   liveSegments: 'own',
   putSegment: 'own',
@@ -255,6 +254,9 @@ export const ACCESS: Record<string, Access> = {
   // Which runners get the main Mac's memory: a runner key that could set it
   // could give itself all of it.
   setRunnerMemoryAccess: 'owner',
+  // What each runner key may keep in file storage (API 201): one that could set it has no limit.
+  storedFiles: 'owner',
+  setStoredLimit: 'owner',
   listRunnerMemoryAccess: 'owner',
   pendingCommands: 'own',
   takeCommand: 'own',
@@ -344,7 +346,14 @@ export const ACCESS: Record<string, Access> = {
   // main Mac's to make and delete. cloudHost:exchange takes a boot token.
   setUpCloud: 'owner',
   removeCloud: 'owner',
+  offerRelease: 'owner',
   cloud: 'owner',
+  renewCloudKeys: 'owner',
+  moveCloud: 'owner',
+  keysTurn: 'owner',
+  cloudSprites: 'owner',
+  // For the cloud runner's own key: cloudHost.ts answers no other.
+  spritesKey: 'own',
 };
 
 // A runner name as lists show it, for a runner key's heartbeat: folded to
@@ -478,7 +487,7 @@ export function holdThreadTimes(t: Record<string, any>, ok: (value: unknown) => 
     t.lastActivityAt = new Date(Number.isFinite(ms) && ms >= 0 && ms <= 8.64e15 ? ms : Date.now()).toISOString();
   }
   if (!ok(t.createdAt)) t.createdAt = t.lastActivityAt;
-  for (const f of ['snoozedUntil', 'archivedAt', 'starredAt', 'turnStartedAt']) if (t[f] !== undefined && !ok(t[f])) delete t[f];
+  for (const f of ['snoozedUntil', 'archivedAt', 'starredAt', 'turnStartedAt', 'newsAt']) if (t[f] !== undefined && !ok(t[f])) delete t[f];
   if (t.woke && !ok(t.woke.at)) delete t.woke;
   else if (t.woke?.since !== undefined && !ok(t.woke.since)) t.woke = { at: t.woke.at };
 }

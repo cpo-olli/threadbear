@@ -141,9 +141,9 @@ you go.
   with card mentions and links to the thread working on a card. Done folds
   away, long columns have More, and the board scrolls sideways.
 - [x] An image panel has no Open Simulator button; `.app`, `.icns` and PDF
-  icons fall back to a symbol (`panel.image`, `patches.icons`,
+  icons fall back to a symbol (`panel.image`, `panel.icons`,
   `rail.originbadge`). On a Mac a click on the picture opens Simulator, and
-  patch icons are the real ones through the open gate
+  panels' icons are the real ones through the open gate
 - [x] Settings > Runners, Devices and Keyboard are placeholders (the Keyboard
   file is picked up live if edited by hand) (`settings.runners`,
   `settings.devices`, `settings.keyboard`). In since 11 Nov

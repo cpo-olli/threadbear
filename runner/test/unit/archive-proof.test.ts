@@ -956,12 +956,13 @@ const C = '33333333-cccc-4000-8000-000000000003';
 const src = new URL('../../src/', import.meta.url).href;
 // A runner's search over a data folder. Its threads are `recs`; `stuck`, those whose record can't be read; `secret`, private ones.
 type Mine = { recs: Map<string, IndexedThread>; stuck: Set<string>; secret: Set<string>; asked: string[]; known: KnownValues };
-function searchIn(home: string, m: Mine): ArchiveSearch {
+function searchIn(home: string, m: Mine, searchMs?: number): ArchiveSearch {
   // Its workers' check for secrets fails on some text.
   const script = path.join(home, 'worker.mjs');
   if (!fs.existsSync(script)) fs.writeFileSync(script, `const { KnownValues } = await import('${src}secret-values.ts');\nconst mask = KnownValues.prototype.mask;\nKnownValues.prototype.mask = function (t) {\n  if (t.includes('checkfails')) throw new Error('the check');\n  return mask.call(this, t);\n};\nawait import('${src}archive-worker.ts');\n`);
   return new ArchiveSearch({
     home,
+    ...(searchMs ? { limits: { searchMs } } : {}),
     log: nullLogger,
     on: () => true,
     known: m.known,
@@ -989,8 +990,11 @@ async function endOf(s: ArchiveSearch, query: string, more: object = {}): Promis
   assert.match(said, /^Nothing matches/);
   return said.split('\n').at(-1)!.replace(/ Private folders and.*/, '');
 }
-async function until(f: () => Promise<boolean>, what: string, tries = 400): Promise<void> {
-  for (let i = 0; i < tries; i++) {
+// By the clock, and under the suite's 5 minutes a test, so a wait that never
+// ends still says what for. A busy Raspberry Pi took 43 s with nothing wrong.
+const UNTIL_MS = 3 * 60_000;
+async function until(f: () => Promise<boolean>, what: string): Promise<void> {
+  for (const end = performance.now() + UNTIL_MS; performance.now() < end; ) {
     if (await f().catch(() => false)) return;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -1355,6 +1359,9 @@ test("search_threads says a thread couldn't be indexed when only some were asked
   }
 });
 
+// Past its usual 4 s a search answers "There wasn't time to check", which on
+// a slow machine the test below would take for a lost word.
+const RANDOM_SEARCH_MS = 60_000;
 // Words said every way there is, in threads whose folder or record can't be
 // read, or that a draining runner let go of, with the index built again, an
 // older runner's in between, and things taken out: each is found,
@@ -1471,7 +1478,7 @@ for (const seed of (process.env.LOCAL ?? '1,2,3,4').split(',').map(Number))
     let slow: Promise<void> | undefined;
     const settled = m.known.settled.bind(m.known);
     m.known.settled = async (ms) => (await slow, settled(ms));
-    let s = searchIn(home, m);
+    let s = searchIn(home, m, RANDOM_SEARCH_MS);
     // One that's draining, whose threads the other now has.
     let old: ArchiveSearch | undefined;
     const rec = (id: string): IndexedThread => ({ ...meta(id), cwd: `/tmp/${id[0]}`, projects: [`p${id[0]}`], rewinds: cuts.filter((c) => c.id === id) });
@@ -1564,7 +1571,7 @@ for (const seed of (process.env.LOCAL ?? '1,2,3,4').split(',').map(Number))
             isPrivate: (id: string) => onDisk(id)?.wasPrivate ?? (onDisk(id) && false),
             record: (id: string) => ((t) => (t && !t.wasPrivate ? t : undefined))(onDisk(id)),
           });
-          s = searchIn(home, m);
+          s = searchIn(home, m, RANDOM_SEARCH_MS);
           s.start();
           log.push('handed over');
         } else if (how < 0.2) {
@@ -1599,7 +1606,7 @@ for (const seed of (process.env.LOCAL ?? '1,2,3,4').split(',').map(Number))
                 log.push(`part of ${part[0]} read, and shut`);
               }
             }
-            s = searchIn(home, m);
+            s = searchIn(home, m, RANDOM_SEARCH_MS);
             s.start();
           }
           await until(async () => s.status()?.state === 'up', 'up again');
@@ -1628,7 +1635,7 @@ for (const seed of (process.env.LOCAL ?? '1,2,3,4').split(',').map(Number))
         save(id);
         await tried(s, id);
       }
-      await until(async () => !/being indexed/.test(await s.search('another', { query: 'nowhere', mode: 'exact' })), 'all read', 1600); // Over 20 s on a slow Mac's update build.
+      await until(async () => !/being indexed/.test(await s.search('another', { query: 'nowhere', mode: 'exact' })), 'all read');
       for (const [w, t] of words) await look(s, w, t);
       for (const id of ids) {
         if (secret.has(id)) continue;

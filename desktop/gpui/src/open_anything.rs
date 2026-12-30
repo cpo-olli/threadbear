@@ -753,7 +753,7 @@ impl Threadbear {
         }
     }
 
-    /// A patch panel. Shown where it is when the open thread (or project
+    /// A thread's panel. Shown where it is when the open thread (or project
     /// page) has it from that place; otherwise on the project's page if its
     /// folder is in a project, which has its folders' panels on the rail,
     /// else on the newest thread that has it.
@@ -817,7 +817,7 @@ impl Threadbear {
         self.save_settings_soon(cx);
     }
 
-    /// A patch panel that's come into sight (its rail button, an agent's
+    /// A panel that's come into sight (its rail button, an agent's
     /// show_panel, the box) goes in Recent too.
     pub(crate) fn note_panels_shown(
         &mut self,
@@ -1184,7 +1184,7 @@ impl AnythingBox {
             (Target::Panel { id, .. }, Some(thread)) => {
                 match thread.panels().into_iter().find(|p| &p.id == id) {
                     Some(panel) => match self.app.upgrade() {
-                        Some(app) => crate::patch_icons::panel_face(
+                        Some(app) => crate::panel_icons::panel_face(
                             &panel,
                             thread,
                             &app.read(cx).sidebar.project_icons,
@@ -1192,9 +1192,9 @@ impl AnythingBox {
                             9.,
                             cx,
                         ),
-                        None => crate::patch_icons::glyph(item.symbol, 12., Some(secondary)),
+                        None => crate::panel_icons::glyph(item.symbol, 12., Some(secondary)),
                     },
-                    None => crate::patch_icons::glyph(item.symbol, 12., Some(secondary)),
+                    None => crate::panel_icons::glyph(item.symbol, 12., Some(secondary)),
                 }
             }
             // A thread Mike didn't start: who did, as its sidebar row has
@@ -1202,7 +1202,7 @@ impl AnythingBox {
             // down the column.
             _ => match &item.byline {
                 Some(by) => byline_glyph(&by.symbol, style::primary_opacity(cx, 0.85)),
-                None => crate::patch_icons::glyph(item.symbol, 12., Some(secondary)),
+                None => crate::panel_icons::glyph(item.symbol, 12., Some(secondary)),
             },
         };
         let tip: SharedString = row_tip(item).into();
@@ -1345,7 +1345,7 @@ impl AnythingBox {
                     .items_center()
                     .justify_center()
                     .bg(style::primary_opacity(cx, 0.07))
-                    .child(crate::patch_icons::glyph(item.symbol, 12., Some(secondary))),
+                    .child(crate::panel_icons::glyph(item.symbol, 12., Some(secondary))),
             )
             .when(looking, |s| {
                 s.child(Spinner::new().color(secondary).with_size(px(11.)))

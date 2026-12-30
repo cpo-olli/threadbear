@@ -21,7 +21,7 @@ const MIB = 1024 * 1024;
 // held before, sent again, goes on up to RESEND_BYTES past it, and drops
 // never wait. Under Free's 1 GB (1,000,000,000 bytes) of file storage for
 // everything: L + RESEND_BYTES + pictures for the owner's runner and one
-// more (sync.ts STORED_BYTES_PER_RUNNER, 150 MiB each) + a move's room
+// more (sync.ts DEFAULT_STORED_LIMIT, 150 MiB each) + a move's room
 // (sync.ts MOVE_ROOM_BYTES, 120 MiB) = 450 + 64 + 300 + 120 = 934 MiB,
 // 979,369,984 bytes, leaving about 20 MB for the rest.
 export const DEFAULT_TEXT_LIMIT = 450 * MIB;
@@ -37,7 +37,7 @@ export const MAX_TEXT_LIMIT = 1024 * 1024 * MIB;
 // whole deployment, not each runner's: past it re-sends wait too.
 export const RESEND_BYTES = 64 * MIB;
 export const RESEND_FILES = 2_000;
-// What a runner key may store, once the owner allows it at all.
+// What a runner key may store, once `allowed` (allowArchive).
 export const RUNNER_ARCHIVE_BYTES = 300 * 1024 * 1024;
 // The least a file counts as: about what its row and its stored file's own
 // overhead cost, so tiny files can't pile up uncounted, and under what a
@@ -169,7 +169,7 @@ export async function textLimit(ctx: QueryCtx | MutationCtx): Promise<number> {
  * Whether `runnerId` may store `bytes` more in `files` more files (with 0
  * and 0: whether what it has now is within them, after the fact): within
  * the deployment's limit, and for a runner on a key of its own (`charged`),
- * within its allowance, which is nothing until the owner allows it.
+ * within its allowance, which is nothing until it's `allowed` (allowArchive).
  * `resend`: text Convex held before, sent again (its mark's `high` said
  * so, never the caller's word), which may go RESEND_BYTES and
  * RESEND_FILES past both.
@@ -250,7 +250,7 @@ export async function leavingBytes(ctx: QueryCtx | MutationCtx): Promise<number>
  * replaces, and for 30 s what puts just replaced, ever takes the total past that
  * share. A replacement that doesn't grow is never refused for room, even with the total past a limit the
  * owner has lowered, while every segment it names is live. A charged runner
- * whose allowance the owner has taken back gets nothing, not even that.
+ * that isn't `allowed` (any more) gets nothing, not even that.
  *
  * "gone": a segment it names isn't a live one of this runner's (the put
  * would be refused, so nothing of it is stored); "tooMany": its stored
@@ -669,17 +669,28 @@ export async function addHole(ctx: MutationCtx, threadId: string, from: number, 
 }
 
 /**
- * It isn't let share (any more): what it said of its index goes, with the
- * threads it names, as it can't put that right meanwhile; let share again, it
- * says it anew. That its search is off stays: that names none, and holds
- * whatever the owner's switch says next.
+ * Its text isn't taken any more: what it said of its index goes, with the
+ * threads it names, as it can't put that right meanwhile; taken again, it
+ * says it anew, and till then nothing it sent is found (archiveGuard.ts
+ * sharingOf). That its search is off stays, as that names none.
  */
 export async function forgetReport(ctx: MutationCtx, runnerId: string): Promise<void> {
   const row = await archiveReport(ctx, runnerId);
   if (row && !row.off) await ctx.db.delete('archiveReports', row._id);
 }
 
-/** A key replaced or revoked: a later key for the runner id uploads nothing, and searches nothing, until the owner allows it again. */
+/**
+ * That a runner's own user switched sending on there, as its heartbeat says
+ * with its own key (API 195): from then on its text is taken, whatever was
+ * said before. Nothing else sets it: until 195 the owner did (allowTextUploads).
+ */
+export async function allowArchive(ctx: MutationCtx, runnerId: string): Promise<void> {
+  const row = await archiveUsageRow(ctx, runnerId);
+  if (!row) await ctx.db.insert('archiveUsage', { runnerId, bytes: 0, files: 0, allowed: true });
+  else if (row.allowed !== true) await ctx.db.patch('archiveUsage', row._id, { allowed: true });
+}
+
+/** A key replaced or revoked: a later key for the runner id uploads nothing until its runner says its user switched that on (allowArchive), and searches nothing until the owner allows it again. */
 export async function clearArchiveAllowed(ctx: MutationCtx, runnerId: string): Promise<void> {
   await forgetReport(ctx, runnerId);
   const row = await archiveUsageRow(ctx, runnerId);

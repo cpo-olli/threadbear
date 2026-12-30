@@ -16,7 +16,7 @@ export const testedVersion = '0.164.0';
 
 // Notifications the normaliser maps (its MAPPED_METHODS), plus the ones the
 // adapter itself reads although the normaliser ignores them.
-const ADAPTER_READS = ['thread/started', 'thread/status/changed', 'thread/closed', 'serverRequest/resolved'];
+const ADAPTER_READS = ['thread/started', 'thread/status/changed', 'thread/closed', 'serverRequest/resolved', 'account/login/completed'];
 export const USED_NOTIFICATIONS: string[] = [...new Set<string>([...MAPPED_METHODS, ...ADAPTER_READS])];
 
 // Notifications 0.164.0 has that Threadbear deliberately ignores: the
@@ -44,7 +44,6 @@ const NOTHING_HERE_READS = [
   'mcpServer/oauthLogin/completed',
   'mcpServer/event/stream/notification',
   'account/gatewayOAuth/changed',
-  'account/login/completed',
   'app/list/updated',
   'externalAgentConfig/import/progress',
   'externalAgentConfig/import/completed',
@@ -85,6 +84,7 @@ export const CLIENT_REQUESTS = [
   'turn/interrupt',
   'model/list',
   'account/read',
+  'account/login/start',
   'account/rateLimits/read',
 ];
 
@@ -168,6 +168,8 @@ export const TYPE_FIELDS: Record<string, string[]> = {
   ServerRequestResolvedNotification: ['threadId', 'requestId'],
   Model: ['displayName', 'serviceTiers', 'hidden', 'supportedReasoningEfforts', 'defaultReasoningEffort', 'isDefault'],
   GetAccountRateLimitsResponse: ['rateLimits', 'rateLimitsByLimitId', 'ordinaryUsageAllowed'],
+  LoginAccountResponse: ['verificationUrl', 'userCode'],
+  AccountLoginCompletedNotification: ['success', 'error'],
   RateLimitSnapshot: ['limitId', 'limitName', 'primary', 'secondary', 'credits', 'planType', 'rateLimitReachedType'],
   RateLimitWindow: ['usedPercent', 'windowDurationMins', 'resetsAt'],
   FileUpdateChange: ['path', 'kind', 'diff'],

@@ -40,7 +40,7 @@ test("a computer not heard from, one that never said, and one whose search is of
   // Asked only for what it had by then.
   assert.deepEqual(say([computerOf(STUDIO, fine(at(11, 2), { at: at(11, 10) }), WHOLE, none, 0, at(10))]), ['Searched: Studio Mac.']);
   assert.deepEqual(say([computerOf(STUDIO, null, WHOLE, none)]), ['Not known what may be missing: Studio Mac.']);
-  assert.deepEqual(say([computerOf(STUDIO, { at: 1, off: true }, { segments: 0, searched: 0 }, none)]), ["Not searched, as thread search is off or not allowed there: Studio Mac."]);
+  assert.deepEqual(say([computerOf(STUDIO, { at: 1, off: true }, { segments: 0, searched: 0 }, none)]), ["Not searched, as thread search is off there, or its threads aren't sent: Studio Mac."]);
   // A day it isn't today is said.
   assert.match(say([computerOf(STUDIO, fine(at(22, 0, 20), { at: at(22, 0, 20) }), WHOLE, none)])[1]!, /^Studio Mac was last heard from 3 days ago: anything there since 20 December, 22:00/);
 });

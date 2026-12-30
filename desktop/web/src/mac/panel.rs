@@ -1,4 +1,4 @@
-// A web panel's page (panel.web, panel.convex): a site a patch or the Convex
+// A web panel's page (panel.web, panel.convex): a site a plugin or the Convex
 // panel names, in a native view placed from the pane's layout slot each
 // frame, as page.rs places a sealed one. Unlike a sealed page it runs its
 // scripts and keeps its sign-ins (the panels' own request context in the
@@ -10,7 +10,7 @@
 //   where it is and goes to the app (Event::Leave), which opens it the way a
 //   link from a highlight goes (Mike, 11 Nov: a click on a video loaded
 //   YouTube in the panel with no way back). A redirect or a script's own
-//   navigation stays in a patch's panel, so a sign-in that goes through
+//   navigation stays in a thread's panel, so a sign-in that goes through
 //   another site and back still works; in the Convex dashboard it's
 //   cancelled. Nothing goes out without a person's click, one page for each
 //   click and at most one a second (panel_rules: Codex review, 11 Nov, a
@@ -51,7 +51,7 @@ pub(crate) struct Shared {
     /// Scheme, host and port of the panel's own page.
     home: Mutex<String>,
     /// The address the app loaded in the panel: the only page that isn't a
-    /// web address (a patch's data: page) that may load in it.
+    /// web address (a plugin's data: page) that may load in it.
     own: Mutex<String>,
     /// How often a page may go from this panel to the browser.
     gate: Mutex<LeaveGate>,
@@ -267,7 +267,7 @@ fn settings_and_client(kind: &Kind, shared: &Arc<Shared>) -> (BrowserSettings, C
         }
         Kind::Link => {
             // A link can fetch its page, but has no file picker, downloads,
-            // dialogs, or access to the sign-ins kept for patch panels.
+            // dialogs, or access to the sign-ins kept for threads' panels.
             let settings = BrowserSettings {
                 javascript_access_clipboard: State::DISABLED,
                 javascript_dom_paste: State::DISABLED,
@@ -362,12 +362,12 @@ impl PanelPage {
         // place before its page's first script runs; so does a local page
         // whose scripts run, so its guards are in before them.
         let first = match &kind {
-            Kind::Patch | Kind::Link => url.to_owned(),
+            Kind::Thread | Kind::Link => url.to_owned(),
             Kind::Preview(preview) if !preview.scripts => preview.page_url(),
             Kind::Convex { .. } | Kind::Preview(_) => "about:blank".to_owned(),
         };
         let mut context = match &kind {
-            Kind::Patch => request_context_get_global_context(),
+            Kind::Thread => request_context_get_global_context(),
             Kind::Link => {
                 let mut handler = LinkContextHandler::new();
                 Some(

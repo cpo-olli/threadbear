@@ -247,7 +247,7 @@ Queries:
   turnStartedAt? (API 170, during a turn: what a working row's timer counts from),
   snoozedUntil?, snoozedUntilRestart?, archivedAt?, costUsd?, projects?:
   [{ id, title }], working?, pendingApproval?, asks?, asksSeq?, next?,
-  needs?, pendingReviews?, waitingForRoom?, links?, view`. `links` (API 28) are an active (unarchived) thread's patch link buttons (`{ title, url, icon? }`, web pages only), which the phone shows over its message box and opens itself. `asks` and `asksSeq`
+  needs?, pendingReviews?, waitingForRoom?, links?, view`. `links` (API 28) are an active (unarchived) thread's link buttons (`{ title, url, icon? }`, web pages only), which the phone shows over its message box and opens itself. `asks` and `asksSeq`
   (API 14) are the open card of the agent's
   end_turn asks (`{ action, why?, reply?, options?, suggested?, links?,
   ticked? }`, web links only), and `next` a finished turn's suggested
@@ -323,7 +323,9 @@ Queries:
   `slashCommands` command's answer, the thread's list; (API 159) a
   `parseView` command's, the runner's `tasks.parseView` reply; (API 175) a
   `prStates` command's, `[{ url, state, title? }]`; (API 177) an `askTask`
-  command's, the runner's `tasks.ask` reply, or `{ undo }`.
+  command's, the runner's `tasks.ask` reply, or `{ undo }`. Tidying a Cloud
+  thread is `done` once its rows show it, before Cloud has done it
+  ([cloud-runner.md](cloud-runner.md#tidying-while-its-asleep)).
 - `phone:waiting({ token, threadId })` (API 57) → the thread's `send`
   commands not yet finished, oldest first: `{ commandId, state: "pending" |
   "taken", text, photos, videos?, createdAt }` (`videos`, API 114, only when
@@ -674,10 +676,11 @@ nothing.
 
 ## Archive text (API 151, 18 Dec 2026)
 
-Stage 2 of docs/archive-search-plan.md, behind the `archiveSearch` and
-`archiveShare` experiments, both on (`threadSearch` on the heartbeat, API 183,
-says how far that is on each runner: `off`, `here` or `shared`). The runner uploads each thread's scrubbed text as files in
-`runner/src/archive-format.ts`'s format (`convex/archive.ts`,
+Stage 2 of docs/archive-search-plan.md, behind the `archiveSearch` experiment
+(`threadSearch` on the heartbeat, API 183,
+says how it is on each runner: `off`, `shared` while it sends, or `here` for one
+that searches its own alone). The runner uploads each thread's scrubbed text
+as files in `runner/src/archive-format.ts`'s format (`convex/archive.ts`,
 `convex/archiveFiles.ts`):
 
 - `archiveUploads`: one-hour tickets from `archive:textUploadUrl` for
@@ -719,11 +722,12 @@ says how far that is on each runner: `off`, `here` or `shared`). The runner uplo
   thread's rows (`clearRows`) and its runner's purge.
 - `archiveUsage`: bytes (each file at least 4 KiB) and files per runner;
   the deployment total is their sum, held to the text limit and 50,000
-  files. A runner key uploads only once `archive:allowTextUploads` (owner only)
-  allows it, up to 300 MiB and 20,000 files; a new, revoked or audited
-  key loses that. None of it counts against the picture allowance.
+  files. A runner key uploads only once `allowed` on this row is true, up to 300 MiB
+  and 20,000 files: its own heartbeat's `sendsThreads` sets it (API 195), once
+  the user turned Thread search on at that computer, whatever was there before;
+  a new, revoked or audited key loses it. None of it counts against the picture allowance.
   `archive:clearRunnerArchive` (owner only, API 180) takes out all one
-  runner has and leaves its row at nothing; `archive:listRunnerArchives`
+  runner has and leaves its row at nothing (refused while that runner is sending, 195); `archive:listRunnerArchives`
   reads every other runner's for `tb runner archive`. `searches` on the same
   row (`archive:allowSearch`, owner only, API 182) lets that runner's agents
   search and read what the others share, and goes with the key too; what each
@@ -731,7 +735,7 @@ says how far that is on each runner: `off`, `here` or `shared`). The runner uplo
   Stage 3: `indexBytes` and `indexFiles`, the runner's index uploads,
   counted apart (`countArchive` with its kind) but summed with the text
   against the limit. An index part's ticket (`archive:indexUploadUrl`,
-  a runner key's from API 179, once allowed) says which live segments its put replaces
+  a runner key's from API 179) says which live segments its put replaces
   (`replaces`), and `archiveFiles.ts indexRoom` admits it: a segment where
   there's none, or what a replacement grows by, with everything stored within 92% of
   the limit, and within the allowance (a

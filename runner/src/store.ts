@@ -30,7 +30,13 @@ export type ReviewVerdict = { findings: Pick<LedgerFinding, 'severity' | 'claim'
 
 // `notOwner`: sent with a key or by an agent, not written by Mike
 // (runner/messages.ts fromMike), kept so it still isn't his once queued.
-export type CloudStart = { newId: string; step: CloudStartStep; message?: string; repo?: string; at?: string };
+// `login`, `other`: whose Codex login Cloud needs, and one it has instead.
+// `signIn`: why the last sign-in there didn't work, for the threads that
+// waited for it. `as`: the login the user said to use there, in place of
+// `login`, for as long as that's what the thread is on here.
+export type CloudStart = { newId: string; step: CloudStartStep; message?: string; repo?: string; at?: string; login?: string; other?: string; signIn?: { message: string; setting?: true }; as?: { login: string; email: string } };
+// A user message by its place in the log.
+export type UnheardMessage = { seq: number; ceiling?: PermissionMode; outside?: string };
 export type QueuedSend = { persistentOnce?: true; fastOnce?: 'claude' | 'codex'; beforeMessage?: true; retryAfterInterrupt?: true; preserveSchedule?: boolean; scheduledSince?: number; waitForRoom?: 'reset' | 'message'; turnId: string; text: string; images: ImageRef[]; videos?: ImageRef[]; origin?: MessageOrigin; wakeReason?: string; reply?: MailReply; scheduleId?: string; reviewId?: string; reviewResponse?: ReviewDraft; answers?: AskAnswer[]; editOf?: number; ceiling?: PermissionMode; seq?: number; outside?: string; byOwner?: true; notOwner?: true };
 
 // What thread.json holds: the public summary fields plus a few internal ones.
@@ -90,7 +96,7 @@ function cleanPresses(raw: unknown): PressNote[] | undefined {
 // summary and the start loop walk these for every thread: `presses: {}`,
 // then `queue: {}`, stopped the runner at every start (security review and
 // Muse's review of the fix, 11 Nov 2026, finding 96). True if it changed.
-const OBJECT_LISTS = ['heldReports', 'heldMail', 'waitingOn', 'pendingReview', 'reviews', 'buttons', 'subagents', 'projects', 'rewinds', 'queue', 'messageRecoveries'];
+const OBJECT_LISTS = ['heldReports', 'heldMail', 'waitingOn', 'pendingReview', 'reviews', 'buttons', 'subagents', 'projects', 'rewinds', 'queue', 'messageRecoveries', 'unheard'];
 const STRING_LISTS = ['fromMac', 'reviewDeliveries', 'allowRules', 'pendingApprovals', 'projectsLeft', 'projectsTold', 'vaultTold', 'vaultViews', 'ruleNews'];
 const NUMBER_LISTS = ['interruptedMessages', 'withheldSeqs'];
 const OBJECTS = ['cloudStart', 'wakeCeiling', 'interruptedCeilings', 'needs', 'looseEnds', 'stoppedWork', 'stoppedMidTurn', 'highlights', 'worktree', 'handoff', 'moved', 'startedBy', 'labReview', 'labReviewOwed', 'labReviewSource', 'reviewVerdict', 'finished', 'lateChecks', 'wakeNews', 'ruleAsks'];
@@ -316,6 +322,10 @@ export type ThreadRecord = {
   // itself at `until` (an ISO time). Kept here so the wait survives a
   // restart; start() re-arms its timer.
   waitingForRoom?: WaitingForRoom;
+  // When it began waiting with nothing to say when there'll be room, looking
+  // again each half hour. Kept over those looks and the turns they start,
+  // until one goes through or someone writes (pools.ts startWait).
+  roomUnknownSince?: string;
   // Mike turned off carrying on by itself once its login has room again
   // (the limit box by the composer). Absent: on, the default.
   carryOnAtReset?: false;
@@ -521,7 +531,7 @@ export type ThreadRecord = {
   agentNotice?: string;
   // The setup its agent was asked to run in this worktree (askAgentToSetUp,
   // runner/worktrees.ts), to ask again when its first message is edited and
-  // a new session starts (runner/editing.ts), if the patch it's from is
+  // a new session starts (runner/editing.ts), if the worktree.json it's from is
   // still the version that was trusted.
   setupAsked?: { notice: string; file: string; hash: string };
   // Started by another thread but not part of its work, so it doesn't
@@ -585,6 +595,7 @@ export type ThreadRecord = {
   sessionCostTotal?: number; // the CLI's running total_cost_usd for this native session
   lastTurnCompletedSeq: number;
   forceUnread?: boolean; // set when a snooze ends
+  newsAt?: string; // when that was last set (Runner.markUnread)
   quietWake?: true; // its agent's snooze ended with nothing for Mike: unread only while no schedule is booked (HibernationPart.wake)
   // What the last completed turn said it needs from Mike, with the seq of
   // its turn.completed and which of its asks he has ticked.
@@ -606,6 +617,9 @@ export type ThreadRecord = {
   // another thread's words, merged into Mike's next message only while the
   // thread is still within them (withInterruptedMessages).
   interruptedCeilings?: Record<string, PermissionMode>;
+  // What its Claude may not have been given, as its Sprite couldn't be reached
+  // (runner/unheard.ts), for the next thing it's sent.
+  unheard?: UnheardMessage[];
   // Which ordinary message carried saved rows, so an edit can undo delivery.
   messageRecoveries?: { seq: number; messages: number[] }[];
   pendingApprovals: string[];

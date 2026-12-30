@@ -13,13 +13,13 @@ import { mainCheckoutPath } from '../memory-vault.ts';
 import { stripModelSuffix } from '../accounts.ts';
 import { accountRoom, MIN_ROOM_PERCENT, resetTime, spendLimited, type UsageReading } from '../usage.ts';
 import { DEFAULT_POOL_FOLDERS, peekRunnerJson, readRunnerJson, writeRunnerJson } from '../config.ts';
-import { UNKNOWN_WAIT_MS, WAIT_SLACK_MS, backAt, blockedUntil, limitWhy, isBackup, isClaudeSpendLimit, loginOk, nextLogin, nextSpendLimitWait, parseResetAt, parseResetIn, pickInPool, pickLogin, poolAccounts, poolForFolder, poolProviders, readPools, roomWait, validatePools } from '../pools.ts';
+import { ROOM_WAIT_MAX_MS, UNKNOWN_WAIT_MS, WAIT_SLACK_MS, backAt, blockedUntil, limitWhy, isBackup, isClaudeSpendLimit, loginOk, nextLogin, nextSpendLimitWait, parseResetAt, parseResetIn, pickInPool, pickLogin, poolAccounts, poolForFolder, poolProviders, readPools, roomWait, validatePools } from '../pools.ts';
 import { combineHandoff, HANDOFF_BUDGET, HANDOFF_IMAGE_LIMIT, historyItems, selectHistory } from '../handoff-history.ts';
 import { MAX_IMAGES_PER_SEND } from '../media-quota.ts';
 import type { ThreadState } from '../runner.ts';
 import type { ThreadRecord } from '../store.ts';
-import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_SIGNED_OUT, isCarryOn } from './carry-on.ts';
-import { antigravityBestGroupRoom, antigravityGroupWindows, antigravityModelGroup, antigravityRunsBothGroups, exhaustedModelWindow, explicitModelKind, isExhaustedModelWindow, modelAccounts, modelLoginOk, modelRow, modelTitle, ModelListsPending, nativeModelProvider, pickerModelRow, viewForModel, type AntigravityModelGroup } from './models.ts';
+import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_NOT_OUT, CARRY_ON_SIGNED_OUT, isCarryOn } from './carry-on.ts';
+import { antigravityBestGroupRoom, antigravityGroupWindows, antigravityModelGroup, antigravityRunsBothGroups, exhaustedModelWindow, explicitModelKind, isExhaustedModelWindow, modelAccounts, modelLoginOk, modelRow, modelTitle, ModelListsPending, nativeModelProvider, pickerModelRow, viewForModel, worksInSprite, type AntigravityModelGroup } from './models.ts';
 import { fromMike } from './messages.ts';
 import { holdOfNote } from './outside.ts';
 import { providerName } from '../providers.ts';
@@ -50,7 +50,7 @@ function claudeFiveHourLimit(account: Account, now: number, message: string): { 
 const CLAUDE_MODEL_LIMIT_FAMILY = /\bhit your (fable|opus|sonnet|haiku|mythos) limit\b/i;
 const CLAUDE_GENERAL_LIMIT_TEXT = /\b(?:weekly|5[- ]hour) limit\b/i;
 
-function claudeModelLimit(account: Account, model: string | undefined, now: number, message: string): { window: UsageWindow; room: number; synthetic: boolean } | undefined {
+export function claudeModelLimit(account: Account, model: string | undefined, now: number, message: string): { window: UsageWindow; room: number; synthetic: boolean } | undefined {
   if (account.provider !== 'claude' || !loginOk(account) || isClaudeSpendLimit(account, message) || isClaudeFiveHourMessage(account, message)) return undefined;
   const family = CLAUDE_MODEL_LIMIT_FAMILY.exec(message)?.[1]?.toLowerCase();
   if (family) {
@@ -193,6 +193,9 @@ export function keptFrom(runner: Runner, rec: ThreadRecord): { keptPoolId?: stri
 export function keptRefusal(pool: Pool): string {
   return `This thread stays on ${pool.title}, as its folder's threads are kept on that pool. Change that in Settings > Pools.`;
 }
+
+type NewPick = { poolId?: string; cwd: string; model?: string; modelFallback?: boolean; scheduleFallback?: boolean; provider?: Provider; onlyProvider?: Provider; inSprite?: true; probed?: ReadonlySet<string> };
+type Picked = { poolId?: string; accountId: string; useDefaultModel?: true; model?: string };
 
 export const poolsPart = {
   // The pools in force: runner.json's, else the built-in ones from the
@@ -456,16 +459,32 @@ export const poolsPart = {
     return (candidates.find((p) => p.accountIds.includes(account)) ?? candidates[0])?.id;
   },
 
+  // As pickForNew, for a new thread in a Sprite's folder: one that works in a
+  // Sprite if it would do as well: in the same pool, with room, and on the model asked for.
+  pickBeside(this: Runner, p: NewPick): Picked | undefined {
+    const any = this.pickForNew(p);
+    const fits = (picked?: Picked) => {
+      const a = picked && !picked.useDefaultModel && !picked.model ? this.usableAccounts().find((x) => x.id === picked.accountId) : undefined;
+      if (!a || !worksInSprite(a) || (p.provider && p.provider !== a.provider) || (p.model && !this.modelFits(a, p.model))) return false;
+      const model = p.model ?? a.defaultModel;
+      return modelLoginOk(a, model) && !(model && exhaustedModelWindow(a, model, this.clock.now()));
+    };
+    if (!any || fits(any)) return any;
+    const other = this.pickForNew({ ...p, inSprite: true });
+    return other?.poolId === any.poolId && fits(other) ? other : any;
+  },
+
   // Start in the named, folder or default pool. An advertised model prefers
   // logins with room for it; when none has room and fallback is allowed,
   // picks the next best model/login in the pool instead of starting dry.
-  pickForNew(this: Runner, p: { poolId?: string; cwd: string; model?: string; modelFallback?: boolean; scheduleFallback?: boolean; provider?: Provider; onlyProvider?: Provider; probed?: ReadonlySet<string> }): { poolId?: string; accountId: string; useDefaultModel?: true; model?: string } | undefined {
-    const accounts = this.usableAccounts().filter((a) => !p.onlyProvider || a.provider === p.onlyProvider);
+  pickForNew(this: Runner, p: NewPick): Picked | undefined {
+    const accounts = this.usableAccounts().filter((a) => (!p.onlyProvider || a.provider === p.onlyProvider) && (!p.inSprite || worksInSprite(a)));
     const pools = this.pools().filter((x) => poolAccounts(x, accounts).length);
     const named = p.poolId !== undefined;
     const pool = named
       ? pools.find((x) => x.id === p.poolId)
       : poolForFolder(pools, p.cwd) ?? pools.find((x) => x.id === this.defaultPoolId(pools, accounts)) ?? pools[0];
+    if (named && !pool && p.inSprite) return undefined;
     if (named && !pool) throw new RpcError(ErrorCode.badParams, `No pool called ${p.poolId}. Pools: ${pools.map((x) => x.id).join(', ') || 'none'}`);
     const json = peekRunnerJson(this.cfg.home).defaults;
     const prefer = json?.accountId ?? this.cfg.defaults.accountId;
@@ -745,7 +764,8 @@ export const poolsPart = {
   // This list drives retries, moves and wakeups. Even when model fallback is
   // disabled (strict schedule), logins whose chosen model window is exhausted
   // are excluded so retries never bounce between two exhausted logins.
-  poolTurnAccounts(this: Runner, rec: ThreadRecord, pool: Pool, accounts: Account[] = this.usableAccounts(), _deferred = false): Account[] {
+  poolTurnAccounts(this: Runner, rec: ThreadRecord, pool: Pool, all: Account[] = this.usableAccounts(), _deferred = false): Account[] {
+    const accounts = this.loginsFor(rec, all);
     const matches = this.poolModelMatches(rec, pool, accounts);
     const now = this.clock.now();
     const preferred = matches.filter(a => this.poolSelectedModelHasRoom(rec, a, now));
@@ -771,7 +791,8 @@ export const poolsPart = {
 
   // A pool wait can wait for a model reset even when the login still
   // has general room. Both quotas have to be ready on the same login.
-  poolRoomWait(this: Runner, rec: ThreadRecord, pool: Pool, accounts: Account[] = this.usableAccounts(), now: number = this.clock.now(), deferred = false): ReturnType<typeof roomWait> {
+  poolRoomWait(this: Runner, rec: ThreadRecord, pool: Pool, all: Account[] = this.usableAccounts(), now: number = this.clock.now(), deferred = false): ReturnType<typeof roomWait> {
+    const accounts = this.loginsFor(rec, all);
     const matches = this.poolModelMatches(rec, pool, accounts);
     const fallback = this.allowsModelFallback(rec);
     if (!fallback && !deferred) return roomWait(pool, this.modelViews(rec, matches, now), now, (id) => this.dryUntil(id));
@@ -813,6 +834,7 @@ export const poolsPart = {
   // it waits for its own login to reset and carries on then. Either wait
   // is skipped when Mike turned carrying on off (carryOnAtReset).
   onUsageLimit(this: Runner, st: ThreadState, turnId: string, limitMessage = ''): void {
+    if (st.rt.sprite) return this.onSpriteLogin(st, turnId);
     const { rec } = st;
     // So turning carrying on back on later knows this turn stopped at a limit.
     // The login the turn ran on. If Mike moved the thread off it mid-turn,
@@ -925,6 +947,7 @@ export const poolsPart = {
   // login. Signing back in (a new Claude loginExpiresAt or Codex auth.json
   // rewrite) takes the refusal back.
   onSignedOut(this: Runner, st: ThreadState): void {
+    if (st.rt.sprite) return this.onSpriteLogin(st);
     const { rec } = st;
     // If Mike moved the thread off it mid-turn, that old login was marked
     // refused by completeTurn/failTurn and the thread stays where he put it.
@@ -1319,10 +1342,21 @@ export const poolsPart = {
   },
 
   // Nothing in the pool has room: the thread waits, with a note, and the
-  // room timer carries it on at `until`.
+  // room timer carries it on at `until`. Not for ever when nothing says when
+  // there'll be room (each wait only half an hour): on Cloud each of those is
+  // a start of its machine.
   startWait(this: Runner, st: ThreadState, w: { waitUntil: string; accountId?: string }, lead: string): void {
     const { rec } = st;
     const now = this.clock.now();
+    if (Date.parse(w.waitUntil) - now > UNKNOWN_WAIT_MS + 2 * WAIT_SLACK_MS) delete rec.roomUnknownSince;
+    else if (now - Date.parse((rec.roomUnknownSince ??= new Date(now).toISOString())) >= ROOM_WAIT_MAX_MS) {
+      delete rec.roomUnknownSince;
+      delete rec.waitingForRoom;
+      if (rec.queue[0]?.waitForRoom === 'reset') rec.queue[0].waitForRoom = 'message';
+      this.emit(st, { type: 'system.note', text: "Won't carry on by itself any more: it has looked for room for a day, and nothing says when there'll be any. Send a message to try again.", login: true });
+      this.markDirty(st);
+      return;
+    }
     const who = w.accountId ? (this.accounts.get(w.accountId)?.title ?? w.accountId) : undefined;
     // The time it's back, not the minute after it the wait adds.
     const at = resetTime(new Date(Date.parse(w.waitUntil) - (who ? WAIT_SLACK_MS : 0)).toISOString(), now);
@@ -1414,7 +1448,7 @@ export const poolsPart = {
       return;
     }
     try {
-      const wakeReason = text === CARRY_ON_BACK ? 'The login had room again' : text === CARRY_ON_SIGNED_OUT ? 'Moved to another login after a sign-out' : 'Moved to another login';
+      const wakeReason = text === CARRY_ON_BACK ? 'The login had room again' : text === CARRY_ON_SIGNED_OUT ? 'Moved to another login after a sign-out' : text === CARRY_ON_NOT_OUT ? "Its login wasn't out after all" : 'Moved to another login';
       this.sendTo(st, text, [], { origin: 'runner', queue: true, wakeReason, ...this.carryOnCeiling(st) });
     } catch (e) {
       this.log.error('could not carry on after a move', { threadId: rec.id, error: String(e) });
@@ -1661,7 +1695,8 @@ export const poolsPart = {
     const tail = log.read(tailStart, log.lastSeq);
     const windowGapAfterSeq = tailStart > headEnd + 1 ? headEnd : undefined;
     const events = [...head, ...tail];
-    const skipSeqs = new Set(rt.turn?.recoveredMessages);
+    // (Those the message itself brings along are in it already.)
+    const skipSeqs = new Set([...(rt.turn?.recoveredMessages ?? []), ...(rt.turn?.unheardBrought ?? [])]);
     for (const e of events) if (cutOut(rec, e.seq)) skipSeqs.add(e.seq);
     // Nor a message the user said wasn't what the thread waited for ("Not it,
     // keep waiting"): this session never had it. That's said before the next

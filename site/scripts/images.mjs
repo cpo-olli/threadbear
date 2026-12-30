@@ -42,8 +42,8 @@ function webp(from, to, width, quality = 82, crop) {
 // since the whole window shrunk into a card is too small to read.
 const MAC = {
   "mac-thread": ["1-thread-bottom.png", 2200],
-  // The transcript's last lines, "Bear with me" and the patch buttons over the message box.
-  "mac-patches": ["6a-long-reply-streaming.png", 940, "1060:620:772:990"],
+  // The transcript's last lines, "Bear with me" and the plugin buttons over the message box.
+  "mac-buttons": ["6a-long-reply-streaming.png", 940, "1060:620:772:990"],
   // The account menu, open over a new thread (just the menu: around it is the sidebar, cut off).
   "mac-accounts": ["13a-account-picker.png", 700, "720:620:726:84"],
   // The end of a finished turn: the before and after table, the tests passing and the

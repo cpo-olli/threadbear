@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { land, landLimits, type LandTarget } from '../../src/worktrees.ts';
 import { queueDir } from '../../src/land-queue.ts';
-import { capture, commit, holdUntil, makeBranch, makeRepo, until, write } from '../helpers/worktrees-git.ts';
+import { capture, commit, holdUntil, makeBranch, makeRepo, until, write, WHOLE_LANDINGS } from '../helpers/worktrees-git.ts';
 
 landLimits.goneMs = 50;
 
@@ -58,7 +58,7 @@ const SWIFT_LIKE = 'if test -n "${THREADBEAR_CHECK_ONLY:-}"; then ' +
   'if test -f bad.txt || test "${THREADBEAR_CHECK_ALL:-}" = 1; then echo \'--only ran: "mock tests"\'; else echo \'--only ran: ""\'; fi; fi; ' +
   'if test -f bad.txt; then echo \'To run only what failed again: --only "mock tests"\'; exit 1; fi';
 
-test('main runs what failed even where it would skip it with nothing changed, so the one that broke it is found', async () => {
+test('main runs what failed even where it would skip it with nothing changed, so the one that broke it is found', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d] = branches(main, ['a', 'b', 'c', 'd']);
   commit(c.path, { 'bad.txt': 'bad\n' }, 'Break the mock');
@@ -80,7 +80,7 @@ test('main runs what failed even where it would skip it with nothing changed, so
   for (const n of ['b', 'd']) assert.ok(fs.existsSync(path.join(main, `${n}.txt`)), n);
 });
 
-test('a fix in the group no longer stops the search, and a broken fix is found like any other', async () => {
+test('a fix in the group no longer stops the search, and a broken fix is found like any other', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, f, b, c] = branches(main, ['a', 'f', 'b', 'c']);
   commit(f.path, { 'bad.txt': 'bad\n' }, 'A "fix" that breaks the mock');
@@ -94,7 +94,7 @@ test('a fix in the group no longer stops the search, and a broken fix is found l
   assert.deepEqual(whole, ['a.txt', 'a.txt b.txt bad.txt c.txt f.txt', 'a.txt b.txt c.txt'], JSON.stringify(runs(root)));
 });
 
-test('what main fails by itself is left out, and the rest of what failed is still run on each', async () => {
+test('what main fails by itself is left out, and the rest of what failed is still run on each', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d] = branches(main, ['a', 'b', 'c', 'd']);
   commit(c.path, { 'bad.txt': 'bad\n' }, 'Break the unit tests');
@@ -116,7 +116,7 @@ test('what main fails by itself is left out, and the rest of what failed is stil
   for (const r of alone.slice(1)) assert.equal(r.only, 'unit tests', JSON.stringify(r));
 });
 
-test('a group halved down to its holder sets aside the one it was narrowed to, and the next holder lands without it', async () => {
+test('a group halved down to its holder sets aside the one it was narrowed to, and the next holder lands without it', WHOLE_LANDINGS, async () => {
   // The check names nothing to run again, so it's the halving alone. The
   // broken one is a fix, first in every group and outside the limit: as on
   // 17 Nov. Before, each holder in turn halved down to itself.
@@ -160,7 +160,7 @@ test('a group halved down to its holder sets aside the one it was narrowed to, a
 // agent's two-hour command limit before the halving was written, so the
 // next holder stacked the same mix again. The halving is on the entries
 // before findBroken's first run now, and the pair is still split apart.
-test("a failed group's halving is on everyone's entry before anything slow, and two that only fail together are split", async () => {
+test("a failed group's halving is on everyone's entry before anything slow, and two that only fail together are split", WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d] = branches(main, ['a', 'b', 'c', 'd']);
   const q = queueDir(path.join(main, '.git'));

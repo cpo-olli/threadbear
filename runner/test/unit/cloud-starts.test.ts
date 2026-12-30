@@ -6,19 +6,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeHarness, tick } from '../helpers/fakes.ts';
+import { ACCOUNTS, CODEX_MODELS, FakeAccounts, makeHarness, tick } from '../helpers/fakes.ts';
 import { checkSummary } from '../helpers/protocol-check.ts';
 import { CloudArrivals } from '../../src/cloud-arrivals.ts';
 import { CloudStarts, newCloudStart, type CloudStartsDeps } from '../../src/cloud-starts.ts';
 import type { Prepared } from '../../src/cloud-folders.ts';
 import type { GitHubState } from '../../src/github-sign-in.ts';
+import type { Account } from '../../src/protocol.ts';
 
 const CODE = { code: 'ABCD-1234', url: 'https://github.com/login/device' };
 const LOST = new Error("Cloud hasn't answered yet.");
 
+const LOGINS = [...ACCOUNTS, ...['codex-main', 'codex-2'].map((id) => ({ id, provider: 'codex', title: id, configDir: '/tmp/x', models: CODEX_MODELS }) as Account)];
+const harness = (home?: string) => makeHarness(home, {}, { accounts: new FakeAccounts(LOGINS) });
+
 /** The machine: its runner and what it has promised outlive any one Mac runner. */
 function machine() {
-  const h = makeHarness();
+  const h = harness();
   const arrivals = new CloudArrivals({ file: path.join(h.home, 'refused.json'), has: (id) => h.runner.has(id), had: (id, m) => h.runner.hadFromMac(id, m), now: () => 1 });
   const take = (p: Parameters<CloudStartsDeps['give']>[1], { threadId: _t, note, ...own }: Parameters<CloudStartsDeps['give']>[2]) => {
     const { messageId, notOwner, outside, ceiling, origin, ...rest } = p;
@@ -35,14 +39,18 @@ function machine() {
 }
 
 type Cloud = {
-  up?: boolean; gone?: boolean; prepare: () => Prepared | Promise<Prepared>; gitHub: () => GitHubState | Promise<GitHubState>; share: { state: string; message?: string };
+  up?: boolean; gone?: boolean; updating?: boolean; moving?: boolean; error?: string; prepare: () => Prepared | Promise<Prepared>; gitHub: () => GitHubState | Promise<GitHubState>; share: { state: string; message?: string };
+  // The Codex logins the backend has for it, and how often a sign-in was asked for.
+  codexThere: string[]; signIns: number;
   give: (deliver: () => Promise<void>) => Promise<void>; asked: unknown[]; m: ReturnType<typeof machine>; at: string; repo: () => void;
+  /** Its pictures going up, before anything's queued for Cloud. */
+  uploading?: () => Promise<void>;
 };
 function make(home?: string, over: Partial<Cloud> = {}) {
-  const h = makeHarness(home);
+  const h = harness(home);
   const m = over.m ?? machine();
   const READY: Prepared = { state: 'ready', cwd: m.h.cfg.defaults.cwd, accountId: 'claude-3' };
-  const cloud: Cloud = { up: true, prepare: () => READY, gitHub: () => ({ state: 'idle' }), share: { state: 'off' }, give: (deliver) => deliver(), asked: [], m, at: 'cloud-1', repo: () => {}, ...over };
+  const cloud: Cloud = { up: true, prepare: () => READY, gitHub: () => ({ state: 'idle' }), share: { state: 'off' }, codexThere: [], signIns: 0, give: (deliver) => deliver(), asked: [], m, at: 'cloud-1', repo: () => {}, ...over };
   const gone: unknown[] = [];
   h.runner.onNotification((n) => void (n.method === 'thread.deleted' && gone.push(n.params)));
   const starts = new CloudStarts({
@@ -51,19 +59,29 @@ function make(home?: string, over: Partial<Cloud> = {}) {
     save: (id, start) => h.runner.setCloudStart(id, start),
     release: (id) => h.runner.endCloudStart(id),
     remove: (id, to) => void h.runner.delete(id, to),
-    cloud: async () => (cloud.gone ? undefined : { runnerId: cloud.at, ready: cloud.up! }),
+    cloud: async () => (cloud.gone ? undefined : { runnerId: cloud.at, ready: cloud.up!, ...(cloud.updating ? { updating: true as const } : {}), ...(cloud.moving ? { moving: true as const } : {}), ...(cloud.error ? { error: cloud.error } : {}) }),
     codeChanged: () => {},
     repo: async () => (cloud.repo(), { repo: { origin: 'https://github.com/me/app', subfolder: '', baseBranch: 'main' }, note: 'Stayed.' }),
-    logins: (rec) => [{ provider: rec.provider, email: 'me@example.com', title: 'Mine' }],
+    signInToCodex: async () => void cloud.signIns++,
+    codexThere: async () => cloud.codexThere,
+    logins: (rec) => {
+      const email = (id: string) => (id === 'codex-2' ? 'two@example.com' : 'me@example.com');
+      const pool = rec.poolId === 'both' ? h.runner.poolById('both')!.accountIds : [];
+      return [...new Set([rec.accountId, ...pool])].map((id) => ({ provider: rec.provider, email: email(id), title: 'Mine' }));
+    },
     shareLogins: async () => cloud.share,
     prepare: async (_id, p) => (cloud.asked.push(p), cloud.prepare()),
     gitHub: async () => cloud.gitHub(),
-    give: (_id, p, own) => cloud.give(() => cloud.m.take(p, own)),
+    give: async (_id, p, own, queueing) => {
+      await cloud.uploading?.();
+      queueing();
+      return cloud.give(() => cloud.m.take(p, own));
+    },
     has: (_id, id, refuse) => cloud.m.arrivals.thread(id, refuse === true),
     clock: h.clock,
     log: h.runner.log,
   });
-  h.runner.onCloudStart = () => starts.look();
+  h.runner.onCloudStart = (unarchived) => (unarchived ? starts.back(unarchived) : starts.look());
   const start = (text = 'build it') => h.runner.create({ text, cloudStart: newCloudStart() }).thread;
   const step = (id: string) => h.runner.get(id).cloudStart;
   const wait = async (ms = 0) => {
@@ -85,7 +103,7 @@ test('it starts on Cloud with its repo, login and words, and the thread here say
   const { newId } = s.runner.threads.get(t.id)!.rec.cloudStart!;
   await s.wait();
   assert.equal(s.adapter.sessions.length, 0, 'no turn here');
-  assert.deepEqual(s.cloud.asked, [{ repo: { origin: 'https://github.com/me/app', subfolder: '', baseBranch: 'main' }, logins: [{ provider: 'claude', email: 'me@example.com' }] }]);
+  assert.deepEqual(s.cloud.asked, [{ id: newId, repo: { origin: 'https://github.com/me/app', subfolder: '', baseBranch: 'main' }, logins: [{ provider: 'claude', email: 'me@example.com' }] }]);
   const there = s.cloud.m.h.runner;
   assert.deepEqual([there.get(newId).accountId, there.get(newId).cwd], ['claude-3', s.READY.state === 'ready' && s.READY.cwd]);
   assert.deepEqual(s.cloud.m.heard(), [['build it']]);
@@ -374,4 +392,291 @@ test('what goes wrong says so, and Try again tries again', async () => {
   await s.starts.act(t.id, 'retry');
   await s.wait();
   assert.equal(s.runner.has(t.id), false);
+});
+
+test("it outlasts an update of Cloud and going back from it, and says so", async () => {
+  const s = make(undefined, { updating: true });
+  const t = s.start();
+  for (let i = 0; i < 20; i++) await s.wait(60_000);
+  assert.deepEqual([s.step(t.id)?.step, s.cloud.asked], ['starting', []]);
+  assert.match(s.step(t.id)!.message!, /Cloud is updating/);
+  s.cloud.moving = true;
+  await s.wait(3000);
+  assert.match(s.step(t.id)!.message!, /Cloud is moving/);
+  // Its answers late at first, once it's back.
+  s.cloud.updating = s.cloud.moving = false;
+  let late = 3;
+  s.cloud.prepare = () => { if (late-- > 0) throw new Error("Cloud hasn't answered yet."); return s.READY; };
+  await s.wait(3000);
+  assert.equal(s.step(t.id)?.message, undefined);
+  for (let i = 0; i < 5; i++) await s.wait(3000);
+  assert.deepEqual(s.cloud.m.heard(), [['build it']]);
+
+  const stuck = make(undefined, { error: 'Fly needs a way to pay for that organization.' });
+  const u = stuck.start();
+  await stuck.until(u.id, 'failed');
+  assert.match(stuck.step(u.id)!.message!, /way to pay/);
+});
+
+function onCodex(prepare: () => Prepared, home?: string, over: Partial<Cloud> = {}) {
+  const s = make(home, { prepare, ...over });
+  const start = (accountId = 'codex-main') => s.runner.create({ text: 'build it', accountId, cloudStart: newCloudStart() }).thread;
+  return { ...s, start, there: (): Prepared => ({ state: 'ready', cwd: s.cloud.m.h.cfg.defaults.cwd, accountId: 'codex-main' }) };
+}
+
+/** Its card, without the words for an app that doesn't know the step. */
+const card = (s: ReturnType<typeof make>, id: string) => {
+  const { message, ...rest } = s.step(id) ?? { step: 'gone' };
+  if (rest.step === 'codex') assert.match(message!, /Update this app to sign it in, or run this on your Mac/);
+  return rest;
+};
+
+test('a Codex thread waits for Cloud to be signed in, and goes by itself once it is', async () => {
+  const s = onCodex(() => ({ state: 'noLogin' }));
+  s.cloud.share = { state: 'waiting', message: 'Claude logins are on their way.' };
+  const t = s.start();
+  s.start();
+  await s.wait();
+  assert.deepEqual(card(s, t.id), { step: 'codex', login: 'me@example.com' });
+  assert.equal(s.runner.get(t.id).needsYou, true);
+  assert.deepEqual(checkSummary(s.runner.get(t.id)), []);
+  await assert.rejects(s.starts.act(t.id, 'github'), /just changed/);
+  await assert.rejects(s.starts.act(t.id, 'other', 'two@example.com'), /just changed/, 'it has no other');
+  await s.starts.act(t.id, 'codex');
+  assert.equal(s.cloud.signIns, 1);
+  s.cloud.prepare = s.there;
+  s.starts.codexSettled();
+  await s.wait();
+  assert.deepEqual(s.cloud.m.heard(), [['build it'], ['build it']]);
+});
+
+test("a sign-in that failed is said by the threads that were waiting for it, until another's asked for", async () => {
+  const s = onCodex(() => ({ state: 'noLogin', other: 'two@example.com' }));
+  const t = s.start();
+  await s.wait();
+  const why = { message: 'That code ran out.', setting: true as const };
+  const waits = { step: 'codex', login: 'me@example.com', other: 'two@example.com' };
+  s.starts.codexSaid(why);
+  assert.deepEqual(card(s, t.id), { ...waits, signIn: why });
+  assert.deepEqual(checkSummary(s.runner.get(t.id)), []);
+  const later = s.start();
+  await s.wait();
+  assert.deepEqual(card(s, later.id), waits);
+  s.starts.codexSaid();
+  assert.deepEqual(card(s, t.id), waits);
+  // One that Cloud may have finished: said only if it hasn't the login.
+  s.starts.codexSettled(why);
+  await s.wait();
+  assert.deepEqual([card(s, t.id), card(s, later.id)], [{ ...waits, signIn: why }, { ...waits, signIn: why }]);
+});
+
+test('signed in as somebody else, it says so, and only goes on that login when told to', async () => {
+  const s = onCodex(() => ({ state: 'noLogin', other: 'two@example.com' }));
+  const t = s.start();
+  await s.wait();
+  assert.deepEqual(card(s, t.id), { step: 'codex', login: 'me@example.com', other: 'two@example.com' });
+  s.starts.codexSettled();
+  await s.wait();
+  assert.equal(s.step(t.id)?.step, 'codex', 'the wrong account again');
+  s.cloud.prepare = s.there;
+  // Only the one their card showed.
+  for (const email of [undefined, 'three@example.com']) await assert.rejects(s.starts.act(t.id, 'other', email), /just changed/);
+  await s.starts.act(t.id, 'other', 'Two@example.com');
+  await s.wait();
+  assert.deepEqual((s.cloud.asked.at(-1) as { logins: unknown }).logins, [{ provider: 'codex', email: 'two@example.com' }]);
+  assert.equal(s.runner.has(t.id), false);
+  // Signed out there again before it could.
+  const u = s.start();
+  let asked = 0;
+  s.cloud.prepare = () => (asked++ === 1 ? { state: 'noLogin' } : { state: 'noLogin', other: 'two@example.com' });
+  await s.wait();
+  await s.starts.act(u.id, 'other', 'two@example.com');
+  await s.until(u.id, 'codex');
+  assert.equal(s.runner.threads.get(u.id)!.rec.cloudStart!.as, undefined);
+  // An email that could pass for another isn't offered.
+  s.cloud.prepare = () => ({ state: 'noLogin', other: 'mе@example.com' });
+  s.starts.codexSettled();
+  await s.wait();
+  assert.deepEqual(card(s, u.id), { step: 'codex', login: 'me@example.com' });
+});
+
+test('put on another login here while it waits, it asks for that one', async () => {
+  const s = onCodex(() => ({ state: 'noLogin' }));
+  const t = s.start();
+  await s.wait();
+  s.runner.update({ threadId: t.id, accountId: 'codex-2' });
+  await s.wait();
+  assert.equal(s.step(t.id)?.login, 'two@example.com');
+  s.cloud.prepare = () => s.READY;
+  s.runner.update({ threadId: t.id, accountId: 'claude-3' });
+  await s.wait();
+  await s.wait(3000);
+  assert.deepEqual(s.cloud.m.heard(), [['build it']]);
+});
+
+test('put in a pool, or out of one, it waits for any of the logins it can be on now', async () => {
+  const s = onCodex(() => ({ state: 'noLogin' }));
+  await s.runner.savePools([{ id: 'both', title: 'Both', accountIds: ['codex-main', 'codex-2'] }]);
+  const t = s.start();
+  await s.wait();
+  s.runner.update({ threadId: t.id, poolId: 'both' });
+  await s.wait();
+  assert.equal(s.runner.get(t.id).accountId, 'codex-main', 'the same login');
+  assert.equal(s.step(t.id)?.login, 'me@example.com or two@example.com');
+  s.runner.update({ threadId: t.id, poolId: null });
+  await s.wait();
+  assert.equal(s.step(t.id)?.login, 'me@example.com');
+});
+
+test('put on another login while Cloud was getting the last one ready, it begins again with that', async () => {
+  let ready: (p: Prepared) => void = () => {};
+  const s = onCodex(() => new Promise((r) => (ready = r)) as never);
+  const t = s.start();
+  await s.wait();
+  s.runner.update({ threadId: t.id, accountId: 'codex-2' });
+  const asked = () => s.cloud.asked.map((a) => (a as { logins: { email: string }[] }).logins[0]!.email);
+  ready(s.there());
+  await s.wait();
+  assert.equal(s.runner.has(t.id), true, 'not given to the login it was on');
+  await s.wait(3000);
+  assert.deepEqual(asked(), ['me@example.com', 'two@example.com']);
+  ready({ ...s.there(), accountId: 'codex-2' } as Prepared);
+  await s.wait();
+  assert.deepEqual([s.runner.has(t.id), s.cloud.m.h.runner.list().map((x) => x.accountId)], [false, ['codex-2']]);
+  // Nor is what went wrong with the last one said of this one.
+  const u = s.start();
+  await s.wait();
+  s.runner.update({ threadId: u.id, accountId: 'codex-2' });
+  ready({ state: 'failed', message: 'No room for codex-main.' });
+  await s.wait();
+  assert.equal(s.step(u.id)?.step, 'starting');
+});
+
+test('one deleted, archived or told to run here while Cloud answers is left alone', async () => {
+  for (const leave of ['delete', 'archive', 'here'] as const) {
+    for (const answer of [{ state: 'noLogin' }, { state: 'failed', message: 'x' }, 'ready'] as const) {
+      let ready: (p: Prepared) => void = () => {};
+      const s = onCodex(() => new Promise((r) => (ready = r)) as never);
+      const t = s.start();
+      await s.wait();
+      if (leave === 'delete') s.runner.delete(t.id);
+      else if (leave === 'archive') s.runner.update({ threadId: t.id, archived: true });
+      else await s.starts.act(t.id, 'here');
+      ready(answer === 'ready' ? s.there() : answer);
+      await s.wait();
+      await s.wait(3000);
+      assert.equal(s.cloud.asked.length, 1, `${leave}, ${JSON.stringify(answer)}`);
+      assert.deepEqual(s.cloud.m.heard(), []);
+      if (leave === 'archive') assert.equal(s.step(t.id)?.step, 'starting');
+      if (leave === 'here') assert.equal(s.step(t.id), undefined);
+    }
+  }
+});
+
+test("nothing is sent for a thread that changed while its pictures were going up", async () => {
+  const changes: Record<string, (s: ReturnType<typeof onCodex>, id: string) => unknown> = {
+    login: (s, id) => s.runner.update({ threadId: id, accountId: 'codex-2' }),
+    access: (s, id) => s.runner.update({ threadId: id, permissionMode: 'ask' }),
+    deleted: (s, id) => s.runner.delete(id),
+    archived: (s, id) => s.runner.update({ threadId: id, archived: true }),
+    here: (s, id) => s.starts.act(id, 'here'),
+    'runner stopping': (s) => s.starts.stop(),
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    let up: () => void = () => {};
+    const s: ReturnType<typeof onCodex> = onCodex(() => s.there(), undefined, { uploading: () => new Promise((r) => (up = r)) });
+    const t = s.start();
+    await s.wait();
+    await change(s, t.id);
+    up();
+    await s.wait();
+    assert.deepEqual(s.cloud.m.heard(), [], what);
+    if (s.runner.has(t.id)) assert.notEqual(s.step(t.id)?.step, 'failed', what);
+    if (what !== 'login' && what !== 'access') continue;
+    // It begins again, as it is now.
+    await s.wait(3000);
+    up();
+    await s.wait();
+    assert.equal(s.runner.has(t.id), false, what);
+    if (what === 'login') assert.equal((s.cloud.asked.at(-1) as { logins: { email: string }[] }).logins[0]!.email, 'two@example.com');
+    else assert.equal(s.cloud.m.h.runner.list()[0]!.permissionMode, 'ask');
+    assert.equal(s.cloud.m.heard().length, 1);
+  }
+});
+
+test("a login they said to use there is forgotten once the thread's own login or pool changes", async () => {
+  const s = onCodex(() => ({ state: 'noLogin', other: 'two@example.com' }));
+  await s.runner.savePools([{ id: 'both', title: 'Both', accountIds: ['codex-main', 'codex-2'] }]);
+  const as = (id: string) => s.runner.threads.get(id)!.rec.cloudStart!.as?.email;
+  // Cloud's still getting it ready on that one.
+  const chose = async () => {
+    const t = s.start();
+    await s.wait();
+    s.cloud.prepare = () => ({ state: 'working' });
+    await s.starts.act(t.id, 'other', 'two@example.com');
+    await s.wait();
+    assert.equal(as(t.id), 'two@example.com');
+    s.cloud.prepare = () => ({ state: 'noLogin', other: 'two@example.com' });
+    return t.id;
+  };
+  for (const [away, back] of [[{ accountId: 'codex-2' }, { accountId: 'codex-main' }], [{ poolId: 'both' }, { poolId: null }]]) {
+    const id = await chose();
+    // At once, or with a look between.
+    for (const step of [away!, back!]) s.runner.update({ threadId: id, ...step });
+    await s.wait();
+    assert.equal(as(id), undefined);
+    await s.until(id, 'codex');
+    assert.equal(s.step(id)?.login, 'me@example.com');
+    assert.deepEqual((s.cloud.asked.at(-1) as { logins: unknown }).logins, [{ provider: 'codex', email: 'me@example.com' }]);
+  }
+  // Its pool's logins changed, though it's in the same one.
+  const id = await chose();
+  s.runner.update({ threadId: id, poolId: 'both' });
+  await s.until(id, 'codex');
+  await s.starts.act(id, 'other', 'two@example.com');
+  await s.runner.savePools([{ id: 'both', title: 'Both', accountIds: ['codex-main'] }]);
+  s.starts.look();
+  assert.equal(as(id), undefined);
+});
+
+test('out of the archive, it looks again at what it waited for', async () => {
+  const s = onCodex(() => ({ state: 'noLogin' }));
+  const t = s.start();
+  await s.wait();
+  s.runner.update({ threadId: t.id, archived: true });
+  // Signed in meanwhile, with nobody waiting for it here.
+  s.starts.codexSettled();
+  s.cloud.prepare = s.there;
+  s.runner.update({ threadId: t.id, archived: false });
+  await s.wait();
+  assert.deepEqual(s.cloud.m.heard(), [['build it']]);
+});
+
+test("after a restart with Cloud asleep, it's only woken for a thread whose login the backend says it has", async () => {
+  const s = onCodex(() => ({ state: 'noLogin' }));
+  const t = s.start();
+  const u = s.start('codex-2');
+  await s.wait();
+  const n = s.cloud.asked.length;
+  s.starts.look();
+  await s.starts.codexAsleep('cloud-1');
+  await s.wait();
+  assert.equal(s.cloud.asked.length, n);
+  s.cloud.codexThere = ['Two@example.com'];
+  s.cloud.prepare = s.there;
+  await s.starts.codexAsleep('cloud-1');
+  await s.wait();
+  assert.deepEqual([s.step(t.id)?.step, s.runner.has(u.id)], ['codex', false]);
+});
+
+test("a provider Cloud hasn't got says so, without asking it", async () => {
+  const s = make(undefined, { up: false });
+  const t = s.start();
+  await s.wait();
+  s.runner.threads.get(t.id)!.rec.provider = 'grok';
+  s.cloud.up = true;
+  s.starts.look();
+  await s.wait();
+  assert.match(s.step(t.id)!.message!, /Grok can't run on Cloud, which has Claude and Codex/);
+  assert.deepEqual(s.cloud.asked, []);
 });

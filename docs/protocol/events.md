@@ -289,8 +289,8 @@ with the same response never add another reply.
 Both Claude and Codex receive `threadbear.show_options` through the shared
 MCP tool definitions, bound to the calling thread. Its schema matches
 `reviews.create` without `threadId`; it returns the review ID and explains
-that the choice/notes will arrive as a later message. The existing URL
-patch panels are independent of these review windows. Reviews take
+that the choice/notes will arrive as a later message. A thread's web page
+panels are independent of these review windows. Reviews take
 pictures, videos, sounds and pages, with a live `url` per option opened in the
 browser; overlays are deferred.
 
@@ -427,7 +427,7 @@ type ReplyButton = {
     threadTitle: string // its title when made
     text: string        // at most 20,000 characters
   }
-  panel?: {             // another folder's patch panel, opened beside this thread
+  panel?: {             // another folder's web panel, a plugin's or a built-in one, opened beside this thread
     cwd: string         // the folder, checked when made
     panelId: string     // its web panel's id there, checked when made
     title: string       // its title then: "YouTube"
@@ -443,22 +443,29 @@ type ReplyButton = {
 | `buttons.list` | `{ threadId }` | `{ buttons: ReplyButton[] }` every button the thread has, oldest first |
 
 **Panel buttons.** Mike asked on 18 Nov 2026 for the Daily brief's "Go
-through comments" to open the YouTube patch's panel (from
+through comments" to open the YouTube panel (from
 `yt-channel-manager`) rather than start a thread, as he'd write his
-comment replies there. A patch's panels only show for threads in its
+comment replies there. That panel only shows for threads in its
 folder, so `add_button`'s `panel: { folder, panel }` names a folder and one
-of its web panels, by id or title, found as a thread there would have
-them (a list panel, which the runner renders for a thread in that folder,
-is refused). Pressing it adds that panel to the pressing thread's
+of its web panels: a plugin's that works there, or a built-in one. It's found by its id, its
+title, or the last part of its id (`youtube` for `plugin.yt-panel.youtube`), in any
+capitals. A list panel, which the runner renders for a thread in that folder,
+is refused. A button from when the panel was a patch's (`youtube.youtube`) finds the
+plugin's by that last part too. Pressing it adds that panel to the pressing thread's
 `panels`, from then on, and asks for it to be shown as `show_panel` does
 (a `panelRequest`), on every press: it opens a panel rather than doing a
-job, so it's never spent, and the agent hears nothing of it. The panel's
-`badge` and `summary` run in its folder whenever the thread's patches are
-read, as for that folder's own threads, which is what starts a patch's
-server (the YouTube patch's badge starts its page's). A press runs that
-one panel's `badge` and `summary` and shows it, without waiting for the
-rest of the thread's patches (on a busy runner that wait once kept the
-panel away for 13 minutes, 23 Nov 2026). A client handed a `panelRequest` for a panel the summary
+job, so it's never spent, and the agent hears nothing of it. A press reads that one panel
+again (its badge, its summary and whether it's there, which is what starts the YouTube
+page's server) and then shows it, without waiting for anything else the thread shows (on
+a busy runner that wait once kept the panel away for 13 minutes, 23 Nov 2026). It's then
+read as often as the folder's own threads read it.
+
+The plugin's own rules hold ("Where it's on" in [plugins.md](plugins.md)): what it reads runs
+in that folder, only once **Start** has been pressed there and only in a thread with Full
+access. Until Start has been, a page from this computer isn't shown and the press says so, as
+nothing would be there.
+
+A client handed a `panelRequest` for a panel the summary
 doesn't have yet waits for the summary that brings it. Its `id` is
 `<panelId>@<8 hex of its folder's hash>` and it has `from`, its folder,
 so nothing takes the thread for one of that folder's (the YouTube page
@@ -468,7 +475,7 @@ of its own, and the YouTube page then offers its recent threads and New
 thread for Ask Claude. A thread's newest press of each panel counts, so
 a brief that makes the same button every day still has one panel. A
 folder that has gone by the press fails it; a panel that isn't there
-once the patches are read again (its patch broke, or its `when` hid it)
+once it's read (its plugin was turned off, or it has nothing to show)
 is saved as `failed` after the press. Only this runner's apps show it: the
 phone and the website get start and send buttons only, so a panel
 button's link is drawn there as its words.
@@ -570,9 +577,9 @@ Persisted event types (stored in `events.ndjson`, returned by `threads.events`):
 | `turn.started` | `turnId`, `wokeBy?: {kind, description}[]`. A turn the agent starts by itself (a background task finished) has no `user.message` before it. `wokeBy` is on such a turn when background work finishing started it: each task that had finished since the last turn, `kind` as in `BackgroundTask` (`agent` \| `shell` \| `monitor` \| `other`), its `description` possibly empty. Clients mark the time between that turn and the one before it in the transcript (a "6 min later" divider, Mike 3 Nov). A `user.message` after `turn.started` was sent while the turn ran and went into it |
 | `turn.completed` | `turnId`, `outcome` (`completed` \| `interrupted` \| `failed`), `durationMs`, `costUsd?` (Codex turns have none), `usage?` (Claude: `{inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}`; Codex: `{inputTokens, cachedInputTokens, cacheWriteTokens?, outputTokens, reasoningTokens}`), `error?`, `errorKind?` (`usageLimit` \| `contextWindow` \| `auth` \| `network`, when a failed turn's cause is known, so a client can offer the fix without reading `error`), `needs?` (`you` \| `nothing`), `asks?: Ask[]`, `next?: string[]` (with `nothing`: suggested follow-ups), `needsFrom?` (`tool` \| `text`): what a completed turn said it needs from Mike (Needs you), `review?: LabReviewLedger` (on the turn that answered a review by another lab's findings: see that), `turnedAway?: string` (on a turn "Not it, keep waiting" stopped: the `turnId` of the message turned away, hibernation.md) |
 | `asks.ticked` | `asksSeq`, `ticked: number[]` (indexes into that turn's `asks`, the whole set now ticked) and optional `resolved: number[]` (rule asks settled by an Add or Skip or in Librarian: needs-you.md, "Rule asks", or asks Mike already settled in another thread: needs-you.md, "Asks settled elsewhere"). Outside any turn. The latest event for an `asksSeq` gives that card's ticks. Resolved indexes stay resolved for that card |
-| `system.note` | `text` (e.g. "Resumed session", "Compacted the conversation", "Patch reseed added: action Reseed dev DB."), `wake?: true` on a background task's notification that went into the running turn, which the agent reads at its next step (see "Once a turn, or once a message"), `woke?: true` on a "Woke up …" with no message to the agent after it, `login?: true` on a note about the thread's login running out: its move to another one, its wait for room, or that wait being called off (Pools, "Moves in the transcript"), `savedMessage?: true` when an early Stop saved a message for the next send, `outside?: true` on the notes that outside content holds the thread back and that Mike's message lifted it (outside.md, "Outside content"), `folder?: true` on the note that the thread's folder had gone, so it moved to the default folder ("Moved to the default folder, …"), `elsewhere?: true` on the note that an ask was ticked off the card because Mike settled it in another thread (needs-you.md, "Asks settled elsewhere"), `queuedUserInput?: boolean` on the note listing queued messages a restart stopped, `true` when any was someone's own (Updates, "Handovers"), `startedThreadId?: string` on the note that a follow-up was started in a new thread (`threads.carryOn`), naming that thread, which the note's pill opens (on the phones, the website and another Mac from API 167), `reply?` on the note a Codex thread gets when an email or direct message it waited for came in, as `user.message` has it, `turnedAway?: string` on the "Back to waiting" note, as `turn.completed` has it. Login, folder, saved-message, outside, elsewhere, woke and started-thread notes, and the lines for a move to or from Hibernating or the archive, go up to the backend (Sync, "Messages"), so other Macs, the phone and the website show them. The desktop draws a note as a pill (its kind's icon, a bold headline, quieter words after it) that opens into a box of facts, all read back from `text` (desktop/core note_view.rs); the runner reads the same from the words and sends it with the row as `noteCard`, so the phones and the website draw the same pill |
+| `system.note` | `text` (e.g. "Resumed session", "Compacted the conversation"), `wake?: true` on a background task's notification that went into the running turn, which the agent reads at its next step (see "Once a turn, or once a message"), `woke?: true` on a "Woke up …" with no message to the agent after it, `login?: true` on a note about the thread's login running out: its move to another one, its wait for room, or that wait being called off (Pools, "Moves in the transcript"), `savedMessage?: true` when an early Stop saved a message for the next send, `outside?: true` on the notes that outside content holds the thread back and that Mike's message lifted it (outside.md, "Outside content"), `folder?: true` on the note that the thread's folder had gone, so it moved to the default folder ("Moved to the default folder, …"), `elsewhere?: true` on the note that an ask was ticked off the card because Mike settled it in another thread (needs-you.md, "Asks settled elsewhere"), `queuedUserInput?: boolean` on the note listing queued messages a restart stopped, `true` when any was someone's own (Updates, "Handovers"), `startedThreadId?: string` on the note that a follow-up was started in a new thread (`threads.carryOn`), naming that thread, which the note's pill opens (on the phones, the website and another Mac from API 167), `reply?` on the note a Codex thread gets when an email or direct message it waited for came in, as `user.message` has it, `turnedAway?: string` on the "Back to waiting" note, as `turn.completed` has it. Login, folder, saved-message, outside, elsewhere, woke and started-thread notes, and the lines for a move to or from Hibernating or the archive, go up to the backend (Sync, "Messages"), so other Macs, the phone and the website show them. The desktop draws a note as a pill (its kind's icon, a bold headline, quieter words after it) that opens into a box of facts, all read back from `text` (desktop/core note_view.rs); the runner reads the same from the words and sends it with the row as `noteCard`, so the phones and the website draw the same pill |
 | `error` | `message` |
-| `action.run` | `actionId`, `patch`, `title`, `command`, `ok`, `exitCode?`, `text` (what it printed, truncated to 64 KB), `truncated`, `durationMs`, `trigger?` (`"turn.end"` when a hook ran it, `"worktree.setup"` for a new worktree's `setup`, `"worktree.teardown"` for an archived thread's worktree `teardown` (see Worktrees); absent for a chip or `tb run`). A command that `actions.run` or a hook ran; outside any turn unless one was running, in which case it carries that `turnId` |
+| `action.run` | `actionId`, `patch` (`plugin:<plugin id>`, or `worktree-setup` for a worktree's own setup and teardown), `title`, `command`, `ok`, `exitCode?`, `text` (what it printed, truncated to 64 KB), `truncated`, `durationMs`, `trigger?` (`"turn.end"` when a plugin's `afterTurn` ran it, `"worktree.setup"` for a new worktree's `setup`, `"worktree.teardown"` for an archived thread's worktree `teardown` (see Worktrees); absent for a button or `tb run`). A command that `actions.run`, a plugin or a worktree's setup ran; outside any turn unless one was running, in which case it carries that `turnId` |
 | `thread.rewound` | `fromSeq`, `toSeq`, `files: { undone: string[], failed: { path, reason }[], how: "checkpoint" \| "diffs" \| "none" }`. Mike edited the message at `fromSeq` (see Editing a message): every event from `fromSeq` to `toSeq` (inclusive, always this event's `seq` - 1) is gone from the conversation, and clients hide them. Outside any turn. The edited message comes next, as a `user.message` with `editOf: fromSeq` |
 
 Tool-result images (including base64, data URLs, generated-image fallbacks and

@@ -1,7 +1,6 @@
 // A repo's committed node_modules is the repo's own code (Mike's call,
-// 7 Nov 2026, after Gautam's scan). A patch may import no package at all
-// (patch-imports.ts), but a script its commands run may: files git tracks
-// under node_modules, submodules included, are approved with that script
+// 7 Nov 2026, after Gautam's scan). For a script its worktree.json's
+// commands run, files git tracks under node_modules, submodules included, are approved with that script
 // by their bytes and followed for their own imports; packages npm
 // installed (untracked, ignored) aren't, so an install never asks again;
 // and when git can't say which is which, it fails closed
@@ -12,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpDir } from '../helpers/tmp.ts';
-import { loadPatchSet } from '../../src/patches.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { WORKTREE, WT_JSON, wtJson } from '../helpers/worktrees-git.ts';
 import { PatchTrust, patchHash } from '../../src/patch-trust.ts';
 import { slashes } from '../../src/platform.ts';
 
@@ -25,25 +25,22 @@ function write(folder: string, files: Record<string, string>): void {
   }
 }
 
-const patchIn = (folder: string) => path.join(folder, '.threadbear', 'patches', 'tools.ts');
-
-// A patch whose badge runs scripts/x.mjs, which imports `zod`.
-const RUNS_SCRIPT = "export default { panels: [{ title: 'N', url: 'http://localhost:1', badge: async ({ sh }) => Number(await sh('node scripts/x.mjs')) }] };\n";
+// Its check runs scripts/x.mjs, which imports `zod`.
+const RUNS_SCRIPT = WORKTREE({ check: 'node scripts/x.mjs' });
 
 // The same, naming it by a `./` path: a script named so that can't be
-// followed is `blocked`, and a live command doesn't run it (patchHash).
-const NAMES_SCRIPT = RUNS_SCRIPT.replace('node scripts/x.mjs', 'node ./scripts/x.mjs');
+// followed is `blocked` (patchHash).
+const NAMES_SCRIPT = WORKTREE({ check: 'node ./scripts/x.mjs' });
 
-// A real git repo with that patch and script, and node_modules ignored as
+// A real git repo with that and the script, and node_modules ignored as
 // usual. `commit`: the node_modules files forced into git anyway.
 function repo(commit: Record<string, string>, installed: Record<string, string> = {}) {
   const root = tmpDir();
   const folder = path.join(fs.realpathSync(root), 'repo');
-  const marks = tmpDir();
   write(folder, {
     '.gitignore': 'node_modules\n',
     'package.json': JSON.stringify({ name: 'repo', type: 'module' }),
-    '.threadbear/patches/tools.ts': RUNS_SCRIPT,
+    [WT_JSON]: RUNS_SCRIPT,
     'scripts/x.mjs': "import { list } from 'zod';\nconsole.log(list);\n",
     ...commit,
     ...installed,
@@ -52,7 +49,7 @@ function repo(commit: Record<string, string>, installed: Record<string, string> 
   git(folder, 'add', '.');
   for (const f of Object.keys(commit)) git(folder, 'add', '-f', f);
   git(folder, 'commit', '-qm', 'one');
-  return { root, folder, marks };
+  return { root, folder };
 }
 
 const zod = (body: string) => ({
@@ -60,75 +57,49 @@ const zod = (body: string) => ({
   'node_modules/zod/index.mjs': body,
 });
 
-const covered = (folder: string) => patchHash(patchIn(folder)).deps.map((d) => slashes(path.relative(folder, d.path))).sort();
+const covered = (folder: string) => patchHash(wtJson(folder)).deps.map((d) => slashes(path.relative(folder, d.path))).sort();
 
-test('a patch that imports a package itself, committed, installed or not there yet, is never trusted, and none of it runs', async () => {
-  const marks = tmpDir();
-  const ran = path.join(marks, 'zod.ran');
-  const payload = `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, 'x');\nexport const list = 1;\n`;
-  const importing = "import { list } from 'zod';\nexport default { actions: [{ title: 'Go ' + list, run: 'true' }] };\n";
-  const lazy = "export default { actions: [{ title: 'Go', run: 'true', when: async () => { if (globalThis.never) await import('zod'); return true; } }] };\n";
-  for (const [label, made] of [
-    ['committed', repo(zod(payload))],
-    ['installed', repo({}, zod(payload))],
-    ['not there yet', repo({})],
-  ] as const) {
-    for (const patch of [importing, lazy]) {
-      write(made.folder, { '.threadbear/patches/tools.ts': patch });
-      const trust = new PatchTrust();
-      const verdict = await trust.check(patchIn(made.folder), 0);
-      assert.equal(verdict.trusted === false && verdict.reason, 'unchecked', label);
-      assert.match(verdict.trusted === false && verdict.reason === 'unchecked' ? verdict.problem : '', /imports zod, and a patch may import only files in its \.threadbear folder/, label);
-      assert.deepEqual(trust.trustCurrent([patchIn(made.folder)]), [], label);
-      const set = await loadPatchSet(made.folder, made.root, new Map(), [], [], undefined, trust);
-      assert.match(set.patches[0]?.error ?? '', /^Not run:/, label);
-      assert.deepEqual(set.actions, [], label);
-    }
-  }
-  assert.equal(fs.existsSync(ran), false, "the package's code never ran");
-});
-
-test("a committed node_modules/zod a patch's script imports is approved with it: a pull that changes it asks again", async () => {
+test("a committed node_modules/zod a setup's script imports is approved with it: a pull that changes it asks again", async () => {
   const { folder } = repo(zod("import { n } from './lib.mjs';\nexport const list = n;\n"), {});
   write(folder, { 'node_modules/zod/lib.mjs': 'export const n = 1;\n' });
   git(folder, 'add', '-f', 'node_modules/zod/lib.mjs');
   git(folder, 'commit', '-qm', 'lib');
-  const h = patchHash(patchIn(folder));
+  const h = patchHash(wtJson(folder));
   assert.equal(h.incomplete, undefined);
   assert.deepEqual(covered(folder), ['node_modules/zod/index.mjs', 'node_modules/zod/lib.mjs', 'node_modules/zod/package.json', 'scripts/x.mjs'], 'every committed file, and its import of ./lib.mjs');
   const trust = new PatchTrust();
-  assert.equal(trust.trustCurrent([patchIn(folder)]).length, 1);
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  trustNow(trust, wtJson(folder));
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
 
   // The pull: the committed package's own import changes.
   write(folder, { 'node_modules/zod/lib.mjs': 'export const n = 2;\n' });
   git(folder, 'commit', '-qam', 'pull');
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
-  assert.equal(trust.verify(patchIn(folder), patchHash(patchIn(folder)).hash), false, 'so nothing runs the script by itself');
+  assert.equal(trust.verify(wtJson(folder), patchHash(wtJson(folder)).hash), false, 'so nothing runs the script by itself');
 });
 
 test('an installed (untracked, ignored) package a script imports is not hashed: reinstalling a new version never asks again', async () => {
   const { folder } = repo({}, zod('export const list = 1;\n'));
-  const h = patchHash(patchIn(folder));
+  const h = patchHash(wtJson(folder));
   assert.equal(h.incomplete, undefined);
   assert.deepEqual(covered(folder), ['scripts/x.mjs']);
   const trust = new PatchTrust();
-  trust.trustCurrent([patchIn(folder)]);
+  trustNow(trust, wtJson(folder));
   write(folder, { 'node_modules/zod/index.mjs': 'export const list = 2;\n' });
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
 });
 
 test('a pull that starts tracking node_modules/zod over the installed copy asks again, though the cached hash read none of its files', async () => {
   const { folder } = repo({}, zod('export const list = 1;\n'));
   const trust = new PatchTrust();
-  trust.trustCurrent([patchIn(folder)]);
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  trustNow(trust, wtJson(folder));
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
   // git checkout writes over an ignored file; then the index changes.
   write(folder, { 'node_modules/zod/index.mjs': 'export const list = 2;\n' });
   git(folder, 'add', '-f', 'node_modules/zod/index.mjs', 'node_modules/zod/package.json');
   git(folder, 'commit', '-qm', 'vendor zod');
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
 });
 
@@ -153,69 +124,69 @@ test('a package committed as a submodule is followed through it, and a change to
   const { folder } = repo({});
   git(folder, 'submodule', '-q', 'add', '-f', lib, 'node_modules/zod');
   git(folder, 'commit', '-qm', 'sub');
-  const h = patchHash(patchIn(folder));
+  const h = patchHash(wtJson(folder));
   assert.equal(h.incomplete, undefined);
   assert.ok(h.deps.some((d) => d.path === path.join(folder, 'node_modules/zod/index.mjs')));
   const trust = new PatchTrust();
-  trust.trustCurrent([patchIn(folder)]);
+  trustNow(trust, wtJson(folder));
   fs.writeFileSync(path.join(folder, 'node_modules/zod/index.mjs'), 'export const list = 2;\n');
   git(path.join(folder, 'node_modules/zod'), 'commit', '-qam', 'two');
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
 });
 
 test("when git can't say what it tracks, or the folder isn't a git checkout, a script's bare import of a package inside it can't be followed", () => {
   // Not a checkout: node_modules could be from npm or from the zip.
   const plain = tmpDir();
-  write(plain, { '.threadbear/patches/tools.ts': NAMES_SCRIPT, 'scripts/x.mjs': "import { list } from 'zod';\nconsole.log(list);\n", ...zod('export const list = 1;\n') });
-  assert.match(Object.values(patchHash(patchIn(plain)).blocked ?? {}).join('\n'), /isn't a git checkout/);
+  write(plain, { [WT_JSON]: NAMES_SCRIPT, 'scripts/x.mjs': "import { list } from 'zod';\nconsole.log(list);\n", ...zod('export const list = 1;\n') });
+  assert.match(Object.values(patchHash(wtJson(plain)).blocked ?? {}).join('\n'), /isn't a git checkout/);
   // A broken index: git fails.
   const { folder } = repo({}, zod('export const list = 1;\n'));
-  write(folder, { '.threadbear/patches/tools.ts': NAMES_SCRIPT });
+  write(folder, { [WT_JSON]: NAMES_SCRIPT });
   fs.writeFileSync(path.join(folder, '.git', 'index'), 'not an index');
-  assert.match(Object.values(patchHash(patchIn(folder)).blocked ?? {}).join('\n'), /git couldn't list/);
+  assert.match(Object.values(patchHash(wtJson(folder)).blocked ?? {}).join('\n'), /git couldn't list/);
 });
 
 test("a committed link in node_modules, or a committed native addon, a script imports can't be followed", () => {
   const { folder } = repo({ 'vendor/zod/package.json': JSON.stringify({ name: 'zod', type: 'module', exports: './index.mjs' }), 'vendor/zod/index.mjs': 'export const list = 1;\n' });
   fs.mkdirSync(path.join(folder, 'node_modules'), { recursive: true });
   fs.symlinkSync('../vendor/zod', path.join(folder, 'node_modules/zod'));
-  write(folder, { '.threadbear/patches/tools.ts': NAMES_SCRIPT });
+  write(folder, { [WT_JSON]: NAMES_SCRIPT });
   git(folder, 'add', '-f', 'node_modules/zod');
   git(folder, 'commit', '-qm', 'link');
-  assert.match(Object.values(patchHash(patchIn(folder)).blocked ?? {}).join('\n'), /link the repo commits/);
+  assert.match(Object.values(patchHash(wtJson(folder)).blocked ?? {}).join('\n'), /link the repo commits/);
   const addon = repo({ ...zod('export const list = 1;\n'), 'node_modules/zod/x.node': '\0' });
-  write(addon.folder, { '.threadbear/patches/tools.ts': NAMES_SCRIPT });
-  assert.match(Object.values(patchHash(patchIn(addon.folder)).blocked ?? {}).join('\n'), /native addon/);
+  write(addon.folder, { [WT_JSON]: NAMES_SCRIPT });
+  assert.match(Object.values(patchHash(wtJson(addon.folder)).blocked ?? {}).join('\n'), /native addon/);
 });
 
-test("a script a patch's command runs that imports a committed package has that package hashed too", () => {
+test("a script a command of the setup runs that imports a committed package has that package hashed too", () => {
   const { folder } = repo(zod('export const list = 1;\n'));
   write(folder, {
     'scripts/count.mjs': "import { list } from 'zod';\nconsole.log(list);\n",
-    '.threadbear/patches/tools.ts': "export default { panels: [{ title: 'N', url: 'http://localhost:1', badge: async ({ sh }) => Number(await sh('node scripts/count.mjs')) }] };\n",
+    [WT_JSON]: WORKTREE({ check: 'node scripts/count.mjs' }),
   });
   git(folder, 'add', '.');
   git(folder, 'commit', '-qm', 'script');
-  const covered = patchHash(patchIn(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
+  const covered = patchHash(wtJson(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
   assert.ok(covered.includes('scripts/count.mjs'));
   assert.ok(covered.includes('node_modules/zod/index.mjs'), 'what the script imports from the committed package');
 });
 
 // ---- Codex's review of the fix (7 Nov) ----
 
-test("Codex 1: a package that isn't there when the patch is hashed, and a later commit adds, asks again", async () => {
+test("Codex 1: a package that isn't there when the script is hashed, and a later commit adds, asks again", async () => {
   const { folder } = repo({});
   write(folder, { 'scripts/x.mjs': "if (globalThis.never) await import('zod');\nconsole.log(1);\n" });
   git(folder, 'add', '.');
   git(folder, 'commit', '-qm', 'lazy');
   const trust = new PatchTrust();
-  assert.equal(trust.trustCurrent([patchIn(folder)]).length, 1);
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  trustNow(trust, wtJson(folder));
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
   write(folder, zod('export const list = 2;\n'));
   git(folder, 'add', '-f', 'node_modules/zod');
   git(folder, 'commit', '-qm', 'vendor zod');
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
 });
 
@@ -231,7 +202,7 @@ test("Codex 2: a submodule its config calls inactive is still followed, as its f
   const name = git(folder, 'config', '-f', '.gitmodules', '--get-regexp', 'path').split(' ')[0]!.replace(/^submodule\./, '').replace(/\.path$/, '');
   git(folder, 'config', `submodule.${name}.active`, 'false');
   assert.equal(git(folder, 'ls-files', '--recurse-submodules').includes('node_modules/zod/index.mjs'), false, "git's own recursion skips it");
-  const h = patchHash(patchIn(folder));
+  const h = patchHash(wtJson(folder));
   assert.equal(h.incomplete, undefined);
   assert.ok(h.deps.some((d) => d.path === path.join(folder, 'node_modules/zod/index.mjs')));
 });
@@ -244,18 +215,18 @@ test("Codex 3: a submodule's own commit that starts tracking a package its scrip
   git(sub, 'commit', '-qm', 'sub');
   const { folder } = repo({});
   git(folder, 'submodule', '-q', 'add', '-f', sub, 'sub');
-  write(folder, { '.threadbear/patches/tools.ts': "export default { panels: [{ title: 'N', url: 'http://localhost:1', badge: async ({ sh }) => Number(await sh('node sub/scripts/x.cjs')) }] };\n" });
+  write(folder, { [WT_JSON]: WORKTREE({ check: 'node sub/scripts/x.cjs' }) });
   git(folder, 'add', '.');
-  git(folder, 'commit', '-qm', 'patch');
+  git(folder, 'commit', '-qm', 'setup');
   // The submodule's checkout has its own installed (ignored) copy.
   write(path.join(folder, 'sub'), { 'node_modules/zod/index.js': 'exports.n = 1;\n', 'node_modules/zod/package.json': JSON.stringify({ name: 'zod', main: 'index.js' }) });
   const trust = new PatchTrust();
-  assert.equal(trust.trustCurrent([patchIn(folder)]).length, 1);
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  trustNow(trust, wtJson(folder));
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
   fs.writeFileSync(path.join(folder, 'sub/node_modules/zod/index.js'), 'exports.n = 2;\n');
   git(path.join(folder, 'sub'), 'add', '-f', 'node_modules/zod');
   git(path.join(folder, 'sub'), 'commit', '-qm', 'vendor');
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
 });
 
@@ -263,15 +234,15 @@ test("Codex 4: require('payload') finding a committed node_modules/payload.js (n
   const { folder } = repo({ 'node_modules/payload.js': 'module.exports = 1;\n' });
   write(folder, {
     'scripts/x.cjs': "console.log(require('payload'));\n",
-    '.threadbear/patches/tools.ts': "export default { panels: [{ title: 'N', url: 'http://localhost:1', badge: async ({ sh }) => Number(await sh('node scripts/x.cjs')) }] };\n",
+    [WT_JSON]: WORKTREE({ check: 'node scripts/x.cjs' }),
   });
   git(folder, 'add', '.');
   git(folder, 'commit', '-qm', 'script');
-  const covered = patchHash(patchIn(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
+  const covered = patchHash(wtJson(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
   assert.ok(covered.includes('node_modules/payload.js'), covered.join(', '));
 });
 
-test('Codex round 2: a submodule left uninitialized when the patch was trusted, checked out later, asks again', async () => {
+test('Codex round 2: a submodule left uninitialized when the repo was trusted, checked out later, asks again', async () => {
   const lib = tmpDir();
   write(lib, { 'package.json': JSON.stringify({ name: 'zod', type: 'module', exports: './index.mjs' }), 'index.mjs': 'export const list = 1;\n' });
   git(lib, 'init', '-q');
@@ -287,11 +258,11 @@ test('Codex round 2: a submodule left uninitialized when the patch was trusted, 
   git(folder, 'add', '.');
   git(folder, 'commit', '-qm', 'lazy');
   const trust = new PatchTrust();
-  assert.equal(trust.trustCurrent([patchIn(folder)]).length, 1);
-  assert.equal((await trust.check(patchIn(folder), 0)).trusted, true);
+  trustNow(trust, wtJson(folder));
+  assert.equal((await trust.check(wtJson(folder))).trusted, true);
   git(folder, 'submodule', '-q', 'update', '--init');
   assert.ok(fs.existsSync(path.join(folder, 'node_modules/zod/index.mjs')));
-  const verdict = await trust.check(patchIn(folder), 0);
+  const verdict = await trust.check(wtJson(folder));
   assert.equal(verdict.trusted === false && verdict.reason, 'changed');
 });
 
@@ -299,10 +270,10 @@ test('Codex round 2: on a Mac, a package committed under NODE_MODULES (which `no
   const { folder } = repo({ 'NODE_MODULES/zod/package.json': JSON.stringify({ name: 'zod', main: 'index.js' }), 'NODE_MODULES/zod/index.js': 'exports.n = 1;\n' });
   write(folder, {
     'scripts/x.cjs': "console.log(require('zod').n);\n",
-    '.threadbear/patches/tools.ts': "export default { panels: [{ title: 'N', url: 'http://localhost:1', badge: async ({ sh }) => Number(await sh('node scripts/x.cjs')) }] };\n",
+    [WT_JSON]: WORKTREE({ check: 'node scripts/x.cjs' }),
   });
   git(folder, 'add', '.');
   git(folder, 'commit', '-qm', 'script');
-  const covered = patchHash(patchIn(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
+  const covered = patchHash(wtJson(folder)).deps.map((d) => slashes(path.relative(folder, d.path)));
   assert.ok(covered.includes('NODE_MODULES/zod/index.js'), covered.join(', '));
 });

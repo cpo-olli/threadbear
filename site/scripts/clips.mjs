@@ -6,13 +6,14 @@
 // It films through the desktop app's filming script, desktop/scripts/film.sh, so the window is
 // on Tinker Desk's desktop (a 2x virtual display there), never on this Mac. From site/:
 //
-//   ../desktop/scripts/film.sh start --turns scripts/clips/turns.json
+//   ../desktop/scripts/film.sh start --turns scripts/clips/turns.json --mock-env TB_MOCK_PLUGINS=1
 //   node scripts/clips.mjs [name...]        (all of them without names)
 //   ../desktop/scripts/film.sh stop
 //
 // film.sh holds Tinker Desk's build lock while it's up, so stop it as soon as the takes are done.
 // A clip changes the mock's threads (it sends messages, answers a card, archives), so retake one
-// from a fresh app: stop, then `start --no-build --turns scripts/clips/turns.json` again.
+// from a fresh app: stop, then the same `start` again with --no-build. TB_MOCK_PLUGINS puts Plugins
+// on the left bar.
 //
 // turns.json has the made-up replies the mock streams when a clip sends a message or answers a
 // card, and made-up content for a few demo threads (their asks, a review and its pictures in
@@ -189,10 +190,15 @@ const CLIPS = {
   phone: {
     file: process.env.CLIPS_PHONE ?? join(homedir(), "dev/convex/convex-videos/threadbear-launch/broll/bike-pedals/phone-thread.mp4"),
   },
-  // Patches: the built-in Convex panel and a project's own stats panel, from the icons down the
+  // Plugins: the built-in Convex panel and a project's own stats panel, from the icons down the
   // pane's right edge, then one of its buttons above the message box.
-  patches: {
-    setup: () => run({ cmd: "mode", mode: "inbox" }, { cmd: "open", id: "demo_dark_mode" }, { cmd: "panel", id: "threadbear.highlights" }),
+  plugins: {
+    // The Convex page is loaded and closed again first, or it flashes white as the web runtime starts.
+    setup: async () => {
+      run({ cmd: "mode", mode: "inbox" }, { cmd: "open", id: "demo_dark_mode" }, { cmd: "panel", id: "convex.dashboard" });
+      await wait(5000);
+      run({ cmd: "click-at", x: 1218, y: 56 }, { cmd: "panel", id: "threadbear.highlights" }, { cmd: "point", x: 700, y: 300, scrollY: 0 });
+    },
     play: async () => {
       await wait(1100);
       click(1218, 56); // Convex
@@ -241,7 +247,7 @@ for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object
       console.log(`${name}: setting up`);
       try { run({ cmd: "escape" }); } catch {}
       try { run({ cmd: "updates", show: false }); } catch {}
-      clip.setup();
+      await clip.setup();
       await wait(1200);
     }
     const raw = join(keep ?? work, `${name}.mov`);

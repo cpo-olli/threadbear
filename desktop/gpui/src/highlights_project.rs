@@ -1411,7 +1411,7 @@ impl SidePane {
     }
 
     fn render_brief_links(
-        &self,
+        &mut self,
         row: &ProjectRow,
         p: Palette,
         cx: &mut Context<Self>,
@@ -1425,6 +1425,15 @@ impl SidePane {
             .gap_x(px(5.))
             .gap_y(px(2.));
 
+        // A PR added without a title shows GitHub's (`pr_link_title`).
+        let untitled: Vec<String> = row
+            .project
+            .links
+            .iter()
+            .filter(|l| threadbear_core::pull_requests::only_names_pr(&l.title, &l.url))
+            .map(|l| l.url.clone())
+            .collect();
+        self.ask_pr_states(&untitled, cx);
         for (i, link) in row.project.links.iter().enumerate() {
             if i > 0 {
                 wrap = wrap.child(
@@ -1436,6 +1445,9 @@ impl SidePane {
                 );
             }
             let address = core::text::address(&link.url);
+            let title = self
+                .pr_link_title(&link.title, &link.url)
+                .unwrap_or_else(|| link.title.clone());
             let url = link.url.clone();
             let menu_url = link.url.clone();
             wrap = wrap.child(
@@ -1446,11 +1458,14 @@ impl SidePane {
                     .text_color(link_color)
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .child(link.title.clone())
+                    // A PR's title can be longer than the card is wide.
+                    .max_w_full()
+                    .truncate()
+                    .child(title.clone())
                     .tip(format!("Open {address}"))
                     .test_support()
                     .role(Role::Link)
-                    .aria_label(SharedString::from(link.title.clone()))
+                    .aria_label(SharedString::from(title))
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.follow_link(&url, cx)),
                     )
@@ -1524,9 +1539,12 @@ impl SidePane {
                 .iter()
                 .map(|l| {
                     let address = core::text::address(&l.url);
+                    let title = self
+                        .pr_link_title(&l.title, &l.url)
+                        .unwrap_or_else(|| l.title.clone());
                     json!({
-                        "title": l.title,
-                        "detail": if address == l.title { None } else { Some(address) },
+                        "detail": if address == title { None } else { Some(address) },
+                        "title": title,
                         "symbol": "globe"
                     })
                 })

@@ -38,7 +38,7 @@ export type QueueEntry = {
   path: string; // its worktree
   base: string; // the main it was rebased on
   commit: string; // what it asked to land
-  // The check its patch asks for (null for none): only landings asking for
+  // The check its worktree.json asks for (null for none): only landings asking for
   // the same one are checked together.
   check?: string | null;
   checkFrom?: string; // where its check was looked up, from its root

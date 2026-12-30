@@ -26,6 +26,7 @@ import type { ProjectRecord, Projects } from './projects.ts';
 import { LINKS_MAX, NOTES_LONG, WHY_MAX } from './projects.ts';
 import { atomicWriteFileSync, readJsonSync } from './fsutil.ts';
 import { findUp, isInside } from './patches.ts';
+import { pathNamedIn } from './platform.ts';
 import { SYMBOLS, fileHash, findIcons, storeIcon, storedIconOk } from './project-icons.ts';
 import { userLine } from './user-name.ts';
 import { MERGE_MIN_ENTRIES, MERGE_SYSTEM, PRUNE_SYSTEM, foldGroups, mergeEntries, mergePlan, mergePrompt, pruneCandidates, prunePicks, prunePrompt, pruneTopics } from './dream-merge.ts';
@@ -95,6 +96,7 @@ export type ThreadGist = { first?: string; firstImages?: number; recent: { who: 
 // What the librarian needs from the runner.
 export type LibrarianHost = {
   threadRecords(): ThreadRecord[];
+  reach?(rec: ThreadRecord): PermissionMode;
   threadGist(threadId: string, opts?: { recent?: number; chars?: number }): ThreadGist;
   threadSince?(threadId: string, seq: number): { chars: number; links: boolean };
   resolveThread(idOrPrefix: string): string;
@@ -746,7 +748,7 @@ export class Librarian {
     // ceilings). The projects in the prompt are as a thread with that access
     // is told them, so nothing in it is from a thread with less.
     // One an email holds back reads at what its agent has now (runner/outside.ts).
-    const now = rec.permissionMode ? heldMode(rec) : 'ask';
+    const now = this.reach(rec);
     let readAt: PermissionMode = lowerMode(now, rec.lowestMode ?? now);
     let prompt = this.prompt(rec, job, readAt);
     // Other threads' words in it (titles and conditions of threads waiting on
@@ -1563,6 +1565,12 @@ export class Librarian {
     return !since.links && since.chars < CATCH_UP_MIN_CHARS;
   }
 
+  // How far a thread's words reach (runner/ceiling.ts, reach), and Ask for one that doesn't say.
+  private reach(rec: ThreadRecord): PermissionMode {
+    if (!rec.permissionMode) return 'ask';
+    return this.host.reach?.(rec) ?? heldMode(rec);
+  }
+
   // The least access of the other threads whose words a look's prompt has
   // (waitingFor's topics, waitedOnFor's conditions, the threads of the open
   // questions it was shown that aren't Mike's), and `at`.
@@ -1572,7 +1580,7 @@ export class Librarian {
     let floor = at;
     for (const id of ids) {
       const t = this.host.threadRecords().find((r) => r.id === id);
-      const its = t?.permissionMode ? heldMode(t) : 'ask';
+      const its = t ? this.reach(t) : 'ask';
       floor = lowerMode(floor, lowerMode(its, t?.lowestMode ?? its));
     }
     return floor;
@@ -2968,7 +2976,7 @@ export class Librarian {
 
   // The repo a file belongs to (the nearest folder with .git), else its
   // folder. A git worktree counts as its main checkout: worktrees come and
-  // go, and the main one is where the project's patches live.
+  // go, and the main one is where the project's own files live.
   private repoOf(file: string): string {
     return this.repoOfDir(path.dirname(file));
   }
@@ -3110,7 +3118,7 @@ function gitdirOf(text: string, dir: string): string | undefined {
   const line = nl < 0 ? text : text.slice(0, nl);
   if (!line.startsWith('gitdir:')) return undefined;
   const target = line.slice('gitdir:'.length).trim();
-  return target ? path.resolve(dir, target) : undefined;
+  return target ? pathNamedIn(dir, target) : undefined;
 }
 
 // Up to `max` bytes from the start of a file. Throws as readFileSync does,

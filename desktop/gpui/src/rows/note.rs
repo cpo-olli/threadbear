@@ -27,7 +27,7 @@ use std::f32::consts::PI;
 use std::rc::Rc;
 use threadbear_core::reducer::{
     gap_view, is_out_of_note, note_view, schedule_view, NoteKind, NoteTone, NoteView, Row,
-    RowContent, TurnGap, UserMessage,
+    RowContent, TurnGap, UserMessage, FOLDER_SETTINGS,
 };
 
 /// The pill's height; the line runs through its middle.
@@ -238,13 +238,15 @@ impl ThreadPane {
                 picker: None,
             });
         }
-        if matches!(view.kind, NoteKind::Patch)
-            || (view.kind == NoteKind::Worktree && view.tone == NoteTone::Warning)
-        {
+        // Its setup didn't run, or its Claude Code settings were left out:
+        // where they can be read and trusted, while there's anything there.
+        let left_out = view.headline == FOLDER_SETTINGS
+            || (view.kind == NoteKind::Worktree && view.tone == NoteTone::Warning);
+        if left_out && self.summary.has_setup_or_hooks() {
             buttons.push(NoteButton {
-                label: "Open Patches",
-                tip: "See this folder's patches and trust them",
-                press: on_app(Rc::new(|t, cx| t.show_pane(crate::shell::PATCHES, cx))),
+                label: "Open Setup and hooks",
+                tip: "See what this folder runs, and trust it",
+                press: on_app(Rc::new(|t, cx| t.show_pane(crate::shell::SETUP_HOOKS, cx))),
                 picker: None,
             });
         }

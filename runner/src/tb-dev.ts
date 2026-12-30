@@ -16,6 +16,7 @@ import { RunnerClient, RpcClientError } from './client.ts';
 import { ErrorCode, type Account, type ImageRef, type PersistedEvent, type RunnerDefaults, type ThreadSummary } from './protocol.ts';
 import { providerName } from './providers.ts';
 import { pushFailingText } from './push-failing.ts';
+import { otherFullText, storageFullText } from './storage-full.ts';
 import type { RestartResult, RunnerStatus } from './restart.ts';
 import type { UpstreamStatus } from './upstream.ts';
 import { forTerminal } from './terminal-text.ts';
@@ -553,6 +554,7 @@ function formatSync(y: NonNullable<RunnerStatus['sync']>, now: number): string {
   // A backend on 127.0.0.1 (setup --self-hosted --local): what that leaves out.
   const local = localOnly(y.url) ? "\nOn this Mac only: the backend listens on 127.0.0.1, so no phone or other Mac can reach it, and the website and share links only open on this Mac (docs/self-hosting.md)." : '';
   const push = y.pushOff ? "\nPhone notifications: off, as this backend can't send them (a self-hosted backend can't use the push relay)." : y.pushFailing ? `\n${pushFailingText(y.pushFailing)}` : '';
+  const room = [...(y.storageFull ? [storageFullText(y.storageFull)] : []), ...(y.othersFull ?? []).map(otherFullText)].map((s) => `\n${s}`).join('');
   const f = y.full;
   const full = f
     ? f.backendTooOld
@@ -571,7 +573,7 @@ function formatSync(y: NonNullable<RunnerStatus['sync']>, now: number): string {
         ? `\nConvex use, from this runner: ${mbText(u.sent)} sent since ${new Date(u.since).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}; a monthly estimate comes after its first day.`
         : `\nConvex use, estimated from this runner: about ${mbText(u.io)} of I/O a month and ${mbText(u.storage)} of stored tool output (Free has 1 GB and 0.5 GB).`
     : '';
-  return `Convex mirror: on${where} as ${y.name ?? y.runnerId ?? 'this runner'}${last}${pending}${behind}${held}${rotating}${local}${push}${full}${use}`;
+  return `Convex mirror: on${where} as ${y.name ?? y.runnerId ?? 'this runner'}${last}${pending}${behind}${held}${rotating}${local}${push}${room}${full}${use}`;
 }
 
 function mbText(bytes: number): string {

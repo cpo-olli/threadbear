@@ -1,4 +1,4 @@
-// Web panels beside a thread (panel.web, panel.bar, panel.convex): a patch's
+// Web panels beside a thread (panel.web, panel.bar, panel.convex): a plugin's
 // url panel and the Convex panel, ports of the Swift app's WebPanel,
 // WebPanelPool, DockPaneButtons, ConvexPanel and ConvexWebPage
 // (PanelsView.swift), drawn through the web runtime (web_runtime.rs).
@@ -55,7 +55,7 @@ pub(crate) fn frame_now() -> u64 {
 
 /// A page in the pool.
 struct Kept {
-    /// A patch's url, or "convex:<deployment>".
+    /// A plugin panel's url, or "convex:<deployment>".
     key: String,
     page: Rc<PanelPage>,
     /// The frame it was last placed in, and where.
@@ -1061,7 +1061,54 @@ pub(crate) fn section(
     )
 }
 
-/// What a patch's url panel can be: a web page, or one of the app's own
+/// The page of a panel that's in no thread (app_panels.rs), by the panel as
+/// well as its address: a thread's at the same one is a page of its own.
+fn app_page_key(panel: &str, url: &str) -> String {
+    format!("app:{panel} {url}")
+}
+
+pub(crate) fn app_page(
+    app: &Threadbear,
+    panel: &str,
+    url: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(panels) = panels(cx) else {
+        return note("There's no web runtime here.", cx);
+    };
+    let main = window.window_handle() == app.main_window;
+    let id = format!("web-panel-{panel}");
+    let body = render_page(
+        &panels,
+        &id,
+        (app_page_key(panel, url), PanelKind::Thread),
+        url.to_owned(),
+        main,
+        window,
+        cx,
+    );
+    div()
+        .id(SharedString::from(id))
+        .size_full()
+        .child(body)
+        .into_any_element()
+}
+
+/// `reload_requested`, for one that's in no thread.
+pub(crate) fn reload_app_page(panel: &str, url: &str, cx: &App) {
+    let page = panels(cx).and_then(|p| p.read(cx).page(&app_page_key(panel, url)).cloned());
+    if let Some(page) = page {
+        page.reload();
+    }
+}
+
+/// Its buttons, at the end of its bar.
+pub(crate) fn app_page_buttons(panel: &str, url: &str, cx: &App) -> Div {
+    render_page_buttons(url.to_owned(), app_page_key(panel, url), None, cx)
+}
+
+/// What a thread's url panel can be: a web page, or one of the app's own
 /// data: pages (the mock runner's stand-ins). A file or any other scheme
 /// isn't loaded in a panel, which keeps its sign-ins: it opens elsewhere.
 fn loads_in_panel(url: &str) -> bool {
@@ -1082,7 +1129,7 @@ fn page_view(
     render_page(
         panels,
         &format!("web-panel-{}", panel.id),
-        (page_key(url.clone(), pinned), PanelKind::Patch),
+        (page_key(url.clone(), pinned), PanelKind::Thread),
         url,
         main,
         window,
@@ -1119,7 +1166,7 @@ pub(crate) fn close_web_link(opened: u64, cx: &mut App) {
     }
 }
 
-/// A link opened over a pane section gets a separate view from a patch
+/// A link opened over a pane section gets a separate view from a panel
 /// at the same URL. The two can be on screen side by side.
 pub(crate) fn render_web_link(
     url: &str,
@@ -1469,7 +1516,7 @@ fn render_page_buttons(
         false,
         p,
         move |cx| {
-            // The panel's page is the patch's to say: a web page opens, anything
+            // The panel's page is the plugin's to say: a web page opens, anything
             // else goes through the gate's rules as any link does.
             if loads_in_panel(&url) && !url.starts_with("data:") {
                 crate::files::open_web(&url, cx);
@@ -1484,7 +1531,7 @@ fn render_page_buttons(
 /// `PaneHeaderButton`: a 26-point square with its symbol, grey until the
 /// pointer's on it. `busy` shows a spinner in its place while what it
 /// started is under way (a reload), and still takes a click.
-fn bar_button(
+pub(crate) fn bar_button(
     id: &'static str,
     symbol: &str,
     tip: String,
@@ -2281,6 +2328,8 @@ fn save_selections(selections: &HashMap<String, String>) {
 /// the Convex dashboard's as the embedded page.
 fn dumped_url(key: &str) -> String {
     let key = key.strip_prefix("pin:").unwrap_or(key);
+    let key =
+        (key.strip_prefix("app:").and_then(|k| k.split_once(' '))).map_or(key, |(_, url)| url);
     key.strip_prefix("convex:")
         .map_or(key.to_owned(), |_| embedded())
 }

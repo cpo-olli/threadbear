@@ -521,8 +521,8 @@ export class CodexApprovals {
       if (!boundCwd && paths.some((f) => !path.isAbsolute(f))) return 'unsure';
       return this.runsAsCode(paths, baseCwd);
     };
-    // A patch folder (any `.threadbear`) is Full access's alone to write: a
-    // trusted repo's patches load as they are (code-writes.ts).
+    // Any `.threadbear` folder is Full access's alone to write: a trusted
+    // repo's worktree setup counts as it is (code-writes.ts).
     if (!this.deps.fullAccess?.() && [...paths, ...(p.grantRoot ? [p.grantRoot] : [])].some((f) => agentPaths(baseCwd, f).some((g) => inPatchFolder(g)))) {
       this.deps.note(PATCH_FOLDER_REFUSED);
       this.deps.reply(id, { decision: 'decline' });

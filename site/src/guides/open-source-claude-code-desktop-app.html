@@ -26,15 +26,15 @@
       <p>Windows and Linux support are newer than macOS (the app doesn't update itself there yet, and on Windows a repo's hooks don't run), and a Linux machine or spare Mac also works well as an always-on second runner.</p>
 
       <h2>Your own Convex backend and full source code</h2>
-      <p>Every thread's full transcript and tool output stay on your computer. Setup creates a deployment in your own free <a href="https://convex.dev">Convex</a> account for syncing thread titles, messages and approvals to your phone and browser, so none of your work goes through a third-party server. If you prefer everything local, you can <a href="/docs/self-hosting">self-host Convex in Docker</a> or turn sync off in <code>runner.json</code>.</p>
-      <p>Because Threadbear is installed by forking the <a href="https://github.com/mikecann/threadbear">GitHub repository</a>, you own the source and can have your agent add custom TypeScript <a href="/docs/patches">patches</a> (buttons, panels and after-turn hooks) or change the app itself. Daily updates come through the Updates panel as a release a thread merges in for you.</p>
+      <p>Every thread's full transcript and tool output stay on your computer, unless you turn on Full sync or the Thread search experiment, which send them to your own Convex deployment. Setup creates a deployment in your own free <a href="https://convex.dev">Convex</a> account for syncing thread titles, messages and approvals to your phone and browser, so none of your work goes through a third-party server. If you prefer everything local, you can <a href="/docs/self-hosting">self-host Convex in Docker</a> or turn sync off in <code>runner.json</code>.</p>
+      <p>Because Threadbear is installed by forking the <a href="https://github.com/mikecann/threadbear">GitHub repository</a>, you own the source and can have your agent add its own <a href="/docs/plugins">plugins</a> (buttons, panels and checks after a turn) or change the app itself. Daily updates come through the Updates panel as a release a thread merges in for you.</p>
 
       <h2>Related guides and docs</h2>
       <ul class="guide-links">
         <li><a href="/guides/approve-claude-code-from-iphone-and-android">Approve Claude Code and Codex from your iPhone or Android phone</a></li>
         <li><a href="/guides/pool-multiple-claude-code-and-codex-accounts">Pool multiple Claude Code and Codex accounts without hitting limits</a></li>
         <li><a href="/docs/threads">Threads and the Inbox in the full docs</a></li>
-        <li><a href="/docs/patches">Patches: adding your own buttons and panels</a></li>
+        <li><a href="/docs/plugins">Plugins: adding your own buttons and panels</a></li>
       </ul>
 
       <section class="guide-cta" aria-labelledby="install-heading">

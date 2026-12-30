@@ -1,20 +1,17 @@
-// The node:fs that patch trust reads files through (Daybreak 220).
+// The node:fs that the trust code reads files through (Daybreak 220).
 //
-// A trusted project patch runs in the runner's own process (patches.ts),
-// and node:fs is one object shared by every module there, so a patch could
-// put its own readFileSync or statSync on it and hand the trust code a
-// script's old, approved bytes while the shell that runs the script opens
-// the new ones. This module copies node:fs's functions when it's first
-// imported, which is as the runner starts, before any patch is (main.ts
-// imports it first), and the trust code (script-trust.ts, patch-trust.ts,
+// node:fs is one object shared by every module in a process, so code from
+// somewhere else running in this one could put its own readFileSync or
+// statSync on it and hand the trust code a script's old, approved bytes
+// while the shell that runs the script opens the new ones. A repo's patch
+// files were such code until Threadbear stopped running them (29 Dec 2026).
+// Nothing from a repo runs in this process now, and this stays so that
+// what trust reads never rests on that alone. It copies node:fs's functions
+// when it's first imported, as the runner starts (main.ts imports it
+// first), and the trust code (script-trust.ts, patch-trust.ts,
 // module-scan.ts and their helpers) reads only through that copy. It also
 // freezes node:path and the prototypes those reads hand back methods on
-// (fs.Stats, fs.Dirent, crypto's Hash), so a patch can't change where a
-// path leads, or what `isFile()` or `digest()` answer, either.
-//
-// What's left: a trusted patch still shares the rest of JavaScript with
-// the runner (String, Array, Buffer), as a trusted patch's code is
-// trusted (docs/protocol/trust-shared.md, "What a trusted patch shares").
+// (fs.Stats, fs.Dirent, crypto's Hash). "Another module" below is such code.
 import crypto from 'node:crypto';
 import nodeFs from 'node:fs';
 import type { Dirent, Mode, OpenMode, PathLike, Stats } from 'node:fs';
@@ -52,8 +49,8 @@ const NONBLOCK = constants.O_NONBLOCK ?? 0;
 
 // The trust code's hashes, through Node's one-shot crypto.hash, captured
 // here: no Hash object, whose methods, native handle and the stream classes
-// it inherits from a patch shares and could swap (Codex's and Gemini's
-// reviews). `parts` are hashed one after another, as update() calls were.
+// it inherits from another module shares and could swap (Codex's and
+// Gemini's reviews). `parts` are hashed one after another, as update() calls were.
 const oneShotHash = crypto.hash;
 const bufferFrom = Buffer.from;
 export function digestOf(algorithm: 'sha256' | 'sha1', ...parts: (string | Uint8Array)[]): string {
@@ -127,8 +124,8 @@ function openNoWait(w: FifoWatch, p: PathLike, mode?: Mode, flags: number = cons
 }
 
 // A whole file from an open descriptor. Not node:fs's readFileSync, which
-// opens, reads and closes through node:fs's own exports, so a patch's
-// openSync or readSync there would be what it read with.
+// opens, reads and closes through node:fs's own exports, so another
+// module's openSync or readSync there would be what it read with.
 function readAll(fd: number): Buffer {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -137,7 +134,7 @@ function readAll(fd: number): Buffer {
     const n = nativeReadSync(fd, buf, 0, buf.length, null);
     if (n === 0) break;
     // A short read is copied out with Buffer's own copy, captured: not
-    // subarray, which a patch could put its own on Buffer for (the
+    // subarray, which another module could put its own on Buffer for (the
     // verify-fix scan of Daybreak 220).
     let chunk = buf;
     if (n < buf.length) {
@@ -217,7 +214,7 @@ copy.readdirSync = function readdirSync(dir: PathLike, options?: unknown) {
   if (!withTypes) return nativeReaddirSync(dir, options as never);
   const recursive = (options as { recursive?: boolean }).recursive === true;
   // Node's own only while node:fs's lstatSync is still Node's, so that no
-  // code of a patch's runs in the middle of a check (Codex's fourth review).
+  // code of another module's runs in the middle of a check (Codex's fourth review).
   const d = getOwnDescriptor(nodeFs, 'lstatSync');
   if (d && 'value' in d && d.value === nativeLstatSync) {
     const got = nativeReaddirSync(dir, options as never) as unknown[];

@@ -1,5 +1,5 @@
-// A worktree per thread (docs/thread-worktrees.md): a repo whose patch has
-// `worktree` gives each new thread a git worktree and branch of its own,
+// A worktree per thread (docs/thread-worktrees.md): a repo with a
+// `.threadbear/worktree.json` gives each new thread a git worktree and branch of its own,
 // made from main, and `tb land` puts the branch on main once its check
 // passes. This file is the git side: making one, landing one and cleaning
 // one up. The runner (runner.ts) decides when, and says what happened in
@@ -9,12 +9,12 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-// The checks a teardown runs on (worktreeFolderNow) read through patch
-// trust's own node:fs, which a patch can't change (trusted-fs.ts).
+// The checks a teardown runs on (worktreeFolderNow) read through trust's
+// own node:fs (trusted-fs.ts).
 import tfs, { digestOf } from './trusted-fs.ts';
 import os from 'node:os';
 import path from 'node:path';
-import { realPath } from './platform.ts';
+import { pathNamedIn, realPath } from './platform.ts';
 import { plainShell } from './system-tools.ts';
 import type { WorktreePatch } from './patches.ts';
 import { inBackground } from './background.ts';
@@ -60,17 +60,18 @@ export type WorktreeRecord = {
   // turn-end hooks, so a runner stopping or crashing can come first. The next
   // runner does it (settleLostCleanups).
   cleanupOwed?: boolean;
-  // The patch's worktree.keep: the folder is set aside for another thread
+  // worktree.json's keep: the folder is set aside for another thread
   // when this one's done with it, rather than removed (see "spares").
   keep?: string[];
   // Set aside as a spare (with removedAt): the folder is still there, but
   // it's another thread's now, or will be.
   spare?: boolean;
-  // The patch that asked for the worktree, relative to `path`: its copy
+  // The worktree.json that asked for the worktree, relative to `path`: its copy
   // there is where the teardown is read from. Absent in records from before
-  // 9 Nov, which look for it from the thread's folder.
+  // 9 Nov, which look for it from the thread's folder. An older record can
+  // name a patch file, which nothing runs now.
   patchFile?: string;
-  // When the patch's teardown last ran (it runs as the cleanup starts). Each
+  // When its teardown last ran (it runs as the cleanup starts). Each
   // archive clears it, so it runs once per archive: a delete or the next
   // runner picking the cleanup up again doesn't run it twice. The thread's
   // next turn in the worktree clears it too, saying the teardown ran.
@@ -236,7 +237,7 @@ export function sameSubfolder(cwd: string, from: string, to: string): string {
 
 // --------------------------------------------------------------- making
 
-// `patchFile`: the worktree's own copy of the patch that asked for it.
+// `patchFile`: the worktree's own copy of the worktree.json that asked for it.
 // `asGit`: when its `.threadbear` was seen as git checked it out, and what
 // it held then (asGitFrom).
 export type MadeWorktree = { ok: true; worktree: WorktreeRecord; cwd: string; patchFile: string; asGit?: AsGit; asGitDirs?: { dir: string; asGit?: AsGit }[] } | { ok: false; reason: string };
@@ -244,7 +245,7 @@ export type MadeWorktree = { ok: true; worktree: WorktreeRecord; cwd: string; pa
 // Makes the thread's worktree from main in the main checkout. A leftover
 // branch of the thread's name is a reason, never overwritten.
 //
-// Without the patch's `keep`: `git worktree add -b thread/<id8>
+// Without a `keep`: `git worktree add -b thread/<id8>
 // <parent>/<repo>-threads/<id8> main`, and a leftover folder of that name
 // is a reason too.
 //
@@ -284,7 +285,7 @@ export function makeWorktree(opts: MakeWorktreeOptions): Promise<MadeWorktree> {
 // Every `.threadbear` folder in the new worktree (both tracked in `base` —
 // including nested ones like `app/.threadbear` — and any on disk along the
 // thread's folder chain from `cwd` to `where`), so Worktrees F1 gates all of
-// them, not just the folder that supplied the worktree patch.
+// them, not just the folder whose worktree.json it came from.
 async function worktreePatchDirs(where: string, cwd: string, primary: string, base: string): Promise<string[]> {
   const root = path.resolve(where);
   const realRoot = realpath(root);
@@ -327,8 +328,8 @@ async function worktreePatchDirs(where: string, cwd: string, primary: string, ba
 
 let making: Promise<void> = Promise.resolve();
 
-// What git just wrote in a worktree's patch folder (a new slot's checkout,
-// or a spare's reset to a main whose patch folder has changed) falls after
+// What git just wrote in a worktree's .threadbear (a new slot's checkout,
+// or a spare's reset to a main whose .threadbear has changed) falls after
 // the moment asGitFrom takes, as that's dated EXPOSURE_SLACK_MS back. With
 // another thread's window open around those writes, they held the folder at
 // once, and the thread it was made for started without its setup
@@ -551,7 +552,7 @@ async function verifiedFiles(where: string, commit: string, parts: string[]): Pr
 
 async function makeWorktreeNow(opts: MakeWorktreeOptions): Promise<MadeWorktree> {
   const top = await gitOut(opts.patch.folder, ['rev-parse', '--show-toplevel']);
-  if (!top) return { ok: false, reason: `the ${opts.patch.patch} patch asks for one, but ${opts.patch.folder} isn't in a git repo` };
+  if (!top) return { ok: false, reason: `its .threadbear/worktree.json asks for one, but ${opts.patch.folder} isn't in a git repo` };
   const mainCheckout = await mainCheckoutOf(top);
   if (!mainCheckout) return { ok: false, reason: `no checkout of ${path.basename(top)} has ${MAIN} checked out` };
   const repo = path.basename(mainCheckout);
@@ -640,7 +641,7 @@ function lexists(p: string): boolean {
 
 // ---------------------------------------------------------------- spares
 //
-// A repo whose patch has worktree.keep (its build caches, like
+// A repo whose worktree.json has keep (its build caches, like
 // "app/.build") gets its worktrees reused: SwiftPM's cache only works in
 // the folder it was built in, so every new worktree was a cold build of
 // several minutes. When a thread is archived with everything landed, its
@@ -731,7 +732,7 @@ export type LandTarget = {
   path: string; // the worktree's root
   branch: string;
   mainCheckout: string;
-  check?: string; // the patch's worktree.check
+  check?: string; // worktree.json's check
 };
 
 export type LandOptions = {
@@ -740,7 +741,7 @@ export type LandOptions = {
   err?: (line: string) => void;
   // How the check runs; tests pass a plain shell.
   shell?: string[];
-  // The CLI reads the patch after rebasing, including changes to the
+  // The CLI reads worktree.json after rebasing, including changes to the
   // required check made by a landing it just waited for.
   readCheck?: () => Promise<string | undefined>;
   // Why these files (what the landing changes, from the worktree's root)
@@ -763,7 +764,7 @@ export type LandOptions = {
   // (formatChanges' id for exactly those). The Land chip never passes it.
   allowFormat?: string;
   // Where readCheck looks from, relative to the worktree's root (a
-  // subfolder's patch can ask for its own check). Only landings that look
+  // subfolder's worktree.json can ask for its own check). Only landings that look
   // from the same place are checked together, so the check read on the
   // stack is the one each of them asks for.
   checkFrom?: string;
@@ -912,7 +913,7 @@ export async function preflightLand(t: LandTarget, opts: Pick<LandOptions, 'out'
   if (patchFiles === undefined) return fail(`Couldn't read changed files in ${t.path}, so nothing landed.`);
   if (patchFiles.length) {
     return fail(
-      `This branch changes .threadbear/ patch files (${patchFiles.slice(0, 5).join(', ')}${patchFiles.length > 5 ? ` (+${patchFiles.length - 5} more)` : ''}), which cannot be landed via an approval card below Full access.`,
+      `This branch changes files in .threadbear/ (${patchFiles.slice(0, 5).join(', ')}${patchFiles.length > 5 ? ` (+${patchFiles.length - 5} more)` : ''}), which cannot be landed via an approval card below Full access.`,
       'Review those changes and click Land in Threadbear or switch this thread to Full access.',
     );
   }
@@ -974,7 +975,7 @@ async function verifyPinnedAllowed(t: LandTarget, expected: string, err: (line: 
     return false;
   }
   if (patchFiles.length) {
-    err(`Approved landing refused: ${expected.slice(0, 9)} changes .threadbear/ patch files (${patchFiles.slice(0, 5).join(', ')}). Click Land in Threadbear or use Full access.`);
+    err(`Approved landing refused: ${expected.slice(0, 9)} changes files in .threadbear/ (${patchFiles.slice(0, 5).join(', ')}). Click Land in Threadbear or use Full access.`);
     return false;
   }
   return true;
@@ -1299,7 +1300,7 @@ async function landPinned(
     const changes = await changedFiles(runDir, main, checked).catch(unread);
     if (!changes) return fail(`Couldn't work out what landing ${expected.slice(0, 9)} would change, so nothing landed.`);
     if (changes.some(inPatchFolder)) {
-      return fail(`The prepared commit touches .threadbear/ patch files, so nothing landed.`);
+      return fail(`The prepared commit touches files in .threadbear/, so nothing landed.`);
     }
     const unshown = changes.filter((f) => !shown.files.includes(f) && !shown.crosses.some((c) => formatsFile(c.entry, f)));
     if (unshown.length) {
@@ -1310,7 +1311,7 @@ async function landPinned(
     try {
       check = opts.readCheck ? await opts.readCheck() : t.check;
     } catch (e) {
-      return fail(`Couldn't read the repo's patches for its check: ${(e as Error).message}`);
+      return fail(`Couldn't read the repo's check: ${(e as Error).message}`);
     }
     const [checkedTree, mainTree] = check
       ? await Promise.all([gitOut(runDir, ['rev-parse', `${checked}^{tree}`]), gitOut(runDir, ['rev-parse', `${main}^{tree}`])])
@@ -1648,7 +1649,7 @@ export async function land(t: LandTarget, opts: LandOptions = {}): Promise<numbe
     try {
       check = opts.readCheck ? await opts.readCheck() : t.check;
     } catch (e) {
-      err(`Couldn't read the repo's patches for its check: ${(e as Error).message}`);
+      err(`Couldn't read the repo's check: ${(e as Error).message}`);
       return 1;
     }
     // Asking for a check host, or for none, is a second look elsewhere.
@@ -3617,7 +3618,7 @@ async function landLocked(
     try {
       check = opts.readCheck ? await opts.readCheck() : t.check;
     } catch (e) {
-      return fail(`Couldn't read the repo's patches for its check: ${(e as Error).message}`);
+      return fail(`Couldn't read the repo's check: ${(e as Error).message}`);
     }
     // One that changes what format commands main runs (its --allow-format
     // covers only its own change) is checked and landed by itself, so no
@@ -3675,11 +3676,11 @@ async function landLocked(
     const committedMeanwhile = `Commits were made in ${t.path} while it was being checked, so nothing landed; they're on ${t.branch} now. Wait for tb land to finish before committing there, and run tb land again to land them.`;
 
     try {
-      // The stack has the others' patches too, so read it again there.
+      // The stack has the others' worktree.json too, so read it again there.
       if (group.length) check = opts.readCheck ? await opts.readCheck() : t.check;
     } catch (e) {
       await back();
-      return fail(`Couldn't read the repo's patches for its check: ${(e as Error).message}`);
+      return fail(`Couldn't read the repo's check: ${(e as Error).message}`);
     }
     // Nothing to check when this landing changes no file from main (a
     // commit with only a trailer, say): a check of main's own tree finds
@@ -4324,7 +4325,7 @@ async function pushMain(a: {
     // THREADBEAR_CHECK_HOST: here only with none in runner.json either.
     const onThisMac = a.checkHere && !(a.home && checkHostSet({}, peekRunnerJson(a.home)));
     // From the root, as a landing's own check runs (checkFrom is only where
-    // the patch was read from).
+    // worktree.json was read from).
     const r = await runCheck(a.check, dir, a.shell, { THREADBEAR_CHECK_GROUP: '1' }, checkLimitMs(onThisMac), landLimits.checkWallMaxMs);
     // A check that changed files or moved HEAD didn't check `fold` itself,
     // as for a landing (Codex, 17 Nov).
@@ -4820,8 +4821,9 @@ export function worktreeFolderNow(w: WorktreeRecord, head = `ref: refs/heads/${w
   const real = realpath(w.path);
   const dotGit = readPlainFile(path.join(real, '.git'), 8192);
   const named = dotGit?.split('\n').find((l) => l.startsWith('gitdir:'))?.slice('gitdir:'.length).trim();
-  if (!named) return undefined;
-  const now = readPlainFile(path.join(path.resolve(real, named), 'HEAD'), 8192);
+  const gitDir = named && pathNamedIn(real, named);
+  if (!gitDir) return undefined;
+  const now = readPlainFile(path.join(gitDir, 'HEAD'), 8192);
   return now?.trim() === head ? real : undefined;
 }
 
@@ -4843,18 +4845,23 @@ export async function stillCheckedOut(w: WorktreeRecord): Promise<boolean> {
 // tb land rebases and batches, and a thread can cherry-pick or squash
 // another's commit. `merge-tree` alone misses a rebased branch once main
 // later edits the same lines (28 Nov 2026: 7 of 12 stayed for that).
-export async function landedOnMain(mainCheckout: string, branch: string): Promise<boolean> {
-  if ((await git(mainCheckout, ['merge-base', '--is-ancestor', branch, MAIN])).ok) return true;
-  const merges = await git(mainCheckout, ['rev-list', '--merges', '--count', `${MAIN}..${branch}`]);
-  if (merges.ok && merges.stdout.trim() === '0') {
-    const cherry = await git(mainCheckout, ['cherry', MAIN, branch]);
-    const lines = cherry.ok ? cherry.stdout.split('\n').filter(Boolean) : [];
-    if (lines.length > 0 && lines.every((l) => l.startsWith('- '))) return true;
-  }
-  const merged = await git(mainCheckout, ['merge-tree', '--write-tree', MAIN, branch]);
+// `main`: another branch than main, for cloud-copies.ts.
+export async function landedOnMain(mainCheckout: string, branch: string, main = MAIN): Promise<boolean> {
+  if (await commitsLanded(mainCheckout, branch, main)) return true;
+  const merged = await git(mainCheckout, ['merge-tree', '--write-tree', main, branch]);
   if (!merged.ok) return false; // a conflict, or git couldn't tell
-  const main = await gitOut(mainCheckout, ['rev-parse', `${MAIN}^{tree}`]);
-  return Boolean(main) && merged.stdout.split('\n')[0].trim() === main;
+  const tree = await gitOut(mainCheckout, ['rev-parse', `${main}^{tree}`]);
+  return Boolean(tree) && merged.stdout.split('\n')[0].trim() === tree;
+}
+
+/** Each commit of `branch` is on `main` as it is, or as one with the same changes. */
+async function commitsLanded(mainCheckout: string, branch: string, main: string): Promise<boolean> {
+  if ((await git(mainCheckout, ['merge-base', '--is-ancestor', branch, main])).ok) return true;
+  const merges = await git(mainCheckout, ['rev-list', '--merges', '--count', `${main}..${branch}`]);
+  if (!merges.ok || merges.stdout.trim() !== '0') return false;
+  const cherry = await git(mainCheckout, ['cherry', main, branch]);
+  const lines = cherry.ok ? cherry.stdout.split('\n').filter(Boolean) : [];
+  return lines.length > 0 && lines.every((l) => l.startsWith('- '));
 }
 
 // When its thread is archived or deleted: a worktree whose branch is all
@@ -5014,8 +5021,8 @@ export async function cleanUpWorktree(w: WorktreeRecord, stillOurs: () => boolea
 }
 
 // When a worktree has to stay after its thread is archived or deleted (work
-// that isn't on main, uncommitted changes), its build caches (the patch's
-// `keep`) go. Nothing else can use them: no other thread takes the folder
+// that isn't on main, uncommitted changes), its build caches
+// (worktree.json's `keep`) go. Nothing else can use them: no other thread takes the folder
 // until its branch is landed or dropped, and only a spare's caches are
 // reused. On 13 Nov 2026 such slots held 39 GB of app builds on Mike's Mac,
 // and he asked for them to go once no thread can use them. A thread brought

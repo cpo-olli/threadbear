@@ -448,7 +448,7 @@ impl Threadbear {
         let room = self.tasks.drawer_room.get();
         let narrow = room != Room::Wide;
 
-        let band = self.render_turn_band(&task, standing, narrow, cx);
+        let band = self.render_turn_band(&task, standing, room, cx);
         let librarian = self.render_librarian_box(&task, window, cx);
         let title = self.render_drawer_title(&task, cx);
         let resolution = self.render_drawer_resolution(&task, window, cx);

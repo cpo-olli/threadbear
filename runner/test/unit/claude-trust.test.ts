@@ -167,7 +167,7 @@ test("while untrusted, settings Claude ignores from a repo don't come back as fl
   assert.deepEqual(claudeSettingsWithoutCommands(dir), {});
 });
 
-test('trust is per folder in the patch trust file, a worktree counts as its main checkout, and a pull asks again', () => {
+test('trust is per folder in the Threadbear file, a worktree counts as its main checkout, and a pull asks again', () => {
   const root = tmpDir();
   const main = path.join(root, 'app');
   fs.mkdirSync(main);
@@ -591,7 +591,7 @@ test('runner: an Ask thread holds back a repo that only allows tools, shows what
   assert.equal(h.adapter.last.opts.untrustedProjectSettings, undefined);
 });
 
-test("runner: settings that can't be checked say why in Patches, with nothing to trust", async () => {
+test("runner: settings that can't be checked say why in Setup and hooks, with nothing to trust", async () => {
   const root = tmpDir();
   const project = path.join(root, 'cloned');
   settingsIn(project, { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'npx some-tool' }] }] } });
@@ -1685,7 +1685,7 @@ test('a non-git container folder with nested repos or many folders skips project
   assert.equal(claudeCommands(wtHolder, root)?.silent, true);
 
   // Runner starts Claude without project settings, emits no thread note, and
-  // shows no error card in Patches.
+  // shows no error card in Setup and hooks.
   const home = tmpDir();
   const h = makeHarness(home, {}, { panelsRoot: root, patchTrust: new PatchTrust({ file: path.join(home, 'patch-trust.json'), claudeHome: root }) });
   const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: misc });

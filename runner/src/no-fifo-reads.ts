@@ -1,5 +1,5 @@
-// Runs a synchronous look at a folder (claude-trust.ts claudeCommands,
-// unhashed-scan.ts) so that no read in it can wait on a FIFO or socket.
+// Runs a synchronous look at a folder (claude-trust.ts claudeCommands) so
+// that no read in it can wait on a FIFO or socket.
 // Read whole, a FIFO with no writer holds the thread in the OS for good:
 // past any time limit, and past the runner's exit, as node joins its
 // worker threads (Codex's reviews, 19 Nov). The trust code reads with
@@ -19,7 +19,7 @@ import { guardedOpenSync, guardedReadFileSync, watchFifos, type FifoWatch } from
 
 // The trust code reads through trusted-fs.ts's copy of node:fs (Daybreak
 // 220), which watches while this runs; node:fs itself is guarded too, for
-// what reads through it (unhashed-scan.ts).
+// anything a look calls that reads through it.
 export function noFifoReads<T>(fn: () => T): T {
   const readFileSync = fs.readFileSync;
   const openSync = fs.openSync;

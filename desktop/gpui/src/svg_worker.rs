@@ -1,4 +1,4 @@
-// A picture's SVG (a repo's project icon, a patch's panel, anything a
+// A picture's SVG (a repo's project icon, a plugin's picture, anything a
 // thread can put in front of the app) is drawn in a process of its own: this
 // app's own binary started again with `ARG`, which reads the SVG on stdin,
 // draws it with an allocator that refuses more than the picture budget set

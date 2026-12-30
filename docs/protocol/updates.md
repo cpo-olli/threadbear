@@ -826,7 +826,8 @@ sets each `BackgroundTask`'s `state`:
   should have been repeated by now is over, as some scripts say nothing
   when their turn comes. `since` is when it joined the line.
 - `working`: it has written output or used the CPU. `since` is when it
-  started, or got its turn.
+  started, got its turn, or was last seen waiting for Mike in BrowserBear.
+  While it waits for him it has no state, whatever it wrote before.
 - `quiet`: 30 minutes of neither, where the runner could have seen
   either. `since` is when it was last seen doing something. Never said
   of output that goes through a pipe, which can be held back, a landing,

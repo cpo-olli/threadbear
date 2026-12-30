@@ -37,7 +37,10 @@ shot() {
   [[ "${1:-}" == --unpaired ]] && { args=(); shift; }
   xcrun simctl launch --terminate-running-process "$SIM" com.mikecann.threadbear "${args[@]}" "$@" >/dev/null
   sleep 3
-  xcrun simctl io "$SIM" screenshot "$OUT/$name.png" >/dev/null 2>&1
+  # A Duo has two screens, so one has to be named: the outer, as it starts folded.
+  local screen=()
+  [[ "${SIM_DEVICE:-}" == "iPhone Duo" ]] && screen=(--display=1)
+  xcrun simctl io "$SIM" screenshot "${screen[@]}" "$OUT/$name.png" >/dev/null 2>&1
   echo "$OUT/$name.png"
 }
 shot inbox

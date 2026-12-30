@@ -3089,6 +3089,47 @@ pub struct Card {
     pub sections: Vec<CardSection>,
 }
 
+/// Which card has Add a Claude account at its foot. Only one does, however
+/// many pools there are with Claude logins in them: the `claude` one, else the
+/// first with nothing but Claude's, else the first with any. With none
+/// anywhere it's a card of its own, called `title`, added to the end.
+pub fn add_account_card(cards: &mut Vec<Card>, title: &str) -> String {
+    let providers = |c: &Card| {
+        let all = c.sections.iter().flat_map(|s| &s.logins);
+        let claude = all.clone().filter(|l| l.provider == "claude").count();
+        (claude, all.count())
+    };
+    let has_any = |c: &&Card| providers(c).0 > 0;
+    let only_claude = |c: &&Card| providers(c).0 == providers(c).1;
+    let place = cards
+        .iter()
+        .filter(has_any)
+        .find(|c| c.id == "claude")
+        .or_else(|| cards.iter().filter(has_any).find(only_claude))
+        .or_else(|| cards.iter().find(has_any))
+        .map(|c| c.id.clone());
+    place.unwrap_or_else(|| {
+        let id = "threadbear.add-claude".to_owned();
+        cards.push(Card {
+            id: id.clone(),
+            title: title.to_owned(),
+            symbol: "sparkle".to_owned(),
+            today: None,
+            sections: Vec::new(),
+        });
+        id
+    })
+}
+
+/// Add a Claude account's tooltip: where threads find the new login.
+pub fn add_account_tip(own_pools: bool) -> &'static str {
+    if own_pools {
+        "Sign in to another Claude account in Terminal, for a year. Then add it to a pool in Settings > Pools"
+    } else {
+        "Sign in to another Claude account in Terminal, for a year. Threads move to it when one runs low"
+    }
+}
+
 fn spent_today<Tz: TimeZone>(
     stats: Option<&Stats>,
     ids: &[&str],
@@ -4602,6 +4643,53 @@ mod tests {
     }
 
     // ---- Ported from the Swift app's UsageGroupsTests and AccountUsageTests ----
+
+    #[test]
+    fn one_card_offers_another_claude_account() {
+        let accounts = [
+            login("c1", "claude", Some(90.), 80., false, None),
+            login("c2", "claude", Some(90.), 80., false, None),
+            login("x1", "codex", None, 70., false, None),
+        ];
+        let offered = |pools: &[Pool], accounts: &[Account]| {
+            let mut cards = cards(pools, accounts, None, true, 0, &chrono::Utc);
+            let before = cards.len();
+            let id = add_account_card(&mut cards, "Claude");
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            (card.title.clone(), cards.len() - before)
+        };
+        let codex = pool("codex", "Codex", &["x1"]);
+        let mixed = pool("mixed", "Mixed", &["x1", "c1"]);
+        let mine = pool("mine", "Mine", &["c1"]);
+        let claude = pool("claude", "Main", &["x1", "c2"]);
+        let on = |title: &str| (title.to_owned(), 0);
+        assert_eq!(
+            offered(&[mixed.clone(), mine.clone(), claude], &accounts),
+            on("Main"),
+            "the claude pool, wherever it is and whatever it's called"
+        );
+        assert_eq!(
+            offered(&[codex.clone(), mixed.clone(), mine], &accounts),
+            on("Mine"),
+            "several: the first with only Claude's"
+        );
+        assert_eq!(
+            offered(&[codex.clone(), mixed.clone()], &accounts),
+            on("Not in a pool"),
+            "one in no pool: where the new login goes too"
+        );
+        let pooled = [accounts[0].clone(), accounts[2].clone()];
+        assert_eq!(offered(&[codex.clone(), mixed], &pooled), on("Mixed"));
+        assert_eq!(
+            offered(&[pool("claude", "Claude", &["x1"])], &accounts),
+            on("Not in a pool"),
+            "a pool called claude with none of Claude's in it"
+        );
+        assert_eq!(offered(&[], &accounts), on("Claude"), "no pools");
+        let own_card = ("Claude".to_owned(), 1);
+        assert_eq!(offered(&[codex], &accounts[2..]), own_card, "no Claude");
+        assert_eq!(offered(&[], &[]), own_card, "no logins at all");
+    }
 
     #[test]
     fn groups_by_pool_then_provider_in_the_pools_order() {

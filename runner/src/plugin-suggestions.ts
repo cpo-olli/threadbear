@@ -1,16 +1,13 @@
 // The plugins a repo suggests: `.threadbear/plugins.json` at the top of its
-// main checkout, and your own: the same file in your home folder, where each
-// says which project it's for (docs/protocol/plugins.md, "Requests"). Only
-// ever read as data; looking at one loads its manifest and nothing more.
+// main checkout, and your own: the same file in your home folder
+// (docs/protocol/plugins.md, "Requests"). Only ever read as data; looking at one loads its manifest and nothing more.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expandHome } from './config.ts';
 import { realpath, repoTop } from './module-scan.ts';
 import { worktreeOf } from './patch-trust.ts';
-import { isInside } from './patches.ts';
 import { isLocalPath } from './platform.ts';
-import { mainProject } from './plugin-projects.ts';
 import { shownLine } from './plugin-ui.ts';
 
 const MAX_BYTES = 64 * 1024;
@@ -20,11 +17,11 @@ const MAX_IN_ALL = 40;
 const MAX_PROJECTS = 50;
 
 /**
- * `repo` is where it's offered: the repo that suggests it, or for your `own`
- * the project it's for. Your own can be for several (`projects`, `repo` the
- * first of them) or for every one (`everywhere`, `repo` your home folder).
+ * `repo` is the one that suggests it, or your home folder for your `own`. `for`:
+ * the projects your own line says it's about, which decides nothing but keeps
+ * what's said of a private one from the small model (plugin-finder.ts).
  */
-export type Suggestion = { repo: string; repoName: string; path: string; dir: string; why?: string; own?: true; projects?: string[]; everywhere?: true };
+export type Suggestion = { repo: string; repoName: string; path: string; dir: string; why?: string; own?: true; for?: string[] };
 
 /** Your own, then each one once for the repos the folders are in. A file that can't be used suggests nothing. */
 export function readSuggestions(folders: string[], home: string = os.homedir()): Suggestion[] {
@@ -49,30 +46,14 @@ function ownIn(home: string): Suggestion[] {
   const out: Suggestion[] = [];
   for (const { for: at, ...e } of entriesIn(home)) {
     if (out.some((o) => o.dir === e.dir)) continue;
-    if (at === '*') {
-      out.push({ repo: home, repoName: 'every project', ...e, own: true, everywhere: true });
-      continue;
-    }
-    const named = (Array.isArray(at) ? (at as unknown[]).slice(0, MAX_PROJECTS) : [at]).flatMap((x) => {
-      const repo = typeof x === 'string' ? projectAt(expandHome(x.trim(), home)) : undefined;
-      // A folder your home folder is in has every project of yours in it, so it isn't one. Nor is a whole drive.
-      return !repo || isInside(home, repo) || path.dirname(repo) === repo ? [] : [repo];
+    const about = (Array.isArray(at) ? (at as unknown[]).slice(0, MAX_PROJECTS) : [at]).flatMap((x) => {
+      const folder = typeof x === 'string' ? expandHome(x.trim(), home) : '';
+      // Resolved, as on Windows a path like /w/b has no drive yet.
+      return path.isAbsolute(folder) && isLocalPath(folder) ? [path.resolve(folder)] : [];
     });
-    const projects = [...new Set(named)];
-    const repo = projects[0];
-    if (repo === undefined) continue;
-    out.push({ repo, repoName: path.basename(repo), ...e, own: true, ...(projects.length > 1 ? { projects } : {}) });
+    out.push({ repo: home, repoName: path.basename(home), ...e, own: true, ...(about.length ? { for: about } : {}) });
   }
   return out;
-}
-
-// As it'll be when it's agreed to, or nothing: a folder in a worktree is its
-// main checkout's, which might not have it, or have a link out in its place.
-// Nothing too for one that isn't on this computer, as several can share the file.
-function projectAt(folder: string): string | undefined {
-  if (!path.isAbsolute(folder) || !isLocalPath(folder) || !isFolder(folder)) return undefined;
-  const at = mainProject(trueName(folder));
-  return isFolder(at) && trueName(at) === at && mainProject(at) === at ? at : undefined;
 }
 
 function isFolder(p: string): boolean {

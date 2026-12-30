@@ -153,7 +153,7 @@ export function saidLines(s: Searched, now: number): string[] {
   if (unknown.length) lines.push(`Not known what may be missing: ${all(unknown, (c) => c.name)}.`);
   if (!s.hits.length) for (const c of on.filter((x) => x.lost)) lines.push(`${c.lost} event${c.lost === 1 ? ' is' : 's are'} only in part in ${c.name}'s index.`);
   const off = s.computers.filter((c) => c.off);
-  if (off.length) lines.push(`Not searched, as thread search is off or not allowed there: ${all(off, (c) => c.name)}.`);
+  if (off.length) lines.push(`Not searched, as thread search is off there, or its threads aren't sent: ${all(off, (c) => c.name)}.`);
   if (s.others) lines.push('Not every computer was searched, as there are too many: name some with `runners`.');
   if (s.unsure) lines.push(`${s.unsure} more that may match couldn't be checked${s.capped === 'time' ? ' in time' : s.capped ? ', as one search reads only so much text' : ''}.`);
   if (s.more) lines.push('There may be more: use more words, or dates.');
@@ -215,7 +215,7 @@ export function saidShort(s: Searched, now: number): { lines: string[]; whole: b
   if (whole.length) lines.push(`Searched: ${whole.map((c) => `${name(c)}${c.to === undefined ? '' : ` to ${stamp(c.to, now)}`}${but(c)}`).join(', ')}.`);
   const good = lines.length;
   const off = s.computers.filter((c) => c.off);
-  if (off.length) lines.push(`Not searched, as thread search is off or not allowed there: ${names(off)}.`);
+  if (off.length) lines.push(`Not searched, as thread search is off there, or its threads aren't sent: ${names(off)}.`);
   const why = s.capped === 'time' ? 'it ran out of time' : 'as far as one search reads';
   if (none.some((c) => !unread(c))) lines.push(`Not searched: ${names(none.filter((c) => !unread(c)))} (${why}). Ask with narrower dates.`);
   if (cut.some((c) => !unread(c))) lines.push(`Searched only back to ${cut.filter((c) => !unread(c)).map((c) => `${dayOf(c.from!)} on ${name(c)}`).join(', ')} (${why}). Ask with until for older.`);

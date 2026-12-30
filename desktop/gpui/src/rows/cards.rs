@@ -1467,12 +1467,7 @@ impl ThreadPane {
         if let Some(input) = self.rows.secrets.get(approval_id) {
             return input.clone();
         }
-        let hint = placeholder.unwrap_or("Paste the secret").to_owned();
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(hint);
-            state.set_masked(true, window, cx);
-            state
-        });
+        let input = masked_field(placeholder.unwrap_or("Paste the secret"), window, cx);
         // A secret pasted and not yet saved: an update's restart waits for it.
         crate::unsent::watch_in(
             &input,
@@ -2095,10 +2090,20 @@ fn radio_or_check(_symbol: &str, color: Hsla, multi: bool, picked: bool) -> impl
     }
 }
 
+/// A field for a secret: dots, whatever's pasted.
+pub(crate) fn masked_field(hint: &str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    let hint = hint.to_owned();
+    cx.new(|cx| {
+        let mut state = InputState::new(window, cx).placeholder(hint);
+        state.set_masked(true, window, cx);
+        state
+    })
+}
+
 /// The boxed single-line field a question's "Something else" and a secret
 /// are typed in: a plain field in a rounded box, the outline taking the
 /// accent colour while it's being typed in (`updateOtherBox`).
-fn input_box(
+pub(crate) fn input_box(
     ix: usize,
     kind: &'static str,
     input: &Entity<InputState>,

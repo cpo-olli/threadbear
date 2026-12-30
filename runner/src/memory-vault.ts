@@ -33,6 +33,7 @@ import { startedFromOutside } from './from-outside.ts';
 import { atomicWriteFileSync, isDirectory } from './fsutil.ts';
 import type { Logger } from './log.ts';
 import { folderOf, homeSlug, MAX_MEMORY_FILE } from './memory-sync.ts';
+import { pathNamedIn } from './platform.ts';
 import { ErrorCode, RpcError } from './protocol.ts';
 import { untrustedGitRunSync } from './safe-git.ts';
 
@@ -449,11 +450,13 @@ export function mainCheckoutPath(dir: string): string {
       if (!st.isFile()) return dir;
       const m = /^gitdir:[ \t]*(.+?)[ \t\r]*$/m.exec(readPlainFile(dotGit, 4096) ?? '');
       if (!m) return dir;
-      const gitdir = path.resolve(cur, m[1]);
+      const gitdir = pathNamedIn(cur, m[1]);
+      if (!gitdir) return dir;
       const commonGit = path.dirname(path.dirname(gitdir));
       if (path.basename(path.dirname(gitdir)) !== 'worktrees' || path.basename(commonGit) !== '.git') return dir;
       const back = readPlainFile(path.join(gitdir, 'gitdir'), 4096)?.trim();
-      if (!back || !samePath(realOr(path.resolve(gitdir, back)), realOr(dotGit))) return dir;
+      const from = back && pathNamedIn(gitdir, back);
+      if (!from || !samePath(realOr(from), realOr(dotGit))) return dir;
       return path.join(realOr(path.dirname(commonGit)), path.relative(cur, dir));
     }
     const up = path.dirname(cur);

@@ -4,7 +4,7 @@
 // main-installs.ts can ask from a checkout whose node_modules is stale.
 import fs from 'node:fs';
 import path from 'node:path';
-import { realPathSync } from './platform.ts';
+import { pathNamedIn, realPathSync } from './platform.ts';
 
 export const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -43,11 +43,13 @@ export function resolveCommonGitDir(checkout: string): string | undefined {
     if (st.isFile()) {
       const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'));
       if (!m) return undefined;
-      const gitDir = path.resolve(checkout, m[1].trim());
+      const gitDir = pathNamedIn(checkout, m[1].trim());
+      if (!gitDir) return undefined;
       const commonFile = path.join(gitDir, 'commondir');
       if (fs.existsSync(commonFile)) {
         const rel = fs.readFileSync(commonFile, 'utf8').trim();
-        if (rel) return canonical(path.resolve(gitDir, rel));
+        const common = rel ? pathNamedIn(gitDir, rel) : gitDir;
+        return common && canonical(common);
       }
       return canonical(gitDir);
     }

@@ -46,7 +46,7 @@ test('a heading match comes before a mention in the text, and every word has to 
 });
 
 test('the real guide finds what Wayne asked about', () => {
-  for (const [query, path] of [['patches', '/docs/patches'], ['schedule', '/docs/schedules'], ['projects', '/docs/projects']]) {
+  for (const [query, path] of [['plugins', '/docs/plugins'], ['schedule', '/docs/schedules'], ['projects', '/docs/projects']]) {
     const top = search(entries, query).slice(0, 3).map((r: any) => r.entry.path);
     assert.ok(top.includes(path), `${query}: ${top.join(', ')}`);
   }

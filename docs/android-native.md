@@ -68,6 +68,7 @@ what the iPhone has.
 | NewestFollower.swift, ReadingPlace.swift, RowPlaces.swift | `ThreadScroll.kt`, moved by the app's `TranscriptList.kt` | 29 Dec |
 | NotifyMode, AppModel's runner order and offline line | `Settings.kt` | 5 |
 | AppModel's StartingThread (new threads on their way) | `Starting.kt` | 5 |
+| Profile.swift, AvatarMenu.swift's one change at a time (your picture and name) | `Profile.kt` (`ProfileKeeper`), drawn by the app's `AvatarMenu.kt` | 29 Dec |
 | PendingCommand.swift, PendingCommands.swift (a command sent and waited on, and its one watcher; shared/cases/pending-commands.json) | `PendingCommand.kt`, `PendingCommands.kt` | 6 |
 | DesignReviews.swift, ReviewDoodle.swift (the review, its draft and marks, and the doodles) | `DesignReviews.kt`, `ReviewDoodle.kt` | 8 |
 | The Mac's note_view.rs (a note's pill and box, from the runner's `noteCard` or its sentence; the wait line's and a schedule's pills) and rows/note.rs's `note_buttons` (Wake now; Should've shown me from API 156; the rest go to screens Android hasn't got) | `Notes.kt` (`NoteButton`), drawn by the app's `NotePills.kt` | 9 |
@@ -202,6 +203,10 @@ for them to be built from source in the recipe.
    three folded at first), rows like the iPhone's: project tile, title,
    place, status word or time, unread dot. Swipe to archive, long-press for
    Star/Hibernate. Offline/connection line at the top.
+   Your picture at the top left (API 193; the menu button before it) opens Settings,
+   Notify me, Runners, a newer release, and Change or Remove picture
+   (`AvatarMenu.kt`). A photo chosen is cut to its middle square on the phone,
+   512 px, with nothing else it carried.
 3. Thread: the folded transcript, live (`phone:thread` + `phone:messages`),
    the working line while it runs, waiting sends with Cancel, the composer
    with Send turning into Stop while a turn runs, then the cards: approval,
@@ -223,7 +228,7 @@ for them to be built from source in the recipe.
 4. New thread (the bar's pencil): text with photos and dictation, runner,
    model and effort as the iPhone offers; it closes once the backend has it,
    a Starting row stands in, and the thread opens if it starts within a minute.
-5. Settings (the bar's menu): paired server, phone, token expiry, runners
+5. Settings (your picture's menu): paired server, phone, token expiry, runners
    and their order (drag by the handles), Notify me once push is on, the
    self-hosted note, Unpair with a confirm.
 6. Design reviews (backend API 86; the bar's Reviews button while one is

@@ -11,7 +11,7 @@ import { join } from "node:path";
 const pkg = process.argv[2];
 if (!pkg) throw new Error("Pass the path to an @phosphor-icons/react folder");
 const ICONS = {
-  "bandaids": "Bandaids", "device-mobile": "DeviceMobile", "link": "Link", "lightning": "Lightning",
+  "puzzle-piece": "PuzzlePiece", "device-mobile": "DeviceMobile", "link": "Link", "lightning": "Lightning",
   "key": "Key", "lock": "Lock", "shield-check": "ShieldCheck", "terminal-window": "TerminalWindow",
   "github-logo": "GithubLogo", "bell": "Bell", "database": "Database", "moon-stars": "MoonStars",
   "qr-code": "QrCode", "coins": "Coins", "code": "Code", "cursor-click": "CursorClick", "wrench": "Wrench",

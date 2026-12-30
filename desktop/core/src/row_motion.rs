@@ -118,6 +118,14 @@ impl Glides {
         }
         Some(at)
     }
+
+    /// Whether any row is on its way somewhere, or still fading in.
+    pub fn moving(&self, now: Instant) -> bool {
+        let since = |at: &Instant| now.saturating_duration_since(*at);
+        !self.starting.is_empty()
+            || self.gliding.values().any(|(_, at)| since(at) < GLIDE_LIMIT)
+            || self.arrivals.values().any(|at| since(at) < ARRIVE)
+    }
 }
 
 #[cfg(test)]
@@ -152,8 +160,10 @@ mod tests {
         glides.rows_drawn(ids(&["a", "b"]), &HashSet::new(), false, now);
         glides.place("a", 0., now);
         glides.place("b", 51., now);
+        assert!(!glides.moving(now));
         // b goes to the top and c turns up.
         glides.rows_drawn(ids(&["b", "c", "a"]), &HashSet::new(), false, now);
+        assert!(glides.moving(now));
         assert!(glides.arrived("c", now).is_some());
         assert!(
             glides.arrived("c", now + ARRIVE).is_none(),
@@ -162,7 +172,10 @@ mod tests {
         // Laid out at the top now, b is painted where it was and eases up.
         assert_eq!(glides.place("b", 0., now), 51.);
         assert!(glides.place("b", 0., now + Duration::from_millis(160)) < 51. * 0.3);
+        assert!(glides.moving(now + ARRIVE), "b hasn't got there yet");
         assert_eq!(glides.place("b", 0., now + GLIDE_LIMIT), 0.);
+        glides.place("a", 102., now);
+        assert!(!glides.moving(now + GLIDE_LIMIT));
     }
 
     #[test]

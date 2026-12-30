@@ -7,6 +7,7 @@
 use crate::app::Threadbear;
 use crate::highlights::tipped;
 use crate::icons;
+use crate::project_task_drawer::Room;
 use crate::project_tasks::TaskMenuAction;
 use crate::sidebar::{MenuAction, MenuRow};
 use crate::spinner::Spinner;
@@ -708,9 +709,10 @@ impl Threadbear {
         &self,
         task: &ProjectTask,
         standing: Standing,
-        narrow: bool,
+        room: Room,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let narrow = room != Room::Wide;
         let closed = task.state.closed();
         let shown = self.task_work(task);
         let thread = if closed {
@@ -752,36 +754,49 @@ impl Threadbear {
             Turn::Nobodys if closed => Some(crate::project_tasks::status_icon(standing.status, cx)),
             Turn::Nobodys => None,
         };
-        let head = h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(10.))
+        let turn_label = h_flex()
+            .min_w_0()
+            .min_h(px(28.))
+            .gap(px(9.))
+            .items_center()
+            .children(mark)
             .child(
-                h_flex()
-                    .flex_1()
+                div()
                     .min_w_0()
-                    .min_h(px(28.))
-                    .gap(px(9.))
-                    .items_center()
-                    .children(mark)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(style::size::HEADER))
-                            .line_height(px(20.))
-                            .font_semibold()
-                            .text_color(color)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(style::size::LABEL))
-                            .text_color(style::secondary_text(cx))
-                            .child(format!("#{}", task.number)),
-                    ),
-            )
-            .child(self.render_panel_tools(task, cx));
+                    .line_clamp(2)
+                    .text_size(px(style::size::HEADER))
+                    .line_height(px(20.))
+                    .font_semibold()
+                    .text_color(color)
+                    .child(label),
+            );
+        let number = div()
+            .flex_none()
+            .text_size(px(style::size::LABEL))
+            .text_color(style::secondary_text(cx))
+            .child(format!("#{}", task.number));
+        let tools = self.render_panel_tools(task, cx);
+        // In a tight panel the tools can leave just a letter per line for
+        // the turn label. Keep the close button at the top right.
+        let head = if room == Room::Tight {
+            v_flex()
+                .w_full()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .child(number)
+                        .child(tools),
+                )
+                .child(turn_label.w_full())
+        } else {
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(10.))
+                .child(turn_label.flex_1().child(number))
+                .child(tools)
+        };
 
         let more = self.render_task_threads_button(task, cx);
         let open = |this: &Self, primary, cx: &mut Context<Self>| {
@@ -902,7 +917,9 @@ impl Threadbear {
         let menu_task = task.clone();
         let close_pid = task.project_id.clone();
         h_flex()
-            .flex_none()
+            .min_w_0()
+            .flex_wrap()
+            .justify_end()
             .gap(px(2.))
             .mr(px(-8.))
             .children(self.render_librarian_button(task, cx))

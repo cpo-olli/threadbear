@@ -9,7 +9,7 @@ import path from 'node:path';
 import { checkHostSet, clashesWith, land, landLimits, watchForClash, type LandTarget } from '../../src/worktrees.ts';
 import { CARRY_MS, joinQueue, leaveQueue, queueDir, readEntry, readRunning, setRunning, waiting, waitingLine, writeEntry, type QueueEntry } from '../../src/land-queue.ts';
 import { tmpDir } from '../helpers/tmp.ts';
-import { PATCH, capture, commit, holdUntil, makeBranch, makeRepo, sh, startTb, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
+import { WORKTREE, capture, commit, holdUntil, makeBranch, makeRepo, sh, startTb, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
 
 // A check that writes down which of the files it saw, and holds the first
 // landing (a.txt alone) until the test lets it go, so the rest queue up.
@@ -307,7 +307,7 @@ test('a real group check records every entry id and identifies each member as be
 // process of its own (land-detach.ts), so killing the tb that was run, and its
 // whole process group, leaves the group's check to finish and land them all.
 test("a holder's tb killed during its group check still lands the whole group", async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "./check.sh" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "./check.sh" }));
   commit(main, { 'check.sh': `#!/bin/sh
 ls *.txt | tr '\\n' ' ' >> '${root}/checks'; echo >> '${root}/checks'
 if test -f b.txt; then touch '${root}/group-checking'; ${holdUntil(`${root}/group-release`)}; fi
@@ -382,7 +382,7 @@ async function lockHeld(root: string, common: string) {
 // it, for a check of its own): it stops waiting and says so, rather than
 // queue for the lock with nothing left to do (24 Nov: about an hour).
 test('a landing its group has landed stops waiting for the lock', async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   const [b] = branches(main, ['b']);
   const common = path.join(main, '.git');
   const goneMs = landLimits.goneMs;
@@ -690,7 +690,7 @@ for (const [which, set] of Object.entries(keepsItsPlace)) test(`a landing ${whic
 // that was run passes the signal on to the landing's own process, or, killed
 // outright, the landing notices its tb has gone.
 for (const signal of ['SIGTERM', 'SIGKILL'] as const) test(`a tb land ${signal === 'SIGTERM' ? 'stopped' : 'killed outright'} while it waits takes its landing out of the line`, async () => {
-  const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
+  const { root, main } = makeRepo(WORKTREE({ check: "true" }));
   const [b] = branches(main, ['b']);
   const common = path.join(main, '.git');
   const drop = await lockHeld(root, common);
@@ -711,6 +711,22 @@ for (const signal of ['SIGTERM', 'SIGKILL'] as const) test(`a tb land ${signal =
   // Nothing landed later either.
   await new Promise((r) => setTimeout(r, 1500));
   assert.ok(!fs.existsSync(path.join(main, 'b.txt')));
+});
+
+// Until 29 Dec 2026 a repo's check could be in a patch file, which nothing reads now.
+test("a repo whose check may have been in an old patch doesn't land unchecked", async () => {
+  const { root, main } = makeRepo();
+  commit(main, { '.threadbear/patches/worktree.ts': 'export default { worktree: { check: "./check.sh" } };\n' }, 'As it was');
+  sh(main, 'git rm -q --ignore-unmatch .threadbear/worktree.json && git commit -qm "No worktree.json" --allow-empty');
+  const [b, c] = branches(main, ['b', 'c']);
+  const env = { THREADBEAR_HOME: path.join(root, 'no-runner'), THREADBEAR_THREAD_ID: undefined };
+  const first = await startTb(['land'], b.path, env).done;
+  assert.deepEqual([first.code, fs.existsSync(path.join(main, 'b.txt'))], [1, false], first.out);
+  assert.match(first.out, /has old patches, which Threadbear doesn't run any more\. .*worktree\.json/);
+  // Deleting them on the branch is how you say none of them had one.
+  sh(c.path, 'git rm -qr .threadbear/patches && git commit -qm "None had a check"');
+  const second = await startTb(['land'], c.path, env).done;
+  assert.deepEqual([second.code, fs.existsSync(path.join(main, 'c.txt'))], [0, true], second.out);
 });
 
 // Its tb gone in the second before the landing's process looked again, just

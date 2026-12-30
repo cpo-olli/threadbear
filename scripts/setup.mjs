@@ -35,7 +35,7 @@
 //
 //   1. this computer: git, Node 24, Claude Code or Codex, and Tailscale
 //      (optional); on a Mac, Xcode's command line tools; on Windows, Git
-//      for Windows (its bash runs checks and patch buttons)
+//      for Windows (its bash runs checks and buttons' commands)
 //   2. your copy: a fork of Mike's repo, with his as `upstream`, and the
 //      key his releases are signed with pinned in the data folder
 //      (docs/setup-and-updates.md section 2.3)
@@ -301,7 +301,7 @@ function checkComputer() {
   else ok(`${WINDOWS ? os.version() : 'Linux'} ${os.release()} on ${os.arch()}`);
   if (!has('git')) throw new Fail(WINDOWS ? 'Git for Windows is missing. Install it (winget install Git.Git), open a new terminal and run setup again.' : 'git is missing.');
   ok('git');
-  // The runner's checks and patch buttons are bash scripts there.
+  // The runner's checks and buttons' commands are bash scripts there.
   if (WINDOWS && !gitBash()) throw new Fail("Git is here, but not the bash that comes with Git for Windows, which the runner needs. Install Git for Windows (winget install Git.Git), open a new terminal and run setup again.");
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 24) throw new Fail(`Node ${process.versions.node} is too old; Threadbear needs 24 or newer.`);
@@ -1038,12 +1038,12 @@ async function runnerJson(url, site) {
   // Desktop and Documents, and macOS stops everything to ask about each
   // (Mike's first thread on Tinker Desk, 28 Oct).
   let cwd = v.cwd ?? json.defaults?.cwd ?? THREADS_FOLDER;
-  // Not inside this repo: a thread there gets the repo's patches and a
+  // Not inside this repo: a thread there gets the repo's plugins and a
   // worktree each. macOS ignores case, so the ~/Threadbear this used to
   // make was the ~/threadbear clone itself (Tinker Desk, 30 Oct). One
   // saved by an older setup moves; one given with --cwd is said.
   if (insideRepo(cwd)) {
-    if (v.cwd) note(`${cwd} is inside this repo, so threads there get its patches and a worktree each.`);
+    if (v.cwd) note(`${cwd} is inside this repo, so threads there get its plugins and a worktree each.`);
     else cwd = THREADS_FOLDER;
   }
   const cwdPath = fromHome(cwd);

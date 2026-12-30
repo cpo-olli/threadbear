@@ -177,7 +177,9 @@ impl SidePane {
         let back_to = match section {
             crate::highlights::HIGHLIGHTS => "Highlights".to_owned(),
             crate::highlights::FILES => "Files".to_owned(),
-            crate::highlights::PATCHES => "Patches".to_owned(),
+            crate::highlights::SETUP_HOOKS => {
+                threadbear_core::highlights::setup_hooks::TITLE.to_owned()
+            }
             id => thread
                 .panels()
                 .into_iter()

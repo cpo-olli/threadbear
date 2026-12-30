@@ -22,8 +22,8 @@ pub enum Event {
 /// Whose page it is, which decides where its links may go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A patch's url panel: its own site stays, other sites leave.
-    Patch,
+    /// A thread's url panel: its own site stays, other sites leave.
+    Thread,
     /// A link from a thread. Each preview gets an in-memory context of its own.
     Link,
     /// The Convex embedded dashboard: only its own site stays, and the page
@@ -109,13 +109,13 @@ pub enum Browse {
 /// redirect.
 ///
 /// - Only a web address loads as the panel's page, or its own (a `data:`
-///   page a patch named) or a blank one: a file dropped on the page, or
+///   page a plugin named) or a blank one: a file dropped on the page, or
 ///   anything else Chromium would load by itself, is cancelled (Codex
 ///   review, 11 Nov). This is the panel's own frame; an iframe's are
 ///   Chromium's to rule on, and it keeps files out of them.
 /// - On its own site it stays.
 /// - Another site, clicked: the browser, as WebPanelPool.leavesPanel has it.
-/// - Another site, not clicked: in a patch's panel it stays, so a sign-in
+/// - Another site, not clicked: in a thread's panel it stays, so a sign-in
 ///   that goes through another site and back still works, as in the Swift
 ///   app. In a link preview or the Convex dashboard it's cancelled: the dashboard's own
 ///   scripts and redirects never reach the browser, or a compromised script
@@ -277,7 +277,7 @@ mod tests {
         let home = "https://dashboard-embedded.convex.dev:443";
         let page = "https://dashboard-embedded.convex.dev/";
         assert!(grants(true, page, home, LOOPBACK_NETWORK));
-        // A cloud deployment's dashboard, or a patch's page: never.
+        // A cloud deployment's dashboard, or a plugin's page: never.
         assert!(!grants(false, page, home, LOOPBACK_NETWORK));
         // Another site in the page (an iframe, a script's own origin).
         assert!(!grants(
@@ -390,7 +390,7 @@ mod tests {
             ),
             (other, false, true, false, Browse::Leave),
             (other, true, true, false, Browse::Leave),
-            // A patch's page going through another site by itself (a sign-in).
+            // A plugin's page going through another site by itself (a sign-in).
             (other, false, false, false, Browse::Stay),
             (other, false, true, true, Browse::Stay),
             // The dashboard's own script or a redirect: nothing opens.

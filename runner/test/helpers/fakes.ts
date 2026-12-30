@@ -221,10 +221,11 @@ export type Harness = {
   store: ThreadStore;
   notes: Notification[];
   events(threadId: string): any[];
-  restart(): Harness;
+  /** `before`: what main.ts sets on the runner before it starts. */
+  restart(before?: (runner: Runner) => void): Harness;
 };
 
-export function makeHarness(home = tmpDir(), cfgExtra: Partial<Config> = {}, depsExtra: Partial<RunnerDeps> = {}): Harness {
+export function makeHarness(home = tmpDir(), cfgExtra: Partial<Config> = {}, depsExtra: Partial<RunnerDeps> = {}, before?: (runner: Runner) => void): Harness {
   ensureHome(home);
   const cfg = testConfig(home, cfgExtra);
   const clock = new FakeClock();
@@ -239,14 +240,11 @@ export function makeHarness(home = tmpDir(), cfgExtra: Partial<Config> = {}, dep
     clock,
     log: nullLogger,
     defer: (fn) => fn(),
-    // Patch trust has its own tests; the rest load every patch file.
+    // Trust has its own tests; the rest take every worktree.json as it is.
     patchTrust: TRUST_ALL,
-    // Never the real ~/.threadbear/patches: trusted as above, a home patch
-    // would run its live commands (gh and the like) in every test's runner.
-    // Tyler Lusk's fork found it: a Mac with a few home patches took over 40
-    // minutes on the quick check and failed its timing tests (9 Nov 2026).
-    // The preload makes HOME private, and all fixture temps live under it.
-    // A sibling temp root would make ancestor scans walk past HOME.
+    // Where the walk up from a thread's folder ends. The preload makes HOME
+    // private, and all fixture temps live under it. A sibling temp root
+    // would make ancestor scans walk past HOME.
     panelsRoot: os.homedir(),
     // Never touch a real Claude config dir from a test.
     copyTranscript: () => false,
@@ -260,6 +258,7 @@ export function makeHarness(home = tmpDir(), cfgExtra: Partial<Config> = {}, dep
   });
   const notes: Notification[] = [];
   runner.onNotification((n) => notes.push(n));
+  before?.(runner);
   runner.start();
   return {
     home,
@@ -272,7 +271,7 @@ export function makeHarness(home = tmpDir(), cfgExtra: Partial<Config> = {}, dep
     notes,
     events: (threadId) =>
       notes.filter((n) => n.method === 'thread.event' && n.params.threadId === threadId).map((n) => (n as any).params.event),
-    restart: () => makeHarness(home, cfgExtra, depsExtra),
+    restart: (before) => makeHarness(home, cfgExtra, depsExtra, before),
   };
 }
 

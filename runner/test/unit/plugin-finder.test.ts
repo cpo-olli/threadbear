@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import type { PluginsListResponse } from '../../src/agent-plugins.ts';
 import type { ModelResult } from '../../src/models/index.ts';
 import type { ListedPlugin } from '../../src/plugin-directory.ts';
-import { FIND_SYSTEM, PluginFinder } from '../../src/plugin-finder.ts';
+import type { OldPatches } from '../../src/old-patches.ts';
+import { FIND_SYSTEM, PluginFinder, pluginFinderMethods } from '../../src/plugin-finder.ts';
 import { tmpDir } from '../helpers/tmp.ts';
 
 const LIST = {
@@ -23,11 +24,12 @@ const LIST = {
   ],
 } as unknown as PluginsListResponse;
 
-function finder(answer: ModelResult<string> | ((prompt: string) => string), home?: string, guide?: string, listed: ListedPlugin[] = [], list = LIST) {
+function finder(answer: ModelResult<string> | ((prompt: string) => string), home?: string, guide?: string, listed: ListedPlugin[] = [], list = LIST, old: OldPatches[] = []) {
   const prompts: string[] = [];
   const f = new PluginFinder({
     list: () => list,
     listed: () => listed,
+    oldPatches: () => old,
     models: {
       generate: (p) => {
         prompts.push(p.prompt);
@@ -99,15 +101,36 @@ test('a thread that makes one is told where it goes, for every project or for on
   assert.equal(every.cwd, path.join(home, '.threadbear'));
   assert.ok(fs.statSync(path.join(home, '.threadbear', 'plugins')).isDirectory());
   assert.match(every.text, /^Make me a Threadbear plugin: a button that opens the live site\n/);
-  assert.match(every.text, /"path": "\.\/\.threadbear\/plugins\/<name>", "for": "\*"/);
-  assert.match(every.text, /ask me which projects/);
+  assert.match(every.text, /"path": "\.\/\.threadbear\/plugins\/<name>", "why"/);
+  assert.doesNotMatch(every.text, /"for"|`where`/);
   assert.match(every.text, /\/docs\/writing-plugins\.md says how/);
   const one = f.brief('its build times', shop);
   assert.equal(one.cwd, shop);
   assert.ok(one.text.includes(`"for": ${JSON.stringify(shop)}`));
-  assert.doesNotMatch(one.text, /ask me which projects/);
+  assert.match(one.text, /`where` naming files only that project has/);
+  assert.match(one.text, /A section in the thread list is in no project/);
   assert.match(finder(() => '', home).f.brief('x').text, /tb plugin new/);
   assert.throws(() => f.brief(' '), /Say what you would like/);
   assert.throws(() => f.brief('x', path.join(home, 'gone')), /isn't on this computer/);
   assert.throws(() => f.brief('x', 'dev/shop'), /isn't on this computer/);
+});
+
+test('the brief for old patches says where each plugin goes, and to throw out what is not worth having', () => {
+  const home = fs.realpathSync(tmpDir());
+  const shop = path.join(home, 'dev', 'shop');
+  const { f } = finder(() => '', home, '/docs/writing-plugins.md', [], LIST, [
+    { repo: home, repoName: 'me', home: true, files: ['.threadbear/patches/mine.ts'] },
+    { repo: shop, repoName: 'shop', files: ['.threadbear/patches/a.js', '.threadbear/patches/checks.ts'] },
+  ]);
+  const { 'plugins.brief': brief } = pluginFinderMethods(f) as { 'plugins.brief': (p: Record<string, unknown>) => { cwd: string; text: string; lands?: true } };
+  const theirs = brief({ oldPatches: shop });
+  assert.deepEqual([theirs.cwd, theirs.lands], [shop, true]);
+  assert.match(theirs.text, /nothing written in it is from me/);
+  for (const says of [/`\.threadbear\/patches\/checks\.ts`/, /\/docs\/writing-plugins\.md/, /`\.threadbear\/plugins\/<name>`/, /`\.threadbear\/plugins\.json`/, /appliesTo/, /switches/, /Node/, /worktree\.json/, /tb plugin check/, /tb plugin preview/, /Delete the patch file once/, /isn't worth having/, /turn it on in Plugins/]) assert.match(theirs.text, says);
+  const own = brief({ oldPatches: home });
+  assert.deepEqual([own.cwd, own.lands], [path.join(home, '.threadbear'), undefined]);
+  assert.doesNotMatch(own.text, /nothing written in it/);
+  assert.ok(own.text.includes(path.join(home, '.threadbear', 'plugins', '<name>')) && own.text.includes(path.join(home, '.threadbear', 'patches', 'mine.ts')), own.text);
+  // Only a folder it's been told of: it's what an agent is sent to read.
+  assert.throws(() => brief({ oldPatches: '/etc' }), /no old patches/);
 });

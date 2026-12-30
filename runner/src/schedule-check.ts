@@ -29,7 +29,6 @@ import { IS_WINDOWS } from './platform.ts';
 import { killGroup } from './proc.ts';
 import { safeStart, safeStartOfPartial } from './safe-cut.ts';
 import { DIRECT_SHELL_BUILTINS, executableAliasProblem, resolveProgramOnPath, sanitizeExecutionEnv } from './script-trust.ts';
-import { startupEnv } from './startup-env.ts';
 import { plainShell } from './system-tools.ts';
 import { checkMetaFile, clearOwnerSaid, takeOwnerSaid } from './owner-said.ts';
 
@@ -288,8 +287,7 @@ export function prepareCheckSpawn(p: {
   const cwd = fs.existsSync(p.cwd) ? p.cwd : undefined;
   const top = cwd ? repoTop(realpath(cwd)) : realpath(p.home);
   const home = os.homedir();
-  // The environment as it was before any patch's code ran (Daybreak 221).
-  const baseEnv = p.env ?? startupEnv();
+  const baseEnv = p.env ?? { ...process.env };
   const sanitized = sanitizeExecutionEnv(baseEnv, { home, top });
   const env: NodeJS.ProcessEnv = {
     ...(sanitized as NodeJS.ProcessEnv),

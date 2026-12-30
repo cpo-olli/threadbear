@@ -1,2 +1,4 @@
 # Keep Google verification at its exact .html URL.
 /google1813831357a09bc2.html /google1813831357a09bc2 200
+# The Patches page became Plugins on 29 Dec 2026.
+/docs/patches /docs/plugins 301

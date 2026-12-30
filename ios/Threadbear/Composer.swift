@@ -13,7 +13,8 @@ import ThreadbearKit
 /// replies too, 7 Nov), beside Send so a thumb finds both.
 struct Composer: View {
     @Environment(AppModel.self) private var model
-    @Binding var text: String
+    /// What's in it, which outlives it.
+    @Bindable var draft: MessageDraft<PickedPhoto>
     var placeholder: String
     /// The thread's patch link buttons, in a row over the box as the Mac
     /// has its chips over its composer.
@@ -41,16 +42,16 @@ struct Composer: View {
     var room: ComposerRoom? = nil
     /// Returns whether it went, so a failed send keeps the text.
     var onSend: (String, [PickedPhoto]) async -> Bool
-    @State private var photos: [PickedPhoto] = []
-    @State private var adding = 0
-    @State private var cursor = TextCursor()
-    @State private var sending = false
     @State private var dictation = Dictation()
     /// The box's height under a council's bears.
     @State private var boxHeight: CGFloat = 0
 
     /// Each photo a chip in the words where it was put in, as on the Mac.
-    private var words: PhotoWords { PhotoWords(text: $text, photos: $photos, adding: $adding, cursor: cursor) }
+    private var words: PhotoWords { PhotoWords(text: $draft.text, photos: $draft.photos, adding: $draft.adding, cursor: draft.cursor) }
+    private var text: String { draft.text }
+    private var photos: [PickedPhoto] { draft.photos }
+    private var adding: Int { draft.adding }
+    private var sending: Bool { draft.sending }
 
     private var showsModelChip: Bool {
         guard let modelContext else { return false }
@@ -82,7 +83,7 @@ struct Composer: View {
             // Over the box while what's typed is a command being typed.
             if let threadId, let query = command {
                 SlashPaletteList(threadId: threadId, provider: provider, query: query) { command in
-                    text = SlashPalette.fill(command, forArguments: !(command.argumentHint ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                    draft.text = SlashPalette.fill(command, forArguments: !(command.argumentHint ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             if showsModelChip || !links.isEmpty {
@@ -134,7 +135,7 @@ struct Composer: View {
                         }
                         field
                         // Grey like Add a photo, as only Send has the accent.
-                        DictateButton(text: $text, dictation: dictation, idleTint: .secondary) {
+                        DictateButton(text: $draft.text, dictation: dictation, idleTint: .secondary) {
                             Image(systemName: "mic")
                                 .font(.system(size: 22))
                                 .frame(width: 30, height: 30)
@@ -203,31 +204,31 @@ struct Composer: View {
             if args.contains("-ThreadbearTypedOut") {
                 dictation.fakeTypingOut()
                 try? await Task.sleep(for: .seconds(1.5))
-                text = "Can you also make the date picker work on the small phones, and check it in landscape while you are there"
+                draft.text = "Can you also make the date picker work on the small phones, and check it in landscape while you are there"
                 dictation.fakeTypedOut()
             }
             // Apple's dictation: words typing in above the bar as he talks, then stop.
             if args.contains("-ThreadbearHeardLive") {
                 dictation.fakeListening()
-                text = "Can you also make"
+                draft.text = "Can you also make"
                 try? await Task.sleep(for: .seconds(0.6))
-                text = "Can you also make the date picker work on the small phones, and check it in landscape while you are there"
+                draft.text = "Can you also make the date picker work on the small phones, and check it in landscape while you are there"
                 try? await Task.sleep(for: .seconds(0.6))
                 dictation.fakeStopped()
             }
         }
         #endif
         .task {
-            if photos.isEmpty, let load = model.loadSamplePhoto { words.add([load], model: model) }
+            if photos.isEmpty, adding == 0, let load = model.loadSamplePhoto { words.add([load], model: model) }
         }
     }
 
     private var hearing: Bool { dictation.isListening || dictation.isTranscribing }
 
     private var field: some View {
-        PastableTextField(text: $text, placeholder: placeholder, lines: 1...6,
+        PastableTextField(text: $draft.text, placeholder: placeholder, lines: 1...6,
                           onPasteImages: model.canSendPhotos ? { words.addPasted($0, model: model) } : nil,
-                          photos: $photos, cursor: cursor, threadReference: { model.threadReference(pasted: $0) })
+                          photos: $draft.photos, cursor: draft.cursor, threadReference: { model.threadReference(pasted: $0) })
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -238,14 +239,7 @@ struct Composer: View {
         guard !message.isEmpty || !photos.isEmpty else { return }
         // Apple's dictation still listening would type into the emptied box.
         dictation.stop()
-        sending = true
-        Task {
-            if await onSend(message, photos) {
-                text = ""
-                photos = []
-            }
-            sending = false
-        }
+        Task { await draft.send { await onSend(message, photos) } }
     }
 }
 

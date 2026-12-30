@@ -204,7 +204,7 @@ Feature: Web pages in a thread's panels
     When I click the panel page's button "#many"
     Then only the first of them went to the browser
     # Its last try, a timer's change of location, did run: with no click
-    # behind it, it loads in a patch's panel, as a sign-in's would.
+    # behind it, it loads in a thread's panel, as a sign-in's would.
     And the panel shows the page "Video"
 
   # A new window first is another matter: Chromium uses up a click's

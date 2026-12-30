@@ -25,6 +25,7 @@ import { shortWhen } from '../../src/place-notes.ts';
 import { discoverAccounts } from '../../src/accounts.ts';
 import { keptForPool, reviewPicker } from '../../src/runner/lab-review.ts';
 import { keptFrom } from '../../src/runner/pools.ts';
+import type { FakeClock } from '../../src/clock.ts';
 import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_SIGNED_OUT, type SignInSink, type UsageSink } from '../../src/runner.ts';
 
 const MIN = 60_000;
@@ -3805,6 +3806,37 @@ test('a pinned thread with a timeless 0% Weekly Fable window retries after UNKNO
   await tick();
   assert.equal(h.runner.get(thread.id).waitingForRoom, undefined, 'retries instead of renewing the wait forever');
   assert.equal(h.adapter.sessions.length, 2);
+});
+
+for (const how of ['its logins gone', 'refused each time it tries']) test(`a wait with no reset to wait for ends a day after it began, over restarts too: ${how}`, async () => {
+  let h: ReturnType<ReturnType<typeof poolHarness>['restart']> = poolHarness({ accounts: [{ ...listedLogin('claude-1', 'claude', [modelChoice('opus', 'claude-opus-5-6')]), defaultModel: 'opus' }], pools: [{ id: 'main', title: 'Main', accountIds: ['claude-1'] }] });
+  const { fake } = h as ReturnType<typeof poolHarness>;
+  const { id } = h.runner.create({ text: 'Paint it', poolId: 'main' }).thread;
+  const refuse = async () => {
+    h.adapter.last.init();
+    limit(h.adapter.last);
+    await tick();
+  };
+  await refuse();
+  if (how === 'its logins gone') fake.base = fake.base.map((a) => ({ ...a, planEnded: true }));
+  let waited = 0;
+  for (; h.runner.get(id).waitingForRoom && waited < 40 * 60; waited += 10) {
+    if (waited % 180 === 170) {
+      const now = h.clock.now();
+      h = h.restart((r) => (r.clock as FakeClock).advance(now - r.clock.now()));
+    }
+    h.clock.advance(10 * MIN);
+    await tick();
+    if (h.runner.get(id).status !== 'error') await refuse();
+  }
+  assert.ok(waited >= 23 * 60 && waited <= 25 * 60, `${waited / 60} hours`);
+  assert.match(notes(h, id).at(-1)!, /^Won't carry on by itself any more: .* Send a message to try again\.$/);
+  // A message starts it over, with a day of its own.
+  fake.base = fake.base.map((a) => ({ ...a, planEnded: undefined }));
+  h.runner.send(id, 'and now?');
+  await tick();
+  await refuse();
+  assert.ok(h.runner.get(id).waitingForRoom);
 });
 
 test('switching email in a Claude login folder clears its previous Claude model hold', async () => {

@@ -51,13 +51,20 @@ late answer still settles it.
   pending --> failed : THREAD_ELSEWHERE (runner) / elsewhere
   pending --> failed : SENDER_GONE (runner) / senderGone
   pending --> failed : TOO_LATE (runner) / tooLate
-  pending --> failed : EXPIRED after 14 days / expire
+  pending --> pending : EXPIRED after 14 days [1. kept]
+  pending --> failed : EXPIRED after 14 days [else] / expire
+  pending --> done : REPLACED (sender) / done
+  pending --> done : FINISH(ok) (runner) [1. worked] / done
+  pending --> failed : FINISH(ok) (runner) [else] / failed
   pending --> failed : EXPIRE (server) / expire
   taken --> taken : TAKE(attempt?) (runner) [sameAttempt]
   taken --> done : FINISH(ok) (runner) [1. worked] / done
   taken --> failed : FINISH(ok) (runner) [else] / failed
-  taken --> lapsed : LEASE_LAPSED after 3 hours / lapse
-  taken --> lapsed : LAPSE (server) / lapse
+  taken --> pending : RESTARTED (runner) [kept] / again
+  taken --> pending : LEASE_LAPSED after 3 hours [1. kept] / again
+  taken --> lapsed : LEASE_LAPSED after 3 hours [else] / lapse
+  taken --> pending : LAPSE (server) [1. kept] / again
+  taken --> lapsed : LAPSE (server) [else] / lapse
   lapsed --> done : FINISH(ok) (runner) [1. worked] / done
   lapsed --> failed : FINISH(ok) (runner) [else] / failed
   done --> [*]
@@ -76,8 +83,12 @@ From `pending`:
 - `WAKE_FAILED (server)` → `failed`. The personal cloud runner could not be reached before it took this command.
 - `THREAD_ELSEWHERE (runner)` → `failed`. Its thread moved to another runner or was deleted before it was taken, so this runner never runs it.
 - `SENDER_GONE (runner)` → `failed`. The sending device lost access or the owner key changed before the runner took the command.
-- `TOO_LATE (runner)` → `failed`. The user's change to a thread's access wasn't taken within seconds, and their app has shown the old one again, so it never applies.
-- `EXPIRED after 14 days` → `failed`. Nobody took it in two weeks.
+- `TOO_LATE (runner)` → `failed`. It's no use any more, so it never applies: a change to a thread's access that wasn't taken within seconds, whose app has shown the old one again, or a sign-in's call to the cloud runner that nobody waits for now.
+- `EXPIRED after 14 days` [1. kept] stays put. Tidying of a Cloud thread that its rows already show: it waits for Cloud however long that sleeps.
+- `EXPIRED after 14 days` [else] → `failed`. Nobody took it in two weeks.
+- `REPLACED (sender)` → `done`. A later change to the thread makes no odds of it (its name, given twice).
+- `FINISH(ok) (runner)` [1. worked] → `done`. Its runner says it worked.
+- `FINISH(ok) (runner)` [else] → `failed`. Its runner says it didn't work, and why.
 - `EXPIRE (server)` → `failed`. The sweep finds it waiting past two weeks (rows from before timers).
 
 From `taken`:
@@ -86,8 +97,11 @@ From `taken`:
 - `TAKE(attempt?) (runner)` [sameAttempt] stays put. The same take asking again after its answer was lost: told yes, and nothing changes.
 - `FINISH(ok) (runner)` [1. worked] → `done`. Its runner says it worked.
 - `FINISH(ok) (runner)` [else] → `failed`. Its runner says it didn't work, and why.
-- `LEASE_LAPSED after 3 hours` → `lapsed`. It lapses, shown as failed. It is never handed out again, as it may have run.
-- `LAPSE (server)` → `lapsed`. The sweep finds it taken past its lease (rows from before timers).
+- `RESTARTED (runner)` [kept] → `pending`. Cloud has started again without saying it did it: it's asked again, before anything asked since.
+- `LEASE_LAPSED after 3 hours` [1. kept] → `pending`. Tidying of a Cloud thread can be done twice, so it waits again.
+- `LEASE_LAPSED after 3 hours` [else] → `lapsed`. It lapses, shown as failed. It is never handed out again, as it may have run.
+- `LAPSE (server)` [1. kept] → `pending`. Likewise.
+- `LAPSE (server)` [else] → `lapsed`. The sweep finds it taken past its lease (rows from before timers).
 
 From `lapsed`:
 
@@ -495,8 +509,43 @@ there.
 In use: asleep when idle, and woken by a
 message (cloudRunner.ts).
   end note
+  state "updating" as updating
+  updating : machineId, commit, retryAt, giveUpAt, tries, started?
+  note right of updating
+Being started on another release, which
+it downloads as it boots. Messages for
+it wait.
+  end note
+  state "reverting" as reverting
+  reverting : machineId, commit, retryAt, tries, blame, asked?, error?
+  note right of reverting
+The new release never came up: the last
+one that worked, still on its disk, is
+being put back. A release that was
+started and never checked in isn't tried
+again. No runner on it takes a message
+meanwhile.
+  end note
+  state "moving" as moving
+  moving : machineId, to, volume?, disk?, made?, retryAt, giveUpAt
+  note right of moving
+Its machine is deleted, then its disk is
+copied to another region and a machine
+made and started on that. Nothing can
+write to the disk once its machine has
+gone, so the copy has everything.
+Messages for it wait.
+  end note
+  state "movingBack" as movingBack
+  movingBack : machineId, to, volume?, disk?, why?, retryAt, tries, error?
+  note right of movingBack
+Whatever is on the disk it is not to use
+is deleted, then it is put on its own
+disk again where that is, on the machine
+it had or one made the same.
+  end note
   state "removing" as removing
-  removing : settledAt, retryAt, tries, error?, refused?
+  removing : settledAt, retryAt, tries, error?, refused?, appGone?, goneAt?
   note right of removing
 Its key is dead, and its machine, disk
 and app are being deleted. This goes on
@@ -524,12 +573,49 @@ that put it here.
   booting --> ready : READY (runner) / ready
   booting --> removing : BOOT_TIMEOUT at giveUpAt / bootTimeout
   booting --> removing : REMOVE (owner) / remove
+  ready --> updating : UPDATE(commit) (server) / update
+  ready --> moving : MOVE(region) (server) / move
+  ready --> movingBack : USE_OLD_DISK(disk) (server) [isKept] / useOldDisk
   ready --> removing : REMOVE (owner) / remove
+  updating --> ready : READY (runner) / updated
+  updating --> ready : AWAKE (server) / leftAlone
+  updating --> updating : STARTED (server) / started
+  updating --> reverting : FAILED(error) (server) / notItsFault
+  updating --> updating : RETRY at retryAt [1. timeLeft] / updateAgain
+  updating --> reverting : RETRY at retryAt [else] / revert
+  updating --> removing : REMOVE (owner) / remove
+  reverting --> ready : REVERTED (server) / reverted
+  reverting --> ready : READY (runner) [notAskedYet] / updated
+  reverting --> reverting : ASKING (server) / asking
+  reverting --> ready : BACK (runner) / reverted
+  reverting --> reverting : STUCK(error) (server) / stuck
+  reverting --> reverting : RETRY at retryAt / revertAgain
+  reverting --> removing : REMOVE (owner) / remove
+  moving --> moving : ASLEEP(volume) (server) / asleep
+  moving --> moving : CLEARED (server) / cleared
+  moving --> moving : MADE(machineId) (server) / made
+  moving --> ready : ARRIVED (runner) [itIsMade] / arrived
+  moving --> ready : AWAKE (server) / putOff
+  moving --> ready : FAILED(error) (server) [1. notClearedYet] / moveFailed
+  moving --> movingBack : FAILED(error) (server) [else] / moveRefused
+  moving --> moving : RETRY at retryAt [1. timeLeft] / moveAgain
+  moving --> ready : RETRY at retryAt [2. notClearedYet] / moveTimeout
+  moving --> movingBack : RETRY at retryAt [else] / neverArrived
+  moving --> removing : REMOVE (owner) / removeMoving
+  movingBack --> ready : RETURNED(machineId) (server) / returned
+  movingBack --> movingBack : STUCK(error) (server) / stuck
+  movingBack --> movingBack : RETRY at retryAt / goBackAgain
+  movingBack --> moving : MOVE_ANYWAY(region) (owner) [stuckOnItsDisk] / moveAnyway
+  movingBack --> removing : REMOVE (owner) / removeMoving
   removing --> failed : GONE (server) [1. neverCameUp] / gone
   removing --> removed : GONE (server) [2. settled] / removed
+  removing --> removing : GONE (server) [3. mayMakeSprites] / goneOnce
+  removing --> removing : APP_GONE (server) [appWasThere] / appHasGone
+  removing --> removing : SPRITES_REFUSED (server) / spritesRefused
   removing --> removing : REFUSED (server) / refused
   removing --> removing : RETRY at retryAt / removeAgain
-  removing --> removed : FORGET (owner) [outOfReach] / removed
+  removing --> removed : FORGET (owner) [1. outOfReach] / removed
+  removing --> removing : FORGET (owner) [2. appOutOfReach] / appGone
   failed --> removed : REMOVE (owner) / removed
   removed --> [*]
 ```
@@ -556,16 +642,69 @@ From `booting`:
 
 From `ready`:
 
+- `UPDATE(commit) (server)` → `updating`. It is asleep with nothing waiting for it, and the main Mac runs another release: it is started on that one.
+- `MOVE(region) (server)` → `moving`. The owner wants it in another region, and it is asleep with nothing waiting for it.
+- `USE_OLD_DISK(disk) (server)` [isKept] → `movingBack`. By hand, when its disk in the new place turned out bad: the one it had before is the one in use, and the bad one is kept two weeks.
 - `REMOVE (owner)` → `removing`. The owner deletes it, with everything on its disk.
+
+From `updating`:
+
+- The clock sends `RETRY` at retryAt. It hasn't checked in on that release yet.
+- `READY (runner)` → `ready`. Its first heartbeat on the new release, which is now the one to go back to.
+- `AWAKE (server)` → `ready`. Fly says it's on after all, so nothing was changed. It's updated another time.
+- `STARTED (server)` stays put. Fly has started it on that release. If it never checks in now, the release is why.
+- `FAILED(error) (server)` → `reverting`. Fly said no (its key, the money) in a way that trying again won't change. That says nothing of the release.
+- `RETRY at retryAt` [1. timeLeft] stays put. Fly is looked at again, and started if it stopped.
+- `RETRY at retryAt` [else] → `reverting`. Ten minutes, and the new release never checked in.
+- `REMOVE (owner)` → `removing`. The owner deletes it.
+
+From `reverting`:
+
+- The clock sends `RETRY` at retryAt. Fly hasn't said the old release is back.
+- `REVERTED (server)` → `ready`. Asleep on the release it had, and woken by the next message as before.
+- `READY (runner)` [notAskedYet] → `ready`. The new release came up late, before Fly was asked for the old one, so it is kept.
+- `ASKING (server)` stays put. Fly is about to be asked for the old release. From here this goes on until that one is back.
+- `BACK (runner)` → `ready`. A heartbeat from a runner that says it is on the old release, however it was started: there is nothing to put back.
+- `STUCK(error) (server)` stays put. Fly won't let it be put back. The owner is told why, messages fail with that, and it goes on being tried.
+- `RETRY at retryAt` stays put. Fly is asked again, up to an hour apart.
+- `REMOVE (owner)` → `removing`. The owner deletes it.
+
+From `moving`:
+
+- The clock sends `RETRY` at retryAt. It hasn't checked in from there yet.
+- `ASLEEP(volume) (server)` stays put. Fly says its machine is off. Which disk it has is kept, and then the machine is asked to go.
+- `CLEARED (server)` stays put. Fly lists that machine no more, and its disk is still there. Only now is the name chosen for the copy.
+- `MADE(machineId) (server)` stays put. The new machine is there, on the copy, not started. Which one it is is kept, and then it is started.
+- `ARRIVED (runner)` [itIsMade] → `ready`. Its runner checks in, which only the new machine can: that is the one in use now. The old disk is deleted two weeks later.
+- `AWAKE (server)` → `ready`. Fly says its machine is on after all, so nothing was changed. It is moved another time.
+- `FAILED(error) (server)` [1. notClearedYet] → `ready`. Fly said no in a way that trying again won't change. It stays where it was, and the owner is told why.
+- `FAILED(error) (server)` [else] → `movingBack`. Fly said no once its machine may have gone: one is made on the old disk.
+- `RETRY at retryAt` [1. timeLeft] stays put. Fly is looked at again, and what is left to do is done.
+- `RETRY at retryAt` [2. notClearedYet] → `ready`. Twenty minutes, and Fly never answered. It stays where it was.
+- `RETRY at retryAt` [else] → `movingBack`. Twenty minutes, and the new one never checked in.
+- `REMOVE (owner)` → `removing`. The owner deletes it, with both disks.
+
+From `movingBack`:
+
+- The clock sends `RETRY` at retryAt. Fly hasn't said it's back.
+- `RETURNED(machineId) (server)` → `ready`. Its machine is there on its own disk, asleep, and no other is left.
+- `STUCK(error) (server)` stays put. Fly won't delete the one or make the other. The owner is told why, messages fail with that, and it goes on being tried. Its disk stays as it is.
+- `RETRY at retryAt` stays put. Fly is asked again, up to ten minutes apart, for as long as it takes.
+- `MOVE_ANYWAY(region) (owner)` [stuckOnItsDisk] → `moving`. The owner would rather have it moved than wait for room where its disk is. The disk is copied again: what the first move made isn't used.
+- `REMOVE (owner)` → `removing`. The owner deletes it, with both disks.
 
 From `removing`:
 
 - The clock sends `RETRY` at retryAt. Fly hasn't said it's all gone.
 - `GONE (server)` [1. neverCameUp] → `failed`. Nothing is left on Fly. What went wrong is kept for the owner.
 - `GONE (server)` [2. settled] → `removed`. Nothing is left on Fly, and the row goes in this step.
-- `REFUSED (server)` stays put. Fly turned the app's key down: the owner is asked to delete the app on fly.io. It goes on being tried.
+- `GONE (server)` [3. mayMakeSprites] stays put. Nothing is left, but a Sprite that was being made as its machine went may not be listed yet: they are looked for again a few minutes later.
+- `APP_GONE (server)` [appWasThere] stays put. Fly says the app has gone, whatever comes of its Sprites. Its key isn't used again, as it can stop working then.
+- `SPRITES_REFUSED (server)` stays put. Its machine, disk and app have gone, but its Sprites can't be deleted with the key for them: the owner is asked to delete those on fly.io. It goes on being tried.
+- `REFUSED (server)` stays put. Fly turned the app's key down: the owner is asked to delete the app on fly.io. Its Sprites are deleted all the same. It goes on being tried.
 - `RETRY at retryAt` stays put. Fly is asked again.
-- `FORGET (owner)` [outOfReach] → `removed`. The owner says they have deleted the app on fly.io themselves, or a copy of the data lets go of it.
+- `FORGET (owner)` [1. outOfReach] → `removed`. The owner says they have deleted what was left on fly.io themselves, or a copy of the data lets go of it.
+- `FORGET (owner)` [2. appOutOfReach] stays put. The owner says they have deleted the app on fly.io themselves. Its Sprites are not in the app, so it is not let go of until Fly says they have gone too.
 
 From `failed`:
 

@@ -80,9 +80,14 @@ test('the iPhone app check skips Intel Macs but builds on Apple silicon', () => 
     c.put('bin/xcodebuild', '#!/bin/sh\necho "$*" >"$HOME/built"\n', 0o755);
     c.put('changes', 'ios/Threadbear/Composer.swift\n');
     const built = path.join(c.root, 'built');
+    // check.sh puts node's folder first on PATH: with node in /usr/bin (Linux)
+    // that's the real uname, so this one, which says it's node itself when
+    // check.sh asks for the real path, sits beside the one above.
+    const node = path.join(c.root, 'bin', 'node');
+    fs.writeFileSync(node, `#!/bin/sh\n[ "$*" = '-p process.execPath' ] && echo "$0" && exit\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
     for (const arch of ['x86_64', 'arm64']) {
       const result = run(c.root, ['--quick', '--only', 'iphone app build'], {
-        TEST_ARCH: arch, DEVELOPER_DIR: c.root, THREADBEAR_CHECK_CHANGED_FILE: path.join(c.root, 'changes'),
+        THREADBEAR_NODE: node, TEST_ARCH: arch, DEVELOPER_DIR: c.root, THREADBEAR_CHECK_CHANGED_FILE: path.join(c.root, 'changes'),
       });
       assert.equal(result.status, 0, result.out);
       assert.match(step(result.out, 'iphone app build') ?? '', arch === 'arm64' ? /^ok / : /^skip .*Apple silicon/, result.out);

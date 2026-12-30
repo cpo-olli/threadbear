@@ -25,4 +25,6 @@ crons.interval('arm thread clears', { minutes: 10 }, internal.sync.armClears, {}
 crons.interval('prune machine history', { hours: 24 }, internal.machines.pruneHistory, {});
 // Hosted pages' visitor write limits whose windows are over (artifacts.ts).
 crons.interval('prune artifact write limits', { hours: 1 }, internal.artifacts.pruneWriteLimits, {});
+// What a move of the owner's cloud runner left on Fly, once it's due to go (cloudHost.ts tidy).
+crons.interval('tidy the cloud runner', { hours: 1 }, internal.cloudHost.tidy, {});
 export default crons;

@@ -130,6 +130,19 @@ impl Threadbear {
             params["project"] = json!(project);
         }
         cx.notify();
+        self.start_maker(params, window, cx, Self::made_plugin);
+    }
+
+    /// Starts the thread the runner's brief for `params` is for, then hands
+    /// it, or why there isn't one, to `then`.
+    pub(super) fn start_maker(
+        &mut self,
+        params: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<ThreadSummary, String>, &mut Window, &mut Context<Self>)
+            + 'static,
+    ) {
         let client = self.client.clone();
         cx.spawn_in(window, async move |this, cx| {
             let brief = call_action(client.clone(), "plugins.brief", params).await;
@@ -149,10 +162,23 @@ impl Threadbear {
                     .filter(|t| !t.id.is_empty())
                     .ok_or_else(|| "The runner didn't say what thread it started.".to_owned())
             });
-            this.update_in(cx, |this, window, cx| this.made_plugin(made, window, cx))
+            this.update_in(cx, |this, window, cx| then(this, made, window, cx))
                 .ok();
         })
         .detach();
+    }
+
+    pub(super) fn open_maker(
+        &mut self,
+        thread: ThreadSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = thread.id.clone();
+        if !self.threads.contains_key(&id) {
+            self.store_reply_summary(thread);
+        }
+        self.open_thread_from_page(id, window, cx);
     }
 
     fn make_thread_params(&self, brief: &Value) -> Value {
@@ -169,8 +195,11 @@ impl Threadbear {
         };
         let text = brief["text"].as_str().unwrap_or_default();
         let mut params = draft.create_params(text, Vec::new(), false);
-        // It reads the project and writes in your home folder: nothing to land.
-        params["worktree"] = json!(false);
+        // One made for a wish reads the project and writes in your home folder, so
+        // there's nothing to land. A repo's old patches are changed in the repo.
+        if brief["lands"] != true {
+            params["worktree"] = json!(false);
+        }
         params
     }
 
@@ -191,11 +220,7 @@ impl Threadbear {
                 let get = &mut self.plugins_page.get;
                 get.wish.typed("");
                 get.project = None;
-                let id = thread.id.clone();
-                if !self.threads.contains_key(&id) {
-                    self.store_reply_summary(thread);
-                }
-                self.open_thread_from_page(id, window, cx);
+                self.open_maker(thread, window, cx);
             }
             Err(why) => self.plugins_page.get.problem = Some(why),
         }
@@ -210,7 +235,7 @@ impl Threadbear {
             let action = MenuAction::Plugin(PluginAction::MakeFor { folder });
             MenuRow::item(title, symbol, action).checked(on)
         };
-        let mut folders = self.plugin_project_choices(&[]);
+        let mut folders = self.plugin_project_choices();
         // One chosen by hand, that no thread's in.
         folders.extend(picked.clone().filter(|f| !folders.contains(f)));
         let mut rows = vec![

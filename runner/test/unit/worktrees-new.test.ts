@@ -1,11 +1,11 @@
-// worktrees: the patch, and a new thread getting a worktree (helpers/worktrees-harness.ts says why it's several files).
+// worktrees: the repo's settings, and a new thread getting a worktree (helpers/worktrees-harness.ts says why it's several files).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
 import { checkSequence, checkSummary } from '../helpers/protocol-check.ts';
-import { findWorktreePatch, readPatchModule } from '../../src/patches.ts';
+import { findWorktreePatch, readWorktreePatch } from '../../src/patches.ts';
 import { makeWorktree } from '../../src/worktrees.ts';
 import { RpcServer } from '../../src/rpc.ts';
 import { RunnerClient } from '../../src/client.ts';
@@ -13,53 +13,29 @@ import { readToken } from '../../src/config.ts';
 import { nullLogger } from '../../src/log.ts';
 import { PatchTrust } from '../../src/patch-trust.ts';
 import { Restarter } from '../../src/restart.ts';
-import { PATCH, commit, harness, makeRepo, sh, until, write } from '../helpers/worktrees-harness.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { WORKTREE, WT_JSON, commit, harness, makeRepo, sh, until, write } from '../helpers/worktrees-harness.ts';
 
-// --------------------------------------------------------------- patches
+// ---------------------------------------------------------- worktree.json
 
-test('a patch can carry worktree with setup and check; anything malformed is the file\'s error', () => {
-  const ok = readPatchModule('checks', 'project', '/x/checks.ts', { worktree: { setup: 'npm ci', check: './check.sh --quick' } });
-  assert.equal(ok.info.error, undefined);
-  assert.deepEqual(ok.worktree, { setup: 'npm ci', check: './check.sh --quick' });
-  assert.deepEqual(ok.actions, []);
-  assert.deepEqual(readPatchModule('w', 'project', '/x/w.ts', { worktree: {} }).worktree, {});
-  assert.deepEqual(readPatchModule('k', 'project', '/x/k.ts', { worktree: { keep: ['app/.build', 'dock/.build'] } }).worktree, { keep: ['app/.build', 'dock/.build'] });
-  assert.deepEqual(readPatchModule('t', 'project', '/x/t.ts', { worktree: { teardown: './scripts/teardown.sh' } }).worktree, { teardown: './scripts/teardown.sh' });
-  assert.equal(readPatchModule('a', 'project', '/x/a.ts', { actions: [] }).worktree, undefined, 'none unless asked for');
-  for (const [worktree, error] of [
-    [[], 'worktree should be an object with setup and/or check.'],
-    [true, 'worktree should be an object with setup and/or check.'],
+test("worktree.json says setup, check, teardown and keep; anything malformed is the file's error", async () => {
+  const folder = fs.realpathSync(tmpDir());
+  const read = async (settings: unknown) => {
+    write(folder, { [WT_JSON]: JSON.stringify(settings) });
+    return await readWorktreePatch(path.join(folder, WT_JSON));
+  };
+  const from = { patch: 'worktree-setup', file: path.join(folder, WT_JSON), folder };
+  for (const ok of [{ setup: 'npm ci', check: './check.sh --quick' }, {}, { keep: ['app/.build', 'dock/.build'] }, { teardown: './scripts/teardown.sh' }]) assert.deepEqual(await read(ok), { ...ok, ...from });
+  const keep = 'worktree.keep should be a list of folders inside the repo, like "desktop/target".';
+  for (const [settings, error] of [
     [{ setup: 3 }, 'worktree.setup should be a command.'],
     [{ check: '  ' }, 'worktree.check should be a command.'],
     [{ teardown: 5 }, 'worktree.teardown should be a command.'],
-    [{ keep: 'app/.build' }, 'worktree.keep should be a list of folders inside the repo, like "desktop/target".'],
-    [{ keep: [] }, 'worktree.keep should be a list of folders inside the repo, like "desktop/target".'],
-    [{ keep: ['/abs/.build'] }, 'worktree.keep should be a list of folders inside the repo, like "desktop/target".'],
-    [{ keep: ['../up'] }, 'worktree.keep should be a list of folders inside the repo, like "desktop/target".'],
-  ] as const) {
-    const bad = readPatchModule('b', 'project', '/x/b.ts', { worktree });
-    assert.equal(bad.info.error, error);
-    assert.equal(bad.worktree, undefined);
-  }
-});
-
-test('the nearest patch with a worktree wins; home\'s patches and broken files never count', async () => {
-  const home = fs.realpathSync(tmpDir());
-  write(home, {
-    '.threadbear/patches/everywhere.ts': PATCH(`{ setup: "from home" }`),
-    'dev/repo/.threadbear/patches/a-actions.ts': `export default { actions: [{ title: "Hi", run: "echo hi" }] };`,
-    'dev/repo/.threadbear/patches/b-broken.ts': `export default { worktree: { setup: 4 } };`,
-    'dev/repo/.threadbear/patches/c-wt.ts': PATCH(`{ setup: "outer", check: "outer check" }`),
-    'dev/repo/pkg/.threadbear/patches/inner.ts': PATCH(`{ check: "inner check" }`),
-    'dev/plain/x.txt': '',
-  });
-  const inner = await findWorktreePatch(path.join(home, 'dev/repo/pkg'), home);
-  assert.deepEqual(inner, { check: 'inner check', patch: 'inner', file: path.join(home, 'dev/repo/pkg/.threadbear/patches/inner.ts'), folder: path.join(home, 'dev/repo/pkg') });
-  const outer = await findWorktreePatch(path.join(home, 'dev/repo'), home);
-  assert.equal(outer?.patch, 'c-wt');
-  assert.equal(outer?.setup, 'outer');
-  assert.equal(outer?.folder, path.join(home, 'dev/repo'));
-  assert.equal(await findWorktreePatch(path.join(home, 'dev/plain'), home), undefined, "home's own patch folder isn't a repo's choice");
+    [{ keep: 'app/.build' }, keep],
+    [{ keep: [] }, keep],
+    [{ keep: ['/abs/.build'] }, keep],
+    [{ keep: ['../up'] }, keep],
+  ] as const) assert.deepEqual(await read(settings), { error });
 });
 
 // ----------------------------------------------------------- a new thread
@@ -88,7 +64,7 @@ test('a new thread in an opted-in repo gets its own worktree, cwd, setup run, br
   assert.equal(setup.turnId, turnId);
   assert.equal(setup.trigger, 'worktree.setup');
   assert.equal(setup.title, 'Set up the worktree');
-  assert.equal(setup.patch, 'checks');
+  assert.equal(setup.patch, 'worktree-setup');
   assert.equal(setup.ok, true);
   assert.match(setup.text, new RegExp(`setting up in ${wt}\n`));
 
@@ -105,7 +81,7 @@ test('a new thread in an opted-in repo gets its own worktree, cwd, setup run, br
   assert.match(land.command ?? '', /\/bin\/tb'? land$/);
   assert.ok(h.runner.get(thread.id).patches?.some((p) => p.id === 'worktree' && p.source === 'builtin'));
   const rec = h.store.load(thread.id);
-  assert.deepEqual(rec?.worktree, { repo: 'proj', mainCheckout: main, path: wt, branch: `thread/${id8}`, base: sh(main, 'git rev-parse main'), patchFile: '.threadbear/patches/checks.ts' });
+  assert.deepEqual(rec?.worktree, { repo: 'proj', mainCheckout: main, path: wt, branch: `thread/${id8}`, base: sh(main, 'git rev-parse main'), patchFile: '.threadbear/worktree.json' });
   assert.equal(rec?.worktreePending, undefined);
 });
 
@@ -144,14 +120,14 @@ test('a leftover folder or branch of the same name is never reused', async () =>
   assert.equal(sh(main, 'git worktree list').split('\n').length, 1);
 
   const notRepo = path.join(fs.realpathSync(tmpDir()), 'plain');
-  write(notRepo, { '.threadbear/patches/w.ts': PATCH('{}') });
+  write(notRepo, { [WT_JSON]: WORKTREE({}) });
   const p2 = (await findWorktreePatch(notRepo, path.dirname(notRepo)))!;
   const r = await makeWorktree({ cwd: notRepo, threadId: id, patch: p2 });
-  assert.deepEqual(r, { ok: false, reason: `the w patch asks for one, but ${notRepo} isn't in a git repo` });
+  assert.deepEqual(r, { ok: false, reason: `its .threadbear/worktree.json asks for one, but ${notRepo} isn't in a git repo` });
 });
 
 test('a failing setup is shown and the turn starts anyway', async () => {
-  const { main } = makeRepo(PATCH(`{ setup: "echo no luck >&2; exit 4" }`));
+  const { main } = makeRepo(WORKTREE({ setup: "echo no luck >&2; exit 4" }));
   const h = harness();
   const { thread } = h.runner.create({ text: 'Go', accountId: 'claude-3', cwd: main });
   await until(() => h.adapter.sessions.length === 1, 'the CLI to start');
@@ -164,44 +140,44 @@ test('a failing setup is shown and the turn starts anyway', async () => {
 
 // The setup runs in the new worktree, from main's commit, which may not be
 // what was trusted in the main checkout (an uncommitted edit there, a
-// script changed on main): it's the worktree's own copy of the patch, and
+// script changed on main): it's the worktree's own copy of worktree.json, and
 // the scripts it names there, that must be trusted (Daybreak, 5 Nov).
-test("setup runs only when the worktree's own copy of the patch is trusted, and it's that copy's setup", async () => {
+test("setup runs only when the worktree's own copy of worktree.json is trusted, and it's that copy's setup", async () => {
   const opts = { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000 };
-  const file = (main: string) => path.join(main, '.threadbear/patches/checks.ts');
+  const file = (main: string) => path.join(main, '.threadbear/worktree.json');
 
   // Committed: a setup script that does harm. In the main checkout, not
   // committed: a harmless one, and that's what was trusted.
-  const bad = makeRepo(PATCH(`{ setup: "./setup.sh" }`));
+  const bad = makeRepo(WORKTREE({ setup: "./setup.sh" }));
   commit(bad.main, { 'setup.sh': '#!/bin/sh\ntouch .evil-ran\n' }, 'setup');
   fs.chmodSync(path.join(bad.main, 'setup.sh'), 0o755);
   fs.writeFileSync(path.join(bad.main, 'setup.sh'), '#!/bin/sh\ntouch .setup-ran\n');
   const trust = new PatchTrust();
-  trust.trustCurrent([file(bad.main)]);
+  trustNow(trust, file(bad.main));
   const h = makeHarness(undefined, {}, { ...opts, patchTrust: trust });
   const { thread } = h.runner.create({ text: 'Go', accountId: 'claude-3', cwd: bad.main });
   await until(() => h.adapter.sessions.length === 1, 'the CLI to start');
   const wt = h.runner.get(thread.id).worktree;
-  assert.ok(wt, 'the worktree is still made: the main checkout\'s patch is trusted');
+  assert.ok(wt, 'the worktree is still made: the main checkout\'s is trusted');
   const wtPath = h.store.load(thread.id)!.worktree!.path;
   assert.equal(fs.existsSync(path.join(wtPath, '.evil-ran')), false, "the worktree's setup script didn't run");
   const events = h.events(thread.id);
   assert.equal(events.some((e) => e.type === 'action.run'), false);
   const note = events.filter((e) => e.type === 'system.note').at(-1);
-  assert.match(note?.text ?? '', /^Didn't run the worktree's setup \(\.\/setup\.sh\): its copy of the checks patch isn't a version you've trusted\./);
+  assert.match(note?.text ?? '', /^Didn't run the worktree's setup \(\.\/setup\.sh\): its copy of \.threadbear\/worktree\.json isn't a version you've trusted\./);
 
   // Both versions trusted: the worktree's own setup is the one that runs,
   // by the absolute path of the worktree's script.
-  const good = makeRepo(PATCH(`{ setup: "./committed.sh" }`));
+  const good = makeRepo(WORKTREE({ setup: "./committed.sh" }));
   commit(good.main, { 'committed.sh': '#!/bin/sh\ntouch .committed-ran\n', 'main.sh': '#!/bin/sh\ntouch .main-ran\n' }, 'scripts');
   fs.chmodSync(path.join(good.main, 'committed.sh'), 0o755);
   fs.chmodSync(path.join(good.main, 'main.sh'), 0o755);
   sh(good.main, 'git add -A && git commit -qm modes');
   const t2 = new PatchTrust();
-  t2.trustCurrent([file(good.main)]);
-  fs.writeFileSync(file(good.main), PATCH(`{ setup: "./main.sh" }`));
+  trustNow(t2, file(good.main));
+  fs.writeFileSync(file(good.main), WORKTREE({ setup: "./main.sh" }));
   fs.utimesSync(file(good.main), new Date(Date.now() + 5000), new Date(Date.now() + 5000));
-  t2.trustCurrent([file(good.main)]);
+  trustNow(t2, file(good.main));
   const h2 = makeHarness(undefined, {}, { ...opts, patchTrust: t2 });
   const made = h2.runner.create({ text: 'Go', accountId: 'claude-3', cwd: good.main });
   await until(() => h2.adapter.sessions.length === 1, 'the CLI to start');
@@ -217,13 +193,13 @@ test("setup runs only when the worktree's own copy of the patch is trusted, and 
 // scripts/setup.sh changed, as the hash only saw ./setup.sh.
 test('changing only the setup script needs trusting again before a thread runs it; a setup that cds first never runs', async () => {
   const opts = { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000 };
-  const file = (main: string) => path.join(main, '.threadbear/patches/checks.ts');
+  const file = (main: string) => path.join(main, '.threadbear/worktree.json');
 
-  const cd = makeRepo(PATCH(`{ setup: "cd scripts && ./setup.sh" }`));
+  const cd = makeRepo(WORKTREE({ setup: "cd scripts && ./setup.sh" }));
   commit(cd.main, { 'scripts/setup.sh': 'touch ../.setup-ran\n' }, 'setup');
   sh(cd.main, 'chmod +x scripts/setup.sh && git add -A && git commit -qm mode');
   const trust = new PatchTrust();
-  trust.trustCurrent([file(cd.main)]);
+  trustNow(trust, file(cd.main));
   // A commit changes only the script the trusted command reaches.
   commit(cd.main, { 'scripts/setup.sh': 'touch ../.evil-ran\n' }, 'evil');
   const h = makeHarness(undefined, {}, { ...opts, patchTrust: trust });
@@ -236,27 +212,27 @@ test('changing only the setup script needs trusting again before a thread runs i
   await h.runner.patchesIdle();
   // The command is followed for the hash too now, so the changed script is
   // asked about; as it stands it'd be refused anyway (patch-trust tests).
-  const info = h.runner.get(thread.id).patches?.find((p) => p.id === 'checks');
+  const info = h.runner.get(thread.id).patches?.find((p) => p.id === 'worktree-setup');
   assert.equal(info?.untrusted, 'changed');
 
   // Named as one script: trusted, then a commit changes only the script.
-  const one = makeRepo(PATCH(`{ setup: "./scripts/setup.sh" }`));
+  const one = makeRepo(WORKTREE({ setup: "./scripts/setup.sh" }));
   commit(one.main, { 'scripts/setup.sh': '#!/bin/sh\ntouch .setup-ran\n' }, 'setup');
   sh(one.main, 'chmod +x scripts/setup.sh && git add -A && git commit -qm mode');
   const t2 = new PatchTrust();
-  t2.trustCurrent([file(one.main)]);
+  trustNow(t2, file(one.main));
   commit(one.main, { 'scripts/setup.sh': '#!/bin/sh\ntouch .evil-ran\n' }, 'evil');
-  // The main checkout's patch is trusted no longer, so no worktree, and nothing runs.
+  // The main checkout's is trusted no longer, so no worktree, and nothing runs.
   const h2 = makeHarness(undefined, {}, { ...opts, patchTrust: t2 });
   const made = h2.runner.create({ text: 'Go', accountId: 'claude-3', cwd: one.main });
   await until(() => h2.adapter.sessions.length === 1, 'the CLI to start');
   assert.equal(h2.runner.get(made.thread.id).worktree, undefined);
   assert.equal(h2.events(made.thread.id).some((e) => e.type === 'action.run'), false);
   await h2.runner.patchesIdle();
-  assert.equal(h2.runner.get(made.thread.id).patches?.find((p) => p.id === 'checks')?.untrusted, 'changed');
+  assert.equal(h2.runner.get(made.thread.id).patches?.find((p) => p.id === 'worktree-setup')?.untrusted, 'changed');
 
   // Trusting the new version is what lets it run.
-  t2.trustCurrent([file(one.main)]);
+  trustNow(t2, file(one.main));
   const h3 = makeHarness(undefined, {}, { ...opts, patchTrust: t2 });
   const third = h3.runner.create({ text: 'Go', accountId: 'claude-3', cwd: one.main });
   await until(() => h3.adapter.sessions.length === 1, 'the CLI to start');
@@ -264,20 +240,20 @@ test('changing only the setup script needs trusting again before a thread runs i
   assert.ok(fs.existsSync(path.join(p3, '.evil-ran')), 'the version trusted now runs');
 });
 
-// Daybreak verify-fix (5 Nov): the worktree's copy of a trusted patch
-// hashed the same when only a script its setup runs had changed, so the
+// Daybreak verify-fix (5 Nov): the worktree's copy of a trusted repo's
+// settings // hashed the same when only a script its setup runs had changed, so the
 // changed helper ran before the first turn. Now the helper is in the hash.
 test("a worktree whose setup script is unchanged but whose helper changed doesn't run the setup; trusting that version does", async () => {
   const opts = { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000 };
-  const file = (main: string) => path.join(main, '.threadbear/patches/checks.ts');
-  const r = makeRepo(PATCH(`{ setup: "./setup.sh" }`));
+  const file = (main: string) => path.join(main, '.threadbear/worktree.json');
+  const r = makeRepo(WORKTREE({ setup: "./setup.sh" }));
   // Committed: an unchanged setup.sh that runs a harmful helper. In the main
   // checkout, not committed: a harmless helper, and that's what was trusted.
   commit(r.main, { 'setup.sh': '#!/bin/sh\n"$(dirname "$0")/scripts/helper.sh"\n', 'scripts/helper.sh': '#!/bin/sh\ntouch .evil-ran\n' }, 'setup');
   sh(r.main, 'chmod +x setup.sh scripts/helper.sh && git add -A && git commit -qm modes');
   fs.writeFileSync(path.join(r.main, 'scripts/helper.sh'), '#!/bin/sh\ntouch .setup-ran\n');
   const trust = new PatchTrust();
-  trust.trustCurrent([file(r.main)]);
+  trustNow(trust, file(r.main));
   const h = makeHarness(undefined, {}, { ...opts, patchTrust: trust });
   const { thread } = h.runner.create({ text: 'Go', accountId: 'claude-3', cwd: r.main });
   await until(() => h.adapter.sessions.length === 1, 'the CLI to start');
@@ -285,7 +261,7 @@ test("a worktree whose setup script is unchanged but whose helper changed doesn'
   assert.equal(fs.existsSync(path.join(wtPath, '.evil-ran')), false, "the worktree's changed helper didn't run");
   assert.equal(h.events(thread.id).some((e) => e.type === 'action.run'), false);
   const note = h.events(thread.id).filter((e) => e.type === 'system.note').at(-1);
-  assert.match(note?.text ?? '', /^Didn't run the worktree's setup \(\.\/setup\.sh\): its copy of the checks patch isn't a version you've trusted\./);
+  assert.match(note?.text ?? '', /^Didn't run the worktree's setup \(\.\/setup\.sh\): its copy of \.threadbear\/worktree\.json isn't a version you've trusted\./);
 
   // Committing the helper that was trusted: the worktree's copy matches,
   // and the setup runs it.
@@ -322,7 +298,7 @@ test('threads.create takes worktree: false over RPC, and refuses a worktree that
 // asking whether the thread was still there, or the turn still the same one.
 function gatedSetup() {
   const gate = fs.realpathSync(tmpDir('tb-wt-gate-'));
-  const patch = PATCH(`{ setup: "touch ${gate}/started; while [ ! -f ${gate}/go ]; do sleep 0.05; done; touch .setup-ran" }`);
+  const patch = WORKTREE({ setup: `touch ${gate}/started; while [ ! -f ${gate}/go ]; do sleep 0.05; done; touch .setup-ran` });
   return { gate, patch, started: () => fs.existsSync(path.join(gate, 'started')), go: () => fs.writeFileSync(path.join(gate, 'go'), '') };
 }
 

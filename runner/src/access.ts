@@ -42,6 +42,15 @@ export const CEILING_REFUSED = 'Not sent: this thread has more access now than t
 // again: schedules.ts checkCreator, runner/new-threads.ts create).
 export const LOWERED_SINCE = 'This thread has less access now. Ask again before making this change.';
 
+// What a thread's agent may do beyond itself: to other threads, projects and
+// machines, and the most its words may be read with there. In its own Sprite
+// (cloud-sprites.ts), whatever its mode, no more than on Ask: its mode is what
+// it may do in there, where hostile code may be speaking for it. The one place
+// that says so; what it does to itself goes by its mode.
+export function reachOf(mode: PermissionMode, inSprite: boolean): PermissionMode {
+  return inSprite ? lowerMode(mode, 'ask') : mode;
+}
+
 // A ceiling as saved: one that isn't a mode (a record from before, a moved
 // thread's record from another Mac) counts as the least, Ask.
 export function ceilingMode(v: unknown): PermissionMode {

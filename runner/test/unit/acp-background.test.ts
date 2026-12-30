@@ -1143,12 +1143,17 @@ test('unsolicited wake with a rejected end_turn whose duplicate ACP result never
 
 test('late wake end_turn while steered message awaits model setup is refused and does not attach to the user turn', async () => {
   const alive = new Set([42060]);
+  const logRoot = tmp();
+  made.push(logRoot);
+  const logFile = path.join(logRoot, 'agent.log');
+  const agentLog = (): Array<Record<string, unknown>> =>
+    fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
   const rig = makeRunnerRig({
     alivePids: alive,
     withEndTurn: true,
     pollMs: 20,
     settleMs: { endTurn: 600, endTurnWaitText: 600, text: 600, idle: 600 },
-    env: { FAKE_ACP_SLOW_SET: '180' },
+    env: { FAKE_ACP_SET_GATE: 'model-set', FAKE_ACP_LOG: logFile },
   });
   try {
     const { thread } = rig.h.runner.create({
@@ -1158,14 +1163,17 @@ test('late wake end_turn while steered message awaits model setup is refused and
     });
     await until(() => rig.h.runner.get(thread.id).status === 'idle');
 
-    // Change model on the session so the next user prompt awaits session/set_config_option (180ms).
+    // Change model on the session so the next user prompt awaits session/set_config_option.
     await rig.session().setModel('fake/two');
 
     alive.delete(42060);
     await until(() => rig.h.runner.get(thread.id).background?.some((b) => b.finished === true) === true);
 
     // Start an unsolicited wake whose end_turn waits behind a gate, then release
-    // it immediately after user send() starts awaiting the 180ms applyModel RPC.
+    // it once the user's turn is waiting on its model. The model stays held until
+    // that end_turn is answered: on a timer (180 ms), a loaded machine sent the
+    // user's prompt first, and the call was rightly taken as that turn's own
+    // (bruce, 30 Dec 2026).
     sendWake(rig.session(), {
       thought: 'Reading background output...',
       endTurnGate: 'late-end-turn',
@@ -1175,7 +1183,12 @@ test('late wake end_turn while steered message awaits model setup is refused and
 
     const followAsks = [{ question: 'Confirm the staging deploy looks good.' }];
     await rig.h.runner.send(thread.id, `direct_end_turn ${JSON.stringify({ headline: 'User turn done', needs: 'you', asks: followAsks })}`);
+    await until(() => agentLog().some((m) => m.setHeld));
     sendWakeGate(rig.session(), 'late-end-turn');
+    await until(() => agentLog().some((m) => 'wakeMcpRes' in m));
+    const stale = agentLog().find((m) => 'wakeMcpRes' in m)?.wakeMcpRes as { result?: { isError?: boolean } } | undefined;
+    assert.equal(stale?.result?.isError, true, 'the stale end_turn is refused');
+    sendWakeGate(rig.session(), 'model-set');
     await until(() => rig.h.events(thread.id).filter((e) => e.type === 'turn.completed').length === 2);
 
     const evs = rig.h.events(thread.id);

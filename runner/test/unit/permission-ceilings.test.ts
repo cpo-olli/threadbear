@@ -323,7 +323,7 @@ test("163: the ceiling is taken as the starter asks, so raising it while the thr
     },
     startedThere: (p: { by: PermissionMode }) => watched.push(p),
     // As main.ts has it, with the starter's mode as it is when called.
-    ceilingFor: (_starter: string, mode: string | undefined) => (mode === 'full' || starterMode === 'full' ? 'full' : starterMode),
+    ceilingFor: () => starterMode,
   } as unknown as CrossRunnerDeps);
   await cross.start('starter1', { runner: 'Pixel', text: 'Look into it', permissionMode: 'ask' });
   assert.equal(watched[0]?.by, 'ask');
@@ -897,11 +897,7 @@ test('a remote start takes the asker\'s mode as its card was shown, if that was 
     createThere: async () => ({ id: 'remote-1' }),
     startedThere: (p: { by: PermissionMode }) => watched.push(p),
     // As main.ts: saved mode now Full (raised while the card waited).
-    ceilingFor: (_s: string, mode: string | undefined, askerMode?: PermissionMode) => {
-      const saved: PermissionMode = 'full';
-      const base = askerMode === 'ask' ? 'ask' : saved;
-      return mode === 'full' ? 'full' : mode === 'auto' && base === 'ask' ? 'auto' : base;
-    },
+    ceilingFor: (_s: string, askerMode?: PermissionMode) => askerMode ?? 'full',
   } as unknown as CrossRunnerDeps);
   await cross.start('starter1', { runner: 'Pixel', text: 'Look', permissionMode: 'ask', askerMode: 'ask' });
   assert.equal(watched[0]?.by, 'ask');

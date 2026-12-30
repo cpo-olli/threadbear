@@ -1,26 +1,27 @@
-// When an agent below Full access could have written a patch folder with
-// nothing to stop it (docs/protocol/trust.md, "Trusting a repo's patches").
+// When an agent below Full access could have written a `.threadbear` folder
+// with nothing to stop it (docs/protocol/trust.md, "Trusting a repo's worktree
+// setup").
 //
-// A trusted repo's patches load as they are, later versions too, like an
-// installed extension. The runner refuses an edit tool's write to a
+// A trusted repo's worktree.json counts as it is, later versions too. The
+// runner refuses an edit tool's write to a
 // `.threadbear` folder below Full access for every agent, and in Auto
 // Claude's classifier is told not to write one (auto-mode-rules.ts).
-// Where more could write one, the runner notes the time, and a patch file
-// changed in that time asks again rather than loading:
+// Where more could write one, the runner notes the time, and a folder
+// changed in that time waits for you again:
 //
 // - Claude's Edit, Write and NotebookEdit below Full access, as a link
 //   swapped between the runner's check and the write could still land one
-//   in a patch folder: each such call, from the check to its result.
+//   in one: each such call, from the check to its result.
 // - On Linux and Windows, a Claude session below Full access as a whole,
 //   from its start (or its switch down) to its end, as they always were.
 //   Not on a Mac, where these windows were kept short when Claude's
 //   sandbox covered its shell: since that went (Mike, 17 Dec 2026) a shell
-//   below Full on a Mac can write a patch folder without a window noticing,
+//   below Full on a Mac can write one without a window noticing,
 //   part of the same-user gap SECURITY.md accepts.
 // - Codex's extra filesystem access, when you allow it for a turn: the turn.
 //
 // A file's ctime is when its bytes or name last changed, and nothing but the
-// kernel sets it on a Mac or Linux, so a patch folder entry whose ctime falls
+// kernel sets it on a Mac or Linux, so an entry of the folder whose ctime falls
 // in a window was changed while such an agent could have done it. Windows
 // lets a program set it, so there the runner compares the folder's bytes
 // with what it last saw instead (patch-trust.ts).
@@ -34,7 +35,7 @@ import { atomicWriteFileSync } from './fsutil.ts';
 // A file's ctime and the runner's clock are the same clock, but a write can
 // land a little after the tool's result is read, and a coarse disk rounds.
 export const EXPOSURE_SLACK_MS = 2000;
-// Windows older than this are forgotten (a patch folder first looked at
+// Windows older than this are forgotten (a .threadbear first looked at
 // later than that, untouched since, isn't held).
 const EXPOSURE_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_WINDOWS = 5000;

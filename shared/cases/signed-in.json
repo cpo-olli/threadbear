@@ -1,0 +1,27 @@
+{
+  "about": "Whether `claude auth status --json` says somebody signed in to a login's own folder: signedInThere in runner/src/new-logins.ts, for an account being added, and desktop/core/src/claude_signed_in.py, before a year-long token is made. input.answer is what the CLI said; input.configDirectory, the folder it says it read, put in that answer (this one, another, or one that isn't there); input.email, one in the folder's .claude.json. expect is whether it counts as signed in. otherCredentials are the variables both take out before asking.",
+  "platforms": ["desktop", "runner"],
+  "otherCredentials": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"],
+  "cases": [
+    {"name": "a claude.ai sign-in", "input": {"answer": {"loggedIn": true, "authMethod": "claude.ai"}, "configDirectory": "this"}, "expect": true},
+    {"name": "a Console sign-in", "input": {"answer": {"loggedIn": true, "authMethod": "api_key", "apiKeySource": "/login managed key"}, "configDirectory": "this"}, "expect": true},
+    {"name": "no method said", "input": {"answer": {"loggedIn": true}, "configDirectory": "this"}, "expect": true},
+    {"name": "nobody", "input": {"answer": {"loggedIn": false, "authMethod": "none"}, "configDirectory": "this"}, "expect": false},
+    {"name": "nobody, with an email left behind", "input": {"answer": {"loggedIn": false, "authMethod": "none"}, "email": "a@example.com"}, "expect": false},
+    {"name": "loggedIn not a yes or no", "input": {"answer": {"loggedIn": "true", "authMethod": "claude.ai"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a key in the environment", "input": {"answer": {"loggedIn": true, "authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a key from nowhere said", "input": {"answer": {"loggedIn": true, "authMethod": "api_key"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a key, no method said", "input": {"answer": {"loggedIn": true, "apiKeySource": "ANTHROPIC_API_KEY"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a token in the environment or in managed settings", "input": {"answer": {"loggedIn": true, "authMethod": "oauth_token"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a key helper", "input": {"answer": {"loggedIn": true, "authMethod": "api_key_helper", "apiKeySource": "apiKeyHelper"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a cloud provider", "input": {"answer": {"loggedIn": true, "authMethod": "third_party", "apiProvider": "bedrock"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a method nobody has heard of", "input": {"answer": {"loggedIn": true, "authMethod": "something_new"}, "configDirectory": "this"}, "expect": false},
+    {"name": "a method that's null", "input": {"answer": {"loggedIn": true, "authMethod": null}, "configDirectory": "this"}, "expect": false},
+    {"name": "another folder's", "input": {"answer": {"loggedIn": true, "authMethod": "claude.ai"}, "configDirectory": "other", "email": "a@example.com"}, "expect": false},
+    {"name": "a folder that isn't there", "input": {"answer": {"loggedIn": true, "authMethod": "claude.ai"}, "configDirectory": "gone", "email": "a@example.com"}, "expect": false},
+    {"name": "no folder said, and nothing in this one", "input": {"answer": {"loggedIn": true, "authMethod": "claude.ai"}}, "expect": false},
+    {"name": "no folder said, and an account in this one", "input": {"answer": {"loggedIn": true}, "email": "a@example.com"}, "expect": true},
+    {"name": "not JSON", "input": {"answer": "Not logged in", "email": "a@example.com"}, "expect": false},
+    {"name": "JSON that isn't an answer", "input": {"answer": [true], "email": "a@example.com"}, "expect": false}
+  ]
+}

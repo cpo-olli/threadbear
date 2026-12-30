@@ -11,7 +11,7 @@
 //! fetches it and says what's in its files, and only that can be allowed.
 use crate::plugins_page::{
     installed_detail, line, sketch, string, trust_request, words, Access, Act, AddsKind, Detail,
-    Installed, MainButton, Pick, Place, Shared, Sketch, Tile,
+    Installed, MainButton, Pick, Shared, Sketch, Tile,
 };
 use chrono::{DateTime, TimeZone};
 use serde_json::{json, Value};
@@ -65,6 +65,8 @@ impl Listed {
             ("sidebar.right", "A panel")
         } else if kinds().any(|k| k == AddsKind::Button) {
             ("cursorarrow.click", "A button")
+        } else if kinds().any(|k| k == AddsKind::Section) {
+            ("list.bullet", "A section in the thread list")
         } else {
             ("terminal", "A check after each turn")
         };
@@ -217,15 +219,9 @@ impl Directory {
         }
     }
 
-    pub fn detail<Tz: TimeZone>(
-        &self,
-        id: &str,
-        place: &Place,
-        home: &str,
-        now: &DateTime<Tz>,
-    ) -> Option<Detail> {
+    pub fn detail<Tz: TimeZone>(&self, id: &str, home: &str, now: &DateTime<Tz>) -> Option<Detail> {
         let shared = &self.known.get(id)?.shared;
-        let mut d = installed_detail(self.plugin(id)?, place, false, home, now);
+        let mut d = installed_detail(self.plugin(id)?, home, now);
         d.from = shared.from();
         d.removable = false;
         if let Some(sheet) = &mut d.sheet {
@@ -237,7 +233,6 @@ impl Directory {
         d.main = match self.read(id) {
             Some(Err(why)) => {
                 d.problems.push(why.clone());
-                d.choose = None;
                 Some(MainButton {
                     act: Act::LookAgain,
                     label: "Try again",
@@ -262,18 +257,14 @@ impl Directory {
     }
 
     /// `plugins.addListed` for what's on screen, or why it can't be sent yet.
-    pub fn request(&self, id: &str, place: &Place) -> Result<Value, &'static str> {
+    pub fn request(&self, id: &str) -> Result<Value, &'static str> {
         let (Some(Ok(p)), Some(look)) = (self.read(id), self.looks.get(id)) else {
             return Err(FETCHING);
         };
-        let yes = trust_request(p, place)?;
-        let mut ask = json!({ "listing": id, "which": look.which, "digest": yes["digest"], "reach": yes["reach"] });
-        for key in ["projects", "everywhere"] {
-            if !yes[key].is_null() {
-                ask[key] = yes[key].clone();
-            }
-        }
-        Ok(ask)
+        let yes = trust_request(p)?;
+        Ok(
+            json!({ "listing": id, "which": look.which, "digest": yes["digest"], "reach": yes["reach"], "everywhere": true }),
+        )
     }
 }
 
@@ -327,15 +318,8 @@ mod tests {
         d
     }
 
-    fn page(d: &Directory, id: &str, place: &Place) -> Detail {
-        d.detail(id, place, "/Users/alex", &Utc::now()).unwrap()
-    }
-
-    fn at(folder: &str) -> Place {
-        Place {
-            everywhere: false,
-            projects: vec![folder.to_owned()],
-        }
+    fn page(d: &Directory, id: &str) -> Detail {
+        d.detail(id, "/Users/alex", &Utc::now()).unwrap()
     }
 
     #[test]
@@ -366,33 +350,29 @@ mod tests {
     #[test]
     fn its_page_waits_for_its_files_before_it_can_be_turned_on() {
         let mut d = directory(&["ann/a"]);
-        let here = at("/w/walkies");
-        let before = page(&d, "ann/a", &here);
+        let before = page(&d, "ann/a");
         let main = before.main.unwrap();
         assert_eq!((main.act, main.label), (Act::AddListed, "Turn on"));
         assert!(main.spins && main.blocked == Some(FETCHING));
         assert!(before.sheet.is_none(), "nothing's been read to agree to");
-        assert!(d.request("ann/a", &here).is_err());
+        assert!(d.request("ann/a").is_err());
 
         assert!(d.look("ann/a") && !d.look("ann/a"));
         d.looked("ann/a", Ok(&found_in("ann/a", json!({}))));
-        let after = page(&d, "ann/a", &here);
+        let after = page(&d, "ann/a");
         assert_eq!(after.main.unwrap().blocked, None);
         let sheet = after.sheet.unwrap();
-        assert_eq!(sheet.title, "Turn on Page weight in walkies?");
+        assert_eq!(sheet.title, "Turn on Page weight?");
         assert_eq!(sheet.from, "Shared by ann. Nobody has checked it.");
         assert_eq!(
             sheet.sections[0].lines[0].code.as_deref(),
             Some("./bin/weigh")
         );
         assert_eq!(
-            d.request("ann/a", &here).unwrap(),
-            json!({ "listing": "ann/a", "which": "81 12 abc", "digest": "d1", "reach": ["run:a"], "projects": ["/w/walkies"] })
+            d.request("ann/a").unwrap(),
+            json!({ "listing": "ann/a", "which": "81 12 abc", "digest": "d1", "reach": ["run:a"], "everywhere": true })
         );
-        // It runs commands, so it needs a project before it can go on.
-        let nowhere = page(&d, "ann/a", &Place::default());
-        assert!(nowhere.main.unwrap().blocked.is_some());
-        let shared = nowhere.shared.unwrap();
+        let shared = after.shared.unwrap();
         assert_eq!(shared.at, "github.com/ann/a");
         assert_eq!(shared.owner_url, "https://github.com/ann");
     }
@@ -400,25 +380,24 @@ mod tests {
     #[test]
     fn one_that_cant_be_had_says_why_and_can_be_tried_again() {
         let mut d = directory(&["ann/a"]);
-        let here = at("/w/a");
         d.look("ann/a");
         d.looked("ann/a", Err("It couldn't be fetched from GitHub".into()));
-        let p = page(&d, "ann/a", &here);
+        let p = page(&d, "ann/a");
         assert_eq!(p.problems, ["It couldn't be fetched from GitHub"]);
         let main = p.main.unwrap();
         assert_eq!((main.act, main.blocked), (Act::LookAgain, None));
-        assert!(p.sheet.is_none() && p.choose.is_none());
+        assert!(p.sheet.is_none());
         assert!(d.look("ann/a"));
-        assert!(page(&d, "ann/a", &here).main.unwrap().spins);
+        assert!(page(&d, "ann/a").main.unwrap().spins);
         // Wrong once it's here, or more than one of these may be.
         for (over, why) in [
             (json!({ "problem": "It's odd." }), "It's odd."),
             (json!({ "access": "full" }), FULL),
         ] {
             d.looked("ann/a", Ok(&found_in("ann/a", over)));
-            let p = page(&d, "ann/a", &here);
+            let p = page(&d, "ann/a");
             assert_eq!(p.problems, [why]);
-            assert!(p.sheet.is_none() && d.request("ann/a", &here).is_err());
+            assert!(p.sheet.is_none() && d.request("ann/a").is_err());
         }
     }
 
@@ -431,11 +410,11 @@ mod tests {
             }
             let list = Snapshot::decode(&json!({ "ui": true, "plugins": [{
                 "id": "a", "dir": "/h/plugin-downloads/ann--a/k", "name": "a", "enabled": true, "valid": true, "trustState": "trusted", "digest": "d1", "access": "limited",
-                "adds": [], "reach": [], "projects": ["/w/a"], "running": { "digest": "d1", "version": "1.0.0" },
+                "adds": [], "reach": [], "running": { "digest": "d1", "version": "1.0.0" },
                 "versions": [{ "digest": "d1", "how": "you", "running": true }], "from": base }] }));
             list.installed[0].clone()
         };
-        let show = |p: &Installed| installed_detail(p, &Place::of(p), false, "/h", &Utc::now());
+        let show = |p: &Installed| installed_detail(p, "/h", &Utc::now());
         let d = show(&have(json!({})));
         assert_eq!(d.from, "From github.com/ann/a");
         assert!(d.shared.is_some() && d.notes.is_empty() && d.on == Some(true));

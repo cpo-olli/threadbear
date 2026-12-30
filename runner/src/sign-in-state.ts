@@ -21,6 +21,7 @@ import type { Account } from './protocol.ts';
 import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
 import { yearTokenEnds } from './year-token.ts';
+import type { NewLogins } from './new-logins.ts';
 
 // How often every Claude login is asked again: often enough that signing
 // one back in shows within minutes, and each ask is a fifth of a second.
@@ -157,6 +158,9 @@ export type SignInOptions = {
   file?: string;
   // Existing directory the CLI runs from (paths.run(home)); defaults to os.homedir().
   cwd?: string;
+  // The logins being added, which `accounts` doesn't have until somebody has
+  // signed in: asked with the others.
+  adding?: { logins: Pick<NewLogins, 'waiting' | 'stamp' | 'answered' | 'moved'>; env: (account: Account) => NodeJS.ProcessEnv };
   // Injectable mtime stat for tests (default: fs.statSync(file).mtimeMs; never reads file contents).
   statMtime?: (file: string) => number | undefined;
 };
@@ -310,9 +314,9 @@ export class SignInState {
     if (agy.length) this.save();
     pruned ||= agy.length > 0;
     if (pruned) this.changed();
-    const list = this.o.accounts().filter((a) => a.provider === 'claude' && (accountId === undefined || a.id === accountId));
     await this.queue(async () => {
-      for (const a of list) {
+      if (await this.checkAdding(accountId)) this.changed();
+      for (const a of this.o.accounts().filter((x) => x.provider === 'claude' && (accountId === undefined || x.id === accountId))) {
         if (this.stopped) return;
         await this.check(a);
       }
@@ -328,6 +332,7 @@ export class SignInState {
     const before = this.viewsKey();
     const pruned = this.pruneCodexRefusals();
     await this.queue(async () => {
+      await this.checkAdding();
       for (const a of this.o.accounts().filter((x) => x.provider === 'claude')) {
         if (this.stopped) return;
         await this.check(a, false);
@@ -335,6 +340,43 @@ export class SignInState {
     });
     if (pruned || this.viewsKey() !== before) this.changed();
     if (!this.stopped) this.timer = this.o.clock.setTimeout(() => void this.checkAll(), CHECK_MS);
+  }
+
+  // A sign-in finished in a login being added after its app stopped waiting
+  // (Cancel, a quit), seen at the runner's next look at its folders rather
+  // than the next sweep.
+  async lookAtAdding(): Promise<void> {
+    if (this.stopped || !this.o.adding?.logins.moved()) return;
+    await this.queue(async () => {
+      if (await this.checkAdding()) this.changed();
+    });
+  }
+
+  // Asks about the logins being added. One that's signed in is a login from
+  // here on, in `accounts` too. Returns whether any was.
+  private async checkAdding(accountId?: string): Promise<boolean> {
+    const adding = this.o.adding;
+    let any = false;
+    for (const a of adding?.logins.waiting() ?? []) {
+      if (this.stopped || !adding) break;
+      if (accountId !== undefined && a.id !== accountId) continue;
+      const stamp = adding.logins.stamp(a);
+      try {
+        const said = await this.ask(a, adding.env(a));
+        if (this.stopped || !adding.logins.answered(a, stamp, said)) continue;
+        any = true;
+        const status = parseAuthStatus(said);
+        if (status) this.readings.set(a.id, { ...status, checkedAt: this.o.clock.now() });
+        this.o.log.info('a new Claude login is signed in', { accountId: a.id });
+      } catch (e) {
+        if (!this.stopped) this.o.log.warn('sign-in: could not check a login being added', { accountId: a.id, error: String(e) });
+      }
+    }
+    return any;
+  }
+
+  private ask(account: Account, env = this.o.env(account)): Promise<string> {
+    return (this.o.exec ?? realExec)(this.claudePath, ['auth', 'status', '--json'], env, this.o.cwd);
   }
 
   private viewsKey(): string {
@@ -354,7 +396,7 @@ export class SignInState {
     if (account.yearToken) return;
     let status: AuthStatus | undefined;
     try {
-      status = parseAuthStatus(await (this.o.exec ?? realExec)(this.claudePath, ['auth', 'status', '--json'], this.o.env(account), this.o.cwd));
+      status = parseAuthStatus(await this.ask(account));
     } catch (e) {
       if (!this.stopped) this.o.log.warn('sign-in: could not ask the CLI', { accountId: account.id, error: String(e) });
       return;

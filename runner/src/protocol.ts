@@ -294,7 +294,7 @@ export type CouncilProgress = {
 // which goes between `sitting` and `talking`.
 type CouncilPose = 'writing' | 'sitting' | 'arguing' | 'holding' | 'measuring' | 'judging' | 'asleep';
 
-export type CloudStartStep = 'setup' | 'starting' | 'github' | 'failed';
+export type CloudStartStep = 'setup' | 'starting' | 'github' | 'codex' | 'failed';
 export type ThreadSummary = {
   id: string;
   title: string;
@@ -310,7 +310,7 @@ export type ThreadSummary = {
   // the runner reaches it again (Runner.onNetworkLost).
   waitingForNetwork?: { since: string };
   // Waiting here to start on Cloud (docs/protocol/cloud-start.md).
-  cloudStart?: { step: CloudStartStep; message?: string; repo?: string };
+  cloudStart?: { step: CloudStartStep; message?: string; repo?: string; login?: string; other?: string; signIn?: { message: string; setting?: true } };
   provider: Provider;
   model?: string;
   effort?: EffortLevel;
@@ -381,8 +381,7 @@ export type ThreadSummary = {
   costUsd?: number;
   panels?: Panel[]; // absent when the folder has none
   actions?: Action[]; // likewise
-  hooks?: Hook[]; // likewise
-  patches?: PatchInfo[]; // the patches that apply to the folder, built in and the project's; absent when none
+  patches?: PatchInfo[]; // what of the folder's own waits or runs: its worktree.json, its Claude Code settings, and what's built in; absent when none
   // Background sub-agents and shell jobs the live CLI is still running
   // (and ones just finished whose result it's about to read). Absent when
   // there's none.
@@ -626,90 +625,61 @@ export type Subagent = {
   endedAt?: string;
 };
 
-// An action a patch gives a thread: a chip above the composer that runs a
+// An action a plugin gives a thread: a chip above the composer that runs a
 // command in the thread's folder (its output goes into the transcript as an
 // action.run event), sends a canned prompt, or opens a web page on the
 // device it was pressed on (no RPC, nothing in the transcript).
 type ActionKind = 'command' | 'prompt' | 'url';
 export type Action = {
-  id: string; // "<patch>.<slug of the title>"
+  id: string; // "plugin.<plugin id>.<its id>", or "worktree.land" and the like
   title: string;
   kind: ActionKind;
   command?: string; // kind "command"
   prompt?: string; // kind "prompt"
   url?: string; // kind "url": an http or https page
-  patch: string;
-  folder?: string; // where the command runs (a project patch's: the folder holding its .threadbear/); absent: the thread's folder
-  projectId?: string; // the project whose folder gave it
+  patch: string; // who gave it: "plugin:<id>", or "worktree" and the like for the runner's own
+  folder?: string; // where the command runs; absent: the thread's folder
   note?: string;
-  icon?: string; // an SF Symbol for the chip: the action's own, else its patch's
-  iconFile?: string; // or a picture for it instead (absolute path: an image or a .app)
-  badge?: number; // a count on the chip, from the patch's badge function
+  icon?: string; // an SF Symbol for the chip
+  iconFile?: string; // or a picture for it instead (absolute path)
+  badge?: number; // a count on the chip
 };
 
-// A hook a patch gives a thread: a command the runner runs by itself when
-// something happens (for now, when a turn completes), posted into the
-// transcript like an action, and told to the agent as a new message when
-// `tell` says so.
-type HookTrigger = 'turn.end';
-type HookTell = 'failures' | 'always' | 'never';
-export type Hook = {
-  id: string; // "<patch>.<slug of the title>"
-  title: string;
-  on: HookTrigger;
-  command: string;
-  // What the runner hands the shell instead, for a patch trusted by its hash:
-  // `command`'s script by its absolute path, every word quoted (patch-trust.ts,
-  // automaticCommand). Clients show `command`.
-  exec?: string;
-  edited?: string; // only after a turn that edited a file matching this glob (relative to the folder)
-  tell: HookTell; // when the result goes to the agent as a message
-  patch: string;
-  folder?: string; // as Action's; only edits inside it count
-  projectId?: string;
-  note?: string;
-};
+// When what a plugin's check said after a turn goes to the agent as a message.
+export type HookTell = 'failures' | 'always' | 'never';
 
-// A patch that applies to a thread's folder and where it came from.
-// 'claude': the thread folder's Claude Code settings, listed while they run
-// commands that aren't trusted (claude-trust.ts).
-type PatchSource = 'builtin' | 'home' | 'project' | 'claude';
+// What of the thread's folder has rules of its own, and where it came from:
+// 'project', its `.threadbear/worktree.json`; 'claude', its Claude Code
+// settings, listed while they run commands that aren't trusted
+// (claude-trust.ts); 'builtin', the built-in panels.
+type PatchSource = 'builtin' | 'project' | 'claude';
 export type PatchInfo = {
   id: string;
   source: PatchSource;
-  file?: string; // the module, for home and project patches
+  file?: string; // the worktree.json, or the first settings file
   folder?: string; // the folder it applies from
   projectId?: string; // set when it came from a project's folder
-  error?: string; // set when the file couldn't be loaded; it then gives nothing
-  matched?: string[]; // a tool patch (appliesTo): the paths that made it apply
-  liveError?: string; // a when or badge function that threw or took too long
-  // A patch that loads without a hash (home's) runs something Threadbear
-  // can't follow, so threads that ask first ask before every file edit:
-  // what, where, and what to change (docs/protocol/trust.md, "Agent writes that
-  // run as code").
-  editsAsk?: string;
-  // A project's patch file that isn't trusted yet, so wasn't loaded and
-  // gives nothing (docs/protocol/trust.md, "Trusting a repo's patches"): "new"
-  // when nothing from its folder is trusted, "changed" when an earlier
-  // version was. `hash` is the version patches.trust would trust.
+  error?: string; // set when the file can't be used as it is; nothing in it runs
+  liveError?: string; // why part of it doesn't run here (Windows)
+  // One that isn't trusted yet, so nothing in it runs
+  // (docs/protocol/trust.md, "Trusting a repo's worktree setup"): "new"
+  // when it never was, "changed" when an earlier version was. `hash` is the
+  // version patches.trust would trust.
   untrusted?: 'new' | 'changed';
   hash?: string;
-  helpers?: string[]; // with untrusted: the local files it imports, which the hash covers too
+  helpers?: string[]; // with untrusted: the other files the hash covers
   // With untrusted "changed": what differs from the version last trusted
   // there (docs/protocol/trust.md, "What changed"). Says only; trusts nothing.
   changes?: PatchChanges;
   grants?: string[]; // with untrusted, a folder's Claude settings in a thread that asks first: what they'd let run without asking, in words
-  icon?: string; // the patch file's icon, an SF Symbol
-  iconFile?: string; // or its picture (absolute path: an image or a .app)
 };
 
-// What changed in a waiting patch of a trusted repo: the scripts it runs
-// by themselves since they were approved, or why its folder waits again
+// What changed in a trusted repo's worktree.json that waits again: the
+// scripts it runs since they were approved, or why its folder waits
 // (docs/protocol/trust.md, "What changed").
 export type PatchChanges = {
   since?: string; // ISO time that version was trusted
-  recheck?: true; // nothing on record, and all that was trusted there was before 6 Nov's change to how patches are checked
-  note?: string; // why a trusted repo's patch folder waits for you again (written while a thread without Full access could have, or moved in from another Mac), in words
+  note?: string; // why a trusted repo's .threadbear folder waits for you again (written while a thread without Full access could have, or moved in from another Mac), in words
   files?: {
     path: string; // relative to the folder holding .threadbear/ (absolute outside it)
     was: 'changed' | 'added' | 'removed'; // added: now in the hash, not then (a new helper, or one Threadbear now follows)
@@ -720,26 +690,26 @@ export type PatchChanges = {
   }[];
 };
 
-// A panel a patch gives a thread (docs/protocol/patches.md, "Patches"). The runner
-// works them out from the thread's folder; nothing is persisted.
+// A panel beside a thread, a plugin's or a built-in one (docs/protocol/panels.md).
+// The runner works them out from the thread's folder; nothing is persisted.
 type PanelKind = 'url' | 'image' | 'list';
 export type Panel = {
   id: string; // unique within the thread, e.g. "convex.dashboard"
   title: string; // the tab's label
   kind: PanelKind;
   url?: string; // kind "url": what the panel shows and what Open in browser opens
-  icon?: string; // an SF Symbol name for its button on the app's right-hand rail: its own, else its patch's
-  iconFile?: string; // or a picture instead (absolute path: an image or a .app), the tool's own icon
-  patch: string; // the patch it came from: "convex", "xcode"
+  icon?: string; // an SF Symbol name for its button on the app's right-hand rail
+  iconFile?: string; // or a picture instead (absolute path)
+  patch: string; // where it came from: "plugin:<id>", "convex", "xcode"
   projectId?: string;
   note?: string; // one line about it: the deployment name, the booted device
-  badge?: number; // a count on its rail button, from the patch's badge function
-  summary?: string; // a line or few for its card in Highlights, from the patch's summary function
+  badge?: number; // a count on its rail button
+  summary?: string; // a line or few for its card in Highlights
   convex?: { deployment: string; deploymentUrl: string; team?: string; project?: string }; // the Convex panel's deployment (cloud, or a local one at http://127.0.0.1:<port>), for panels.convexKey
-  from?: string; // a panel button's: the folder whose patch it is (Reply buttons)
+  from?: string; // a panel button's: the folder it's from (Reply buttons)
 };
 
-// One row of a `list` panel, as its patch's `items` function returns it.
+// One row of a `list` panel, as its plugin's script gave it.
 export type PanelItem = {
   title: string;
   detail?: string;
@@ -751,9 +721,6 @@ export type PanelItem = {
   section?: string;
   // Short, faint, at the end of the title's line: a date or a count.
   trailing?: string;
-  // A switch at the end of the title's line; a press sends panels.toggle
-  // (docs/protocol/patches.md, Patches, "Row toggles").
-  toggle?: { id: string; on: boolean; icon?: string; title?: string };
 };
 
 export type BackgroundKind = 'agent' | 'shell' | 'monitor' | 'other';
@@ -934,7 +901,7 @@ export type DesignReview = {
 
 // A button an agent put in its reply (docs/protocol/events.md, "Reply buttons"):
 // pressing it starts a thread with the brief, sends a message to a
-// thread, or opens another folder's patch panel beside this one. Exactly one
+// thread, or opens another folder's web panel beside this one. Exactly one
 // of start, send and panel.
 type ReplyButtonStart = {
   text: string;
@@ -948,8 +915,8 @@ type ReplyButtonStart = {
   why?: string;
 };
 type ReplyButtonSend = { threadId: string; threadTitle: string; text: string };
-// A web panel of another folder's patches (its id there and its title),
-// shown beside the thread whose reply has the button.
+// Another folder's web panel (its id there and its title), shown beside the
+// thread whose reply has the button.
 type ReplyButtonPanel = { cwd: string; panelId: string; title: string };
 export type ReplyButton = {
   id: string;
@@ -1091,7 +1058,7 @@ export type EventBody =
       text: string;
       truncated: boolean;
       durationMs: number;
-      trigger?: HookTrigger | 'worktree.setup' | 'worktree.teardown'; // set when a hook, a new worktree's setup or an archived one's teardown ran it, absent for a chip or tb run
+      trigger?: 'turn.end' | 'worktree.setup' | 'worktree.teardown'; // set when a plugin's check, a new worktree's setup or an archived one's teardown ran it, absent for a chip or tb run
     }
   // Mike edited the message at fromSeq (docs/protocol/threads.md, "Editing a
   // message"): fromSeq..toSeq are gone from the conversation. Outside any turn.

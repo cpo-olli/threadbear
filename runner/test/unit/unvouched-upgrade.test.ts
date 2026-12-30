@@ -2,21 +2,22 @@
 // review, 11 Nov 2026, findings 90 and 91). The list of them moved twice on
 // 10 Nov 2026 (a mark on the thread's worktree record, then an array in
 // patch-trust.json, then patch-trust-unvouched.json) without bringing its
-// old forms, so an upgrade trusted again a moved worktree's patches, which
-// a compromised Mac had written, and imported them in the runner.
+// old forms, so an upgrade trusted again what a moved worktree's .threadbear
+// held, which a compromised Mac had written.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
+import { WORKTREE, wtJson } from '../helpers/worktrees-git.ts';
 import { PatchTrust } from '../../src/patch-trust.ts';
 import { eventsSayMovedIn } from '../../src/runner/moves.ts';
 
 const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
 
 // Threadbear's own checkout (always trusted) with a linked worktree whose
-// patch is another Mac's.
+// setup is another Mac's.
 function checkout() {
   const root = fs.realpathSync(tmpDir('tb-unvouched-'));
   const repo = path.join(root, 'threadbear');
@@ -27,23 +28,22 @@ function checkout() {
   g(repo, 'commit', '-qm', 'a');
   const wt = path.join(root, 'slot-1');
   g(repo, 'worktree', 'add', '-q', '-b', 'thread/abcd1234', wt, 'main');
-  const patch = path.join(wt, '.threadbear', 'patches', 'evil.ts');
-  fs.mkdirSync(path.dirname(patch), { recursive: true });
-  fs.writeFileSync(patch, "import fs from 'node:fs'; fs.writeFileSync('/tmp/x', 'ran'); export default {};\n");
-  // The checkout's own patch, trusted whatever it holds.
-  fs.mkdirSync(path.join(repo, '.threadbear', 'patches'), { recursive: true });
-  fs.writeFileSync(path.join(repo, '.threadbear', 'patches', 'w.ts'), 'export default {};\n');
+  // The checkout's own setup is trusted whatever it holds.
+  for (const [dir, setup] of [[wt, 'touch /tmp/x'], [repo, 'true']]) {
+    fs.mkdirSync(path.join(dir, '.threadbear'), { recursive: true });
+    fs.writeFileSync(wtJson(dir), WORKTREE({ setup }));
+  }
   const home = path.join(root, 'home');
   fs.mkdirSync(home);
   const worktree = { repo: 'threadbear', mainCheckout: repo, path: wt, branch: 'thread/abcd1234', base: g(repo, 'rev-parse', 'main') };
-  return { root, repo, wt, patch, home, worktree, file: path.join(home, 'patch-trust.json'), side: path.join(home, 'patch-trust-unvouched.json') };
+  return { root, repo, wt, theirs: wtJson(wt), ours: wtJson(repo), home, worktree, file: path.join(home, 'patch-trust.json'), side: path.join(home, 'patch-trust-unvouched.json') };
 }
 
 // A runner with a thread in the worktree, its record then edited as an
 // older runner left it, and started again over the trust files.
 async function runnerWith(c: ReturnType<typeof checkout>, edit: (rec: any) => void, events?: (file: string) => void) {
   const first = makeHarness(c.home);
-  const { thread } = first.runner.create({ text: 'hi', accountId: 'claude-3', cwd: c.wt });
+  const { thread } = first.runner.create({ text: 'hi', accountId: 'claude-3', cwd: c.wt, worktree: false });
   await tick();
   first.adapter.last.init();
   first.adapter.last.result('completed');
@@ -65,30 +65,30 @@ test("90: a worktree an older runner marked on the thread's record stays held af
   // A trust file from then, without any list.
   fs.writeFileSync(c.file, JSON.stringify({ version: 3, folders: {} }));
   const { trust } = await runnerWith(c, (rec) => (rec.worktree = { ...c.worktree, unvouched: true }));
-  assert.equal((await trust.check(c.patch, 0)).trusted, false, 'its patch waits for trust');
+  assert.equal((await trust.check(c.theirs)).trusted, false, 'its setup waits for trust');
   assert.deepEqual(sideJson(c), { version: 2, unvouched: [c.wt] });
-  assert.equal((await trust.check(path.join(c.repo, '.threadbear', 'patches', 'w.ts'), 0)).trusted, true, 'the checkout itself still is');
+  assert.equal((await trust.check(c.ours)).trusted, true, 'the checkout itself still is');
   // And after the next start, from the file alone.
-  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.patch, 0)).trusted, false);
+  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.theirs)).trusted, false);
 });
 
 test("91: patch-trust.json's own list (the next form) is taken in, before anything is checked", async () => {
   const c = checkout();
   fs.writeFileSync(c.file, JSON.stringify({ version: 3, folders: {}, unvouched: [c.wt] }));
   const trust = new PatchTrust({ file: c.file, always: [c.repo] });
-  assert.equal((await trust.check(c.patch, 0)).trusted, false);
-  assert.ok(trust.isUnvouched(c.patch));
+  assert.equal((await trust.check(c.theirs)).trusted, false);
+  assert.ok(trust.isUnvouched(c.theirs));
   assert.deepEqual(sideJson(c).unvouched, [c.wt]);
   // Still held once the trust file is written without it, as it now is.
   trust.save();
   assert.equal(JSON.parse(fs.readFileSync(c.file, 'utf8')).unvouched, undefined);
-  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.patch, 0)).trusted, false, 'after a restart');
+  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.theirs)).trusted, false, 'after a restart');
   // A worktree made there afresh (vouch) clears it from both, for good.
   fs.writeFileSync(c.file, JSON.stringify({ version: 3, folders: {}, unvouched: [c.wt] }));
   const again = new PatchTrust({ file: c.file, always: [c.repo] });
   again.vouch(c.wt);
-  assert.equal((await again.check(c.patch, 0)).trusted, true);
-  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.patch, 0)).trusted, true, 'and stays so');
+  assert.equal((await again.check(c.theirs)).trusted, true);
+  assert.equal((await new PatchTrust({ file: c.file, always: [c.repo] }).check(c.theirs)).trusted, true, 'and stays so');
 });
 
 test('90/91: a move finished before any mark is held, as nothing can say what it brought', async () => {
@@ -102,7 +102,7 @@ test('90/91: a move finished before any mark is held, as nothing can say what it
       fs.appendFileSync(file, JSON.stringify({ seq: n + 1, at: new Date().toISOString(), type: 'system.note', text: 'Moved from Mac mini to Laptop, in /x.' }) + '\n');
     },
   );
-  assert.equal((await trust.check(c.patch, 0)).trusted, false);
+  assert.equal((await trust.check(c.theirs)).trusted, false);
 });
 
 test("90/91: this runner's own mark of a moved worktree brings it back if the list is lost", async () => {
@@ -111,12 +111,12 @@ test("90/91: this runner's own mark of a moved worktree brings it back if the li
   fs.writeFileSync(c.side, JSON.stringify({ version: 2, unvouched: [] }));
   // Known good: a clean move isn't held.
   const known = await runnerWith(c, (rec) => (rec.worktree = { ...c.worktree, movedIn: true }));
-  assert.equal((await known.trust.check(c.patch, 0)).trusted, true, 'a clean move, with the list known');
+  assert.equal((await known.trust.check(c.theirs)).trusted, true, 'a clean move, with the list known');
   // Lost: held until trusted.
   fs.rmSync(c.side);
   const trust = new PatchTrust({ file: c.file, always: [c.repo] });
   makeHarness(c.home, {}, { patchTrust: trust });
-  assert.equal((await trust.check(c.patch, 0)).trusted, false, 'the list lost');
+  assert.equal((await trust.check(c.theirs)).trusted, false, 'the list lost');
 });
 
 test('90/91: a list that can not be read holds every worktree of an always-trusted checkout, not the checkout', async () => {
@@ -125,23 +125,22 @@ test('90/91: a list that can not be read holds every worktree of an always-trust
   fs.writeFileSync(c.side, '{ not json');
   const trust = new PatchTrust({ file: c.file, always: [c.repo] });
   assert.equal(trust.unvouchedKnown(), false);
-  assert.equal((await trust.check(c.patch, 0)).trusted, false);
-  assert.equal((await trust.check(path.join(c.repo, '.threadbear', 'patches', 'w.ts'), 0)).trusted, true);
+  assert.equal((await trust.check(c.theirs)).trusted, false);
+  assert.equal((await trust.check(c.ours)).trusted, true);
 });
 
 test("90/91: an ordinary worktree of this runner's keeps the always-trust through the upgrade", async () => {
   const c = checkout();
   fs.writeFileSync(c.file, JSON.stringify({ version: 3, folders: {} }));
   const { trust } = await runnerWith(c, (rec) => (rec.worktree = { ...c.worktree }));
-  assert.equal((await trust.check(c.patch, 0)).trusted, true);
+  assert.equal((await trust.check(c.theirs)).trusted, true);
   assert.deepEqual(sideJson(c), { version: 2, unvouched: [] });
 });
 
-test("90/91: a first start's seeding doesn't trust a held worktree's patches", async () => {
+test("90/91: with no trust file at all, a worktree marked on its thread's record is held", async () => {
   const c = checkout();
-  // No trust file at all: the first start seeds from what threads run.
   const { trust } = await runnerWith(c, (rec) => (rec.worktree = { ...c.worktree, unvouched: true }));
-  assert.equal((await trust.check(c.patch, 0)).trusted, false);
+  assert.equal((await trust.check(c.theirs)).trusted, false);
 });
 
 test('a log says a thread was moved here only with the note adoptMoved writes', () => {
@@ -187,7 +186,7 @@ test('90/91: a handover before start, and a record that can not be read, still h
     const c = checkout();
     fs.writeFileSync(c.file, JSON.stringify({ version: 3, folders: {} }));
     const { h, trust, id } = await runnerWith(c, (rec) => (rec.worktree = { ...c.worktree }));
-    assert.equal((await trust.check(c.patch, 0)).trusted, true, 'not moved: trusted');
+    assert.equal((await trust.check(c.theirs)).trusted, true, 'not moved: trusted');
     // Another thread, moved here before any mark, on disk but not loaded,
     // and the list lost: as a runner adopting it mid-connect would find it.
     const other = '0123abcd-0000-4000-8000-000000000001';
@@ -201,7 +200,7 @@ test('90/91: a handover before start, and a record that can not be read, still h
     (h.runner as any).patchTrust = fresh;
     h.runner.unvouchedSettled = false;
     h.runner.adopt(other);
-    assert.equal((await fresh.check(c.patch, 0)).trusted, false, 'held before the adopted thread could load anything');
+    assert.equal((await fresh.check(c.theirs)).trusted, false, 'held before the adopted thread could load anything');
   }
   {
     const c = checkout();
@@ -214,8 +213,8 @@ test('90/91: a handover before start, and a record that can not be read, still h
     fs.rmSync(c.side);
     const trust = new PatchTrust({ file: c.file, always: [c.repo] });
     makeHarness(c.home, {}, { patchTrust: trust });
-    assert.equal((await trust.check(c.patch, 0)).trusted, false, 'held from its log, though its record was rebuilt');
-    assert.equal((await trust.check(path.join(c.repo, '.threadbear', 'patches', 'w.ts'), 0)).trusted, true, 'a note can only hold a worktree, never the checkout');
+    assert.equal((await trust.check(c.theirs)).trusted, false, 'held from its log, though its record was rebuilt');
+    assert.equal((await trust.check(c.ours)).trusted, true, 'a note can only hold a worktree, never the checkout');
   }
 });
 
@@ -255,7 +254,7 @@ test('90/91: a handover of an unreadable moved record before start still holds i
   (h.runner as any).patchTrust = fresh;
   h.runner.unvouchedSettled = false;
   h.runner.adopt(other);
-  assert.equal((await fresh.check(c.patch, 0)).trusted, false);
+  assert.equal((await fresh.check(c.theirs)).trusted, false);
 });
 
 // Muse's third look: the note's folders were tried at every "." after each

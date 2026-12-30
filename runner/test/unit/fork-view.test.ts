@@ -1,67 +1,20 @@
-// What someone else's copy of this repo shows from its own patches
-// (.threadbear/patches): every chip and panel a thread in their fork gets.
-// Wayne opened a thread in his fork on 6 Nov and found a Sentry chip
-// pointing at Mike's Sentry, which he couldn't open and wasn't meant to see.
-//
-// The patches load here as on a stranger's Mac: a home folder with nothing
-// of Mike's in it (no ~/dev/me/poddle, no keys), so a `when` that looks for
-// something of Mike's comes out false. What's left must match SHOWN below.
-// It's nothing since 28 Dec 2026, when this repo's two patches went. Adding
-// to SHOWN means every fork shows it: only things anyone can use (public
-// pages, the repo's own scripts), never Mike's accounts. Something only Mike
-// needs is a plugin in his own ~/.threadbear.
+// What someone else's copy of this repo shows and says. Wayne opened a thread
+// in his fork on 6 Nov and found a Sentry chip pointing at Mike's Sentry,
+// which he couldn't open and wasn't meant to see. So this repo brings a fork
+// its worktree setup and nothing else: a plugin here would be suggested to
+// everyone, and what only Mike needs goes in his own ~/.threadbear.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { tmpDir } from '../helpers/tmp.ts';
-import { applyLive, loadPatchSet, type CommandOutcome } from '../../src/patches.ts';
-import { plainShell } from '../../src/system-tools.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-const SHOWN: { actions: string[][]; panels: string[] } = { actions: [], panels: [] };
-
-// Things of Mike's that a stranger's copy must never show, whatever SHOWN
-// says, so a careless update to SHOWN still fails.
-const MIKES = [/mikec\.sentry\.io/, /appstoreconnect\.apple\.com/, /~\/dev\/me\//, /\/Users\/m5-mike/, /mikecann@|mike@studio/];
-
-test("a fork's own patches show nothing of Mike's", async () => {
-  const home = tmpDir();
-  const copy = path.join(home, 'dev', 'threadbear');
-  fs.cpSync(path.join(REPO, '.threadbear'), path.join(copy, '.threadbear'), { recursive: true });
-  const base = await loadPatchSet(copy, home);
-  assert.deepEqual(base.patches.filter((p) => p.error).map((p) => `${p.id}: ${p.error}`), []);
-  // Commands run in the real checkout, for git, but with the stranger's home.
-  const data = path.join(home, 'data');
-  const run = async (command: string): Promise<CommandOutcome> => {
-    // Git Bash on Windows, as the runner uses: there's no /bin/sh there, and a
-    // command that can't start reads as a `when` saying no.
-    const [shell, ...args] = plainShell();
-    const r = spawnSync(shell, [...args, command], { cwd: REPO, env: { ...process.env, HOME: home, THREADBEAR_HOME: data }, encoding: 'utf8', timeout: 20_000 });
-    return { ok: r.status === 0, exitCode: r.status ?? undefined, text: `${r.stdout ?? ''}${r.stderr ?? ''}`, truncated: false, durationMs: 0 };
-  };
-  const set = await applyLive(base, { cwd: copy, threadId: 'fork-view', run });
-  // Something of Mike's that fails here (the app-store panel's badge ran
-  // Poddle's script) stays quiet: two forks' check-ups said "Patch
-  // `app-store` won't load: node ~/dev/me/poddle/scripts/asc-status.mjs
-  // failed" (discussions/85, 21 Nov).
-  assert.deepEqual(set.patches.filter((p) => p.liveError).map((p) => `${p.id}: ${p.liveError}`), []);
-
-  const shown = JSON.stringify([set.actions, set.panels]);
-  for (const mark of MIKES) assert.doesNotMatch(shown, mark);
-  assert.deepEqual(
-    {
-      actions: set.actions.map((a) => [a.title, a.url ?? a.command ?? a.prompt]),
-      panels: set.panels.map((p) => p.title),
-    },
-    SHOWN,
-  );
-
-  // Nor does it suggest anyone a plugin.
-  assert.equal(fs.existsSync(path.join(copy, '.threadbear', 'plugins.json')), false);
+test("this repo gives a fork no plugin and no patch of Mike's", () => {
+  assert.ok(fs.existsSync(path.join(REPO, '.threadbear', 'worktree.json')));
+  for (const name of ['plugins.json', 'plugins', 'patches']) assert.equal(fs.existsSync(path.join(REPO, '.threadbear', name)), false, name);
 });
 
 // Text the app and runner show people or send to agents runs in every fork,
@@ -149,6 +102,45 @@ test('desktop spec instructions work on a fork’s own test Mac', () => {
   const script = fs.readFileSync(path.join(REPO, 'desktop/scripts/spec.sh'), 'utf8');
   for (const line of script.split(/\r?\n/)) {
     if (!/^\s*#/.test(line)) assert.doesNotMatch(line, MIKES_OWN);
+  }
+});
+
+test('iPhone UI tests only default to Mike’s test Mac in his checkout', { skip: !fs.existsSync('/bin/zsh') }, () => {
+  function runScript(origin: string, host = '') {
+    return spawnSync('/bin/zsh', ['-fc', `
+      git() {
+        [[ -n "$ORIGIN" ]] || return 1
+        # An SSH alias can rewrite the fetch URL without changing the configured origin.
+        if [[ "$*" == "remote get-url origin" ]]; then print -r -- "git@github-personal:alias/threadbear.git"
+        elif [[ "$*" == "config --get remote.origin.url" ]]; then print -r -- "$ORIGIN" | tail -1
+        elif [[ "$*" == "config --get-all remote.origin.url" ]]; then print -r -- "$ORIGIN"
+        else return 1; fi
+      }
+      ssh() { print -r -- "ssh $*"; }
+      rsync() { print -r -- "rsync $*"; }
+      source ios/scripts/ui-tests.sh
+    `], { cwd: REPO, encoding: 'utf8', env: { PATH: '/bin:/usr/bin', ORIGIN: origin, THREADBEAR_STORIES_IOS_HOST: host } });
+  }
+  const fork = 'https://github.com/alex/threadbear.git';
+  const upstream = 'https://github.com/mikecann/threadbear.git';
+  for (const origin of [fork, '', 'git@github.com:mikecann/threadbear-copy.git', `${fork}\n${upstream}`]) {
+    const result = runScript(origin);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /THREADBEAR_STORIES_IOS_HOST/);
+    assert.notEqual(result.status, 0);
+  }
+  for (const [origin, host] of [[upstream, ''], [`${upstream}\n${fork}`, ''], ['git@github.com:mikecann/threadbear', 'me@tinker-desk'],
+    ['ssh://git@github.com/MikeCann/Threadbear.git/', ''], ['https://me@github.com/mikecann/threadbear/', '']] as const) {
+    const own = runScript(origin, host);
+    assert.equal(own.status, 0, own.stderr);
+    assert.ok(own.stdout.includes(` ${host || 'tinker-desk'} "$HOME/.local/bin/heavy" /bin/zsh '/Volumes/TinkerSSD/`), own.stdout);
+  }
+  for (const [origin, host] of [[fork, 'test-mac'], [upstream, 'other-mac'], [fork, 'tinker-desk']] as const) {
+    const custom = runScript(origin, host);
+    assert.equal(custom.status, 0, custom.stderr);
+    assert.ok(custom.stdout.includes(`ssh ${host} mkdir`));
+    assert.match(custom.stdout, /--here '\.cache\/threadbear-stories\//);
+    assert.doesNotMatch(custom.stdout, /heavy|TinkerSSD/);
   }
 });
 

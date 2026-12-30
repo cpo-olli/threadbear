@@ -145,7 +145,7 @@
   },
   "convex/sync.ts": {
     "@convex-dev/explicit-table-ids": {
-      "count": 106
+      "count": 101
     },
     "@convex-dev/no-collect-in-query": {
       "count": 15
@@ -237,11 +237,6 @@
     }
   },
   "runner/src/module-scan.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "runner/src/patch-commands.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -527,20 +522,10 @@
       "count": 3
     }
   },
-  "runner/test/unit/patch-hash-binding.test.ts": {
-    "mikecann-lint/no-sleep-in-tests": {
-      "count": 3
-    }
-  },
   "runner/test/unit/patch-trust-later.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 7
+      "count": 4
     },
-    "mikecann-lint/no-sleep-in-tests": {
-      "count": 1
-    }
-  },
-  "runner/test/unit/patches.test.ts": {
     "mikecann-lint/no-sleep-in-tests": {
       "count": 1
     }

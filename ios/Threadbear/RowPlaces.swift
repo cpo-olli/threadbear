@@ -18,6 +18,12 @@ final class RowPlaces {
     private(set) var move: Task<Bool, Never>?
     /// Seeing if the list, off the end with nothing scrolling it, comes back.
     private var check: Task<Void, Never>?
+    /// How wide the thread was as each row, and the list, was last heard from.
+    private var rowsWidth: CGFloat?
+    private var listWidth: CGFloat?
+    /// What `move` is for: the thread has changed width, on a Duo folded or
+    /// unfolded, and is being put back where it was.
+    private(set) var isResizing = false
 
     var from: CGFloat { scroll.map { $0.contentOffset.y + $0.contentInsets.top } ?? 0 }
 
@@ -25,12 +31,14 @@ final class RowPlaces {
     /// there. What the old one asked for last may still be on its way, so
     /// that's kept until this one's over.
     @discardableResult
-    func start(_ job: @escaping () async -> Bool) -> Task<Bool, Never> {
+    func start(resizing: Bool = false, _ job: @escaping () async -> Bool) -> Task<Bool, Never> {
         move?.cancel()
+        isResizing = resizing
         let new = Task {
             let there = await job()
             if !Task.isCancelled {
                 move = nil
+                isResizing = false
                 asked.forget()
             }
             return there
@@ -43,6 +51,7 @@ final class RowPlaces {
     func stop() {
         move?.cancel()
         move = nil
+        isResizing = false
         asked.forget()
         place.forget()
     }
@@ -59,6 +68,27 @@ final class RowPlaces {
             check = nil
             him()
         }
+    }
+
+    /// A row's place. The first heard of at a new width is before any of them
+    /// is taken in, so where he was reading can still be told.
+    func note(_ id: Int, top: Double, width: CGFloat?) {
+        if let width, width > 0, width != rowsWidth {
+            if rowsWidth != nil { notePlace() }
+            rowsWidth = width
+        }
+        tops[id] = top
+    }
+
+    /// Where the list is. True if it's a new width: a Duo's been folded or
+    /// unfolded, as no other iPhone's changes (the app's upright only).
+    func note(_ new: ScrollGeometry) -> Bool {
+        let width = new.containerSize.width
+        let resized = listWidth.map { $0 != width } ?? false
+        if resized { notePlace() }
+        if width > 0 { listWidth = width }
+        scroll = new
+        return resized
     }
 
     func notePlace() {
@@ -81,7 +111,15 @@ final class RowPlaces {
 
 extension View {
     func rowTop(_ id: Int, in rows: RowPlaces) -> some View {
-        onGeometryChange(for: Double.self) { $0.frame(in: .named(Transcript.space)).minY } action: { rows.tops[id] = $0 }
+        onGeometryChange(for: RowSpot.self) {
+            RowSpot(top: $0.frame(in: .named(Transcript.space)).minY, width: $0.bounds(of: .scrollView(axis: .vertical))?.width)
+        } action: { rows.note(id, top: $0.top, width: $0.width) }
             .onDisappear { rows.tops[id] = nil }
     }
+}
+
+/// Where a row starts, and how wide the thread is.
+private nonisolated struct RowSpot: Equatable {
+    var top: Double
+    var width: CGFloat?
 }

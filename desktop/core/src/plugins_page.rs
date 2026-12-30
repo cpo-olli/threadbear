@@ -15,6 +15,7 @@ use crate::highlights::PanelItem;
 use crate::inbox::{folder_name, ThreadSummary};
 use crate::new_thread::abbreviate_home;
 use crate::open_policy::visible;
+use crate::plugin_sign_ins::{explained, SignIn};
 use chrono::{DateTime, Datelike as _, TimeZone};
 use serde_json::{json, Value};
 
@@ -23,13 +24,18 @@ pub const TITLE: &str = "Plugins";
 /// The list with nothing on it.
 pub const NONE_YET: &str = "No plugins yet. A repo in one of your projects, or that you have a thread in, can suggest its own, and they show up here. Or add a folder with a plugin in it. Nothing runs until you turn it on.";
 /// Under the page's name while nothing is picked.
-pub const ABOUT: &str = "Plugins add buttons and side panels to your threads. Pick one on the left to see what it's for.";
+pub const ABOUT: &str = "Plugins add buttons and side panels to your threads, and sections to the list of them. Pick one on the left to see what it's for.";
 /// The warning over a Full access plugin.
 pub const FULL_ACCESS: &str = "Full access. It can do anything you can do on this computer.";
+/// The patches of before plugins that are still in your folders: their
+/// heading in the list, and the line under it.
+pub const OLD_PATCHES: &str = "Old patches";
+pub const OLD_PATCHES_LINE: &str =
+    "Threadbear doesn't run these any more. Plugins do their job, except a worktree's setup or check: that goes in .threadbear/worktree.json.";
+
 /// A plugin that doesn't say what it looks like.
 const PLAIN_ICON: &str = "shippingbox";
 const TURN_ON_TIP: &str = "See what it can do, then turn it on";
-pub const PICK_A_PROJECT: &str = "Pick at least one project first";
 const UNREAD: &str = "Threadbear hasn't finished reading it. Try again in a moment";
 
 // ------------------------------------------------- a plugin's own words
@@ -179,16 +185,31 @@ impl Access {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReachKind {
+    /// A command for a section in the thread list: by itself, in no project.
+    SectionRun,
+    /// One for a panel that's in no thread and no project.
+    AppRun,
     Run,
     /// A command after a turn.
     Turn,
     Git,
     Thread,
     Links,
+    /// A site a section asks by itself, how often, and what it's sent.
+    SectionFetch,
+    /// One a panel in no thread and no project asks.
+    AppFetch,
+    /// A site it asks by itself, and sends what it's read.
+    Fetch,
+    /// An account of yours it uses.
+    SignIn,
     Prompt,
     Open,
     Page,
     Press,
+    Section,
+    /// A panel whichever thread is open (app_panels.rs).
+    AppPanel,
     /// One a newer runner knows: its words are shown, and nothing is
     /// promised about what it leaves out.
     Other,
@@ -211,10 +232,18 @@ impl Reach {
             "git" => ReachKind::Git,
             "thread" => ReachKind::Thread,
             "links" => ReachKind::Links,
+            "fetch" => ReachKind::Fetch,
+            "sectionFetch" => ReachKind::SectionFetch,
+            "appFetch" => ReachKind::AppFetch,
+            "signIn" => ReachKind::SignIn,
             "prompt" => ReachKind::Prompt,
             "open" => ReachKind::Open,
             "page" => ReachKind::Page,
             "press" => ReachKind::Press,
+            "section" => ReachKind::Section,
+            "sectionRun" => ReachKind::SectionRun,
+            "appPanel" => ReachKind::AppPanel,
+            "appRun" => ReachKind::AppRun,
             _ => ReachKind::Other,
         };
         let code = string(v, "code").map(|c| match kind {
@@ -249,12 +278,23 @@ impl Reach {
         Line {
             new,
             icon: Some(match self.kind {
-                ReachKind::Run | ReachKind::Turn | ReachKind::Press => "terminal",
+                ReachKind::SectionRun
+                | ReachKind::AppRun
+                | ReachKind::Run
+                | ReachKind::Turn
+                | ReachKind::Press => "terminal",
+                ReachKind::Section => "list.bullet",
+                ReachKind::AppPanel => "sidebar.right",
                 ReachKind::Git => "arrow.triangle.branch",
                 ReachKind::Thread => "bubble.left",
                 ReachKind::Links => "link",
                 ReachKind::Prompt => "paperplane",
-                ReachKind::Open | ReachKind::Page => "globe",
+                ReachKind::SignIn => "person.crop.circle",
+                ReachKind::SectionFetch
+                | ReachKind::AppFetch
+                | ReachKind::Fetch
+                | ReachKind::Open
+                | ReachKind::Page => "globe",
                 ReachKind::Other => "exclamationmark.triangle",
             }),
             text: if text.is_empty() {
@@ -285,6 +325,8 @@ pub enum AddsKind {
     Button,
     Panel,
     AfterTurn,
+    /// In the thread list, and no thread or project's (plugin_sections.rs).
+    Section,
     Other,
 }
 
@@ -294,6 +336,7 @@ impl Adds {
             Some("button") => AddsKind::Button,
             Some("panel") => AddsKind::Panel,
             Some("afterTurn") => AddsKind::AfterTurn,
+            Some("section") => AddsKind::Section,
             _ => AddsKind::Other,
         };
         Some(Self {
@@ -316,6 +359,7 @@ impl Adds {
             AddsKind::Button => ("A button,", "cursorarrow.click"),
             AddsKind::Panel => ("A side panel,", "sidebar.right"),
             AddsKind::AfterTurn => ("A command,", "terminal"),
+            AddsKind::Section => ("A section in your thread list,", "list.bullet"),
             AddsKind::Other => (
                 "Something this Threadbear doesn't know,",
                 "questionmark.circle",
@@ -499,17 +543,15 @@ pub struct Installed {
     pub commands: Vec<String>,
     pub skills: Vec<(String, String)>,
     pub errors: Vec<String>,
-    /// It has our section: it adds things you see, in the projects it's on for.
+    /// It has our section: it adds things you see, wherever they work.
     pub has_ui: bool,
     pub adds: Vec<Adds>,
     pub ui_problem: Option<String>,
     pub reach: Vec<Reach>,
     pub page: Page,
     pub more: Vec<Reach>,
-    pub needs_project: bool,
-    /// Raw main checkouts, to send back.
-    pub projects: Vec<String>,
-    pub everywhere: bool,
+    /// The repo it's in, raw, for one that's the repo's own and works only there.
+    pub only: Option<String>,
     pub running: Option<VersionRef>,
     pub waiting: Option<VersionRef>,
     /// You've said not now to the one waiting.
@@ -517,6 +559,8 @@ pub struct Installed {
     pub held: Option<VersionRef>,
     pub versions: Vec<Version>,
     pub read_problem: Option<String>,
+    /// The accounts of yours it uses, for one that's on.
+    pub sign_ins: Vec<SignIn>,
     /// It's somebody else's, from the directory.
     pub shared: Option<Shared>,
     pub repo_at: Option<RepoAt>,
@@ -548,6 +592,7 @@ impl Installed {
             && access == Access::Limited
             && base.trust_state == TrustState::Changed;
         let ui_problem = words(v, "uiProblem");
+        let sign_ins = SignIn::decode_list(v, "signIns");
         let shown = |s: &Vec<String>| s.iter().map(|s| line(s)).collect();
         Some(Self {
             name: words(v, "title").unwrap_or_else(|| line(&base.name)),
@@ -575,15 +620,14 @@ impl Installed {
             reach,
             page: Page::decode(v),
             more: Reach::decode_list(v, "more"),
-            needs_project: v["needsProject"] == true,
-            projects: strings(v, "projects"),
-            everywhere: v["everywhere"] == true,
+            only: string(v, "only"),
             running: VersionRef::decode(&v["running"]),
             waiting: waiting.or_else(|| held.clone().filter(|_| back)),
             later: back || v["waiting"]["later"] == true,
             held,
             versions: list(v, "versions").filter_map(Version::decode).collect(),
             read_problem: words(v, "readProblem"),
+            sign_ins,
             shared: string(&v["from"], "listing").and_then(|id| Shared::decode(&v["from"], &id)),
             repo_at: RepoAt::decode(v),
             id: base.id,
@@ -593,6 +637,14 @@ impl Installed {
 
     pub fn full(&self) -> bool {
         self.access == Access::Full
+    }
+
+    fn from(&self, home: &str) -> String {
+        let from = format!("From {}", shown_path(&self.dir, home));
+        match self.only {
+            Some(_) => format!("{from}, and works only in that repo"),
+            None => from,
+        }
     }
 
     /// Added, but never allowed: turning it on is the first time you've seen
@@ -648,6 +700,19 @@ impl Installed {
             || (self.trust.needs_trust() && (self.full() || !has))
     }
 
+    /// Why its last read failed, unless that's a sign-in's to say.
+    fn read_failed(&self) -> Option<&str> {
+        let why = self.read_problem.as_deref()?;
+        (!explained(&self.sign_ins, why)).then_some(why)
+    }
+
+    /// Its last read had to do without an account you're not signed in to.
+    fn wants_sign_in(&self) -> bool {
+        self.read_problem.is_some()
+            && self.read_failed().is_none()
+            && self.sign_ins.iter().any(|s| !s.is_in())
+    }
+
     pub fn group(&self) -> Group {
         if self.needs_you() {
             Group::NeedsYou
@@ -673,12 +738,19 @@ impl Installed {
         self.wants_more() && self.running.is_none()
     }
 
-    /// Whether allowing it needs a word on where it's on. One that was on
-    /// everywhere and can't be any more says which projects it's down to.
-    fn asks_where(&self) -> bool {
-        let nowhere = self.projects.is_empty() && !self.everywhere;
-        let narrowed = self.everywhere && self.needs_project;
-        self.has_ui && (self.first_time() || nowhere || narrowed)
+    /// What it adds is in the thread list, and none of it in a thread.
+    fn only_sections(&self) -> bool {
+        let mut works = self.adds.iter().filter(|a| a.off.is_none()).peekable();
+        works.peek().is_some() && works.all(|a| a.kind == AddsKind::Section)
+    }
+
+    /// Where what it adds is, for a sentence.
+    fn adds_to(&self) -> &'static str {
+        if self.only_sections() {
+            "your thread list"
+        } else {
+            "your threads"
+        }
     }
 
     /// The version it's on, as the row and the page say it.
@@ -724,7 +796,9 @@ impl Installed {
     /// The row's second line: what's worth knowing, else what it's for.
     pub fn row_line(&self) -> String {
         let said = if self.needs_you() {
-            Some(if self.unseen() {
+            Some(if self.unseen() && self.only_sections() {
+                "Wants to add to your thread list"
+            } else if self.unseen() {
                 "Wants to add to your threads"
             } else if self.full() {
                 "Changed, and waits for your OK"
@@ -759,9 +833,9 @@ impl Installed {
             } else {
                 "What it adds isn't working"
             })
-        } else if self.has_ui && !self.everywhere && self.projects.is_empty() {
-            Some("Not on for any project")
-        } else if self.read_problem.is_some() {
+        } else if self.wants_sign_in() {
+            Some("Needs you to sign in")
+        } else if self.read_failed().is_some() {
             Some("Its last read didn't work")
         } else {
             None
@@ -781,12 +855,10 @@ impl Installed {
 pub struct Suggested {
     /// Raw, to send back.
     pub repo: String,
-    /// From your home folder's list, for `repo`, which knows nothing of it.
+    /// From your home folder's list.
     pub own: bool,
-    /// Yours, for more than one: all of them. Raw, to send back.
-    pub projects: Vec<String>,
-    /// Yours, for every project.
-    pub everywhere: bool,
+    /// The repo it's in, raw, for one that's the repo's own and works only there.
+    pub only: Option<String>,
     pub repo_name: String,
     pub path: String,
     /// Raw, to send back.
@@ -839,48 +911,32 @@ impl Suggested {
             problem: words(v, "problem"),
             repo_at: RepoAt::decode(v),
             own: v["own"] == true,
-            projects: strings(v, "projects"),
-            everywhere: v["everywhere"] == true,
+            only: string(v, "only"),
             repo,
             dir,
         })
     }
 
     fn from(&self) -> String {
-        if self.own {
-            format!("Your own, for {}", self.place())
-        } else {
-            format!("From the {} repo", self.repo_name)
+        match (self.own, &self.only) {
+            (true, None) => "Your own".to_owned(),
+            (true, Some(repo)) => {
+                format!("Your own, and works only in {}", exact(&folder_name(repo)))
+            }
+            (false, None) => format!("From the {} repo", self.repo_name),
+            (false, Some(_)) => format!("From the {} repo, and works only there", self.repo_name),
         }
     }
 
-    /// Where a yes puts it, in few enough words for a title.
-    fn place(&self) -> String {
-        match self.projects.len() {
-            _ if self.everywhere => "every project".to_owned(),
-            0 | 1 => self.repo_name.clone(),
-            n => format!("{n} projects"),
-        }
-    }
-
-    /// The folders it goes on for: none is every project.
-    pub fn folders(&self) -> Vec<String> {
-        match (self.everywhere, self.projects.is_empty()) {
-            (true, _) => Vec::new(),
-            (_, true) => vec![self.repo.clone()],
-            _ => self.projects.clone(),
-        }
+    /// Two could swap repos and read the same.
+    fn whose(&self) -> Vec<String> {
+        let of = [Some(&self.dir), Some(&self.repo), self.only.as_ref()];
+        of.into_iter().flatten().cloned().collect()
     }
 
     /// `plugins.addSuggested`, for what was on the screen.
     pub fn yes(&self) -> Value {
-        let mut ask = json!({ "dir": self.dir, "digest": self.digest, "repo": self.repo, "reach": reach_keys(&self.reach) });
-        if self.everywhere {
-            ask["everywhere"] = true.into();
-        } else if !self.projects.is_empty() {
-            ask["projects"] = json!(self.projects);
-        }
-        ask
+        json!({ "dir": self.dir, "digest": self.digest, "repo": self.repo, "reach": reach_keys(&self.reach), "everywhere": true })
     }
 
     pub fn row_line(&self) -> String {
@@ -892,15 +948,62 @@ impl Suggested {
     }
 }
 
+/// A folder with patches in it, from before plugins. Threadbear only looks at
+/// their names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldPatches {
+    /// Raw, as it's sent back.
+    pub repo: String,
+    pub name: String,
+    pub files: Vec<String>,
+}
+
+impl OldPatches {
+    fn decode(v: &Value) -> Option<Self> {
+        let repo = string(v, "repo").filter(|s| !s.is_empty())?;
+        let files: Vec<String> = strings(v, "files").iter().map(|f| line(f)).collect();
+        if files.is_empty() {
+            return None;
+        }
+        let name = if v["home"] == true {
+            "~/.threadbear".to_owned()
+        } else {
+            words(v, "repoName").unwrap_or_else(|| line(&crate::inbox::folder_name(&repo)))
+        };
+        Some(Self { repo, name, files })
+    }
+
+    /// The files' own names: the folder they're in is always the same one.
+    pub fn file_names(&self) -> String {
+        let name = |f: &String| f.rsplit(['/', '\\']).next().unwrap_or(f).to_owned();
+        self.files.iter().map(name).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn make_tip(&self) -> String {
+        format!(
+            "Start a thread that makes plugins of the ones in {}",
+            self.name
+        )
+    }
+
+    pub fn hide_tip(&self) -> String {
+        format!(
+            "Take {} off this list. Its files stay where they are",
+            self.name
+        )
+    }
+}
+
 /// `plugins.list`, whole.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
-    /// The experiment is on, and the page exists. False from an older runner.
+    /// The page exists. False from an older runner.
     pub ui: bool,
     /// It can look for a plugin by what you'd like (plugins_find.rs).
     pub find: bool,
     pub installed: Vec<Installed>,
     pub suggested: Vec<Suggested>,
+    pub old_patches: Vec<OldPatches>,
 }
 
 impl Snapshot {
@@ -910,12 +1013,21 @@ impl Snapshot {
             find: v["find"] == true,
             installed: list(v, "plugins").filter_map(Installed::decode).collect(),
             suggested: list(v, "suggested").filter_map(Suggested::decode).collect(),
+            old_patches: list(v, "oldPatches")
+                .filter_map(OldPatches::decode)
+                .collect(),
         }
     }
 
     /// How many want your OK to reach more: the left bar's dot.
     pub fn needs_you(&self) -> usize {
         self.installed.iter().filter(|p| p.needs_you()).count()
+    }
+
+    /// Every plugin's accounts of yours.
+    pub fn sign_ins(&self) -> Vec<SignIn> {
+        let of = self.installed.iter().flat_map(|p| &p.sign_ins);
+        of.cloned().collect()
     }
 
     pub fn plugin(&self, id: &str) -> Option<&Installed> {
@@ -971,48 +1083,7 @@ pub enum Pick {
     Listed(String),
 }
 
-// ------------------------------------------------------- where it's on
-
-/// Where you've said it should be on, before turning it on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Place {
-    pub everywhere: bool,
-    /// Raw folders.
-    pub projects: Vec<String>,
-}
-
-impl Place {
-    /// How the choice starts: where it's on now, else everywhere if it can be
-    /// and it's never been on. One you took off every project isn't put back.
-    pub fn of(p: &Installed) -> Self {
-        let fresh = p.projects.is_empty() && p.running.is_none();
-        Self {
-            everywhere: !p.needs_project && (p.everywhere || fresh),
-            projects: p.projects.clone(),
-        }
-    }
-
-    pub fn add(&mut self, folder: &str) {
-        let folder = trimmed(folder);
-        if !folder.is_empty() && !self.projects.iter().any(|p| p == folder) {
-            self.projects.push(folder.to_owned());
-        }
-    }
-
-    pub fn remove(&mut self, folder: &str) {
-        self.projects.retain(|p| p != folder);
-    }
-
-    /// `plugins.setProjects` for it. Everywhere is never asked for a plugin
-    /// that can't be.
-    pub fn request(&self, p: &Installed) -> Value {
-        json!({
-            "id": p.id,
-            "projects": self.projects,
-            "everywhere": self.everywhere && !p.needs_project,
-        })
-    }
-}
+// ------------------------------------------------------- saying yes
 
 fn trimmed(folder: &str) -> &str {
     let cut = folder.trim_end_matches('/');
@@ -1025,26 +1096,17 @@ fn trimmed(folder: &str) -> &str {
 
 /// `plugins.trust` for what's on screen, or why it can't be sent yet. It
 /// names the digest shown, so a folder changed since is refused, and leaves a
-/// plugin you'd turned off as it was.
-pub fn trust_request(p: &Installed, place: &Place) -> Result<Value, &'static str> {
+/// plugin you'd turned off as it was. A runner from before 29 Dec 2026 asks
+/// which projects, so `everywhere` tells it all of them.
+pub fn trust_request(p: &Installed) -> Result<Value, &'static str> {
     let digest = p.offered().ok_or(UNREAD)?;
-    let mut params = json!({
+    Ok(json!({
         "id": p.id,
         "digest": digest,
         "enable": p.enabled || !p.wants_more(),
         "reach": reach_keys(&p.reach),
-    });
-    if p.asks_where() {
-        if place.everywhere && !p.needs_project {
-            params["everywhere"] = json!(true);
-        } else {
-            let first = place.projects.first().ok_or(PICK_A_PROJECT)?;
-            // A runner from before `projects` takes the one.
-            params["folder"] = json!(first);
-            params["projects"] = json!(place.projects);
-        }
-    }
-    Ok(params)
+        "everywhere": true,
+    }))
 }
 
 /// What was on the screen for it to do, for the runner to hold a yes to.
@@ -1052,12 +1114,11 @@ pub fn reach_keys(reach: &[Reach]) -> Vec<&str> {
     reach.iter().map(|r| r.key.as_str()).collect()
 }
 
-/// The projects to offer: `folders` in order, once each, without the home
-/// folder itself or the ones it's on for.
+/// The projects to offer as who a new one is for: `folders` in order, once
+/// each, without the home folder itself.
 pub fn offered_projects(
     folders: impl IntoIterator<Item = String>,
     home: &str,
-    taken: &[String],
     most: usize,
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -1066,7 +1127,6 @@ pub fn offered_projects(
         if folder.is_empty()
             || folder == "/"
             || folder == trimmed(home)
-            || taken.iter().any(|t| trimmed(t) == folder)
             || out.iter().any(|o| o == folder)
         {
             continue;
@@ -1261,6 +1321,8 @@ pub struct SketchPanel {
     pub items: Vec<PanelItem>,
     /// What it shows, for one with no made-up rows: "shows localhost:6006".
     pub shows: Option<String>,
+    /// It's a section in the thread list, so left of the thread.
+    pub in_list: bool,
 }
 
 pub(crate) fn sketch(adds: &[Adds], page: &Page) -> Option<Sketch> {
@@ -1274,7 +1336,11 @@ pub(crate) fn sketch(adds: &[Adds], page: &Page) -> Option<Sketch> {
     };
     let buttons = named(AddsKind::Button, 3);
     let checks = named(AddsKind::AfterTurn, 3);
-    let panels = || there().filter(|a| a.kind == AddsKind::Panel);
+    // A section only where there's no panel: one picture has room for one.
+    let panels = || {
+        let of = |kind| there().filter(move |a| a.kind == kind);
+        of(AddsKind::Panel).chain(of(AddsKind::Section))
+    };
     let sampled = panels().find_map(|a| {
         let s = page.samples.iter().find(|s| s.panel == a.id)?;
         Some(SketchPanel {
@@ -1282,6 +1348,7 @@ pub(crate) fn sketch(adds: &[Adds], page: &Page) -> Option<Sketch> {
             summary: s.summary.clone(),
             items: s.items.clone(),
             shows: None,
+            in_list: a.kind == AddsKind::Section,
         })
     });
     let panel = sampled.or_else(|| {
@@ -1290,6 +1357,7 @@ pub(crate) fn sketch(adds: &[Adds], page: &Page) -> Option<Sketch> {
             summary: None,
             items: Vec::new(),
             shows: (!a.detail.is_empty()).then(|| a.detail.clone()),
+            in_list: a.kind == AddsKind::Section,
         })
     });
     (panel.is_some() || !buttons.is_empty() || !checks.is_empty()).then_some(Sketch {
@@ -1353,11 +1421,12 @@ pub struct MainButton {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sheet {
     pub digest: String,
-    /// Raw folders it's on in or will be, or "everywhere": never drawn, and
-    /// part of what you're agreeing to all the same.
-    pub places: Vec<String>,
+    /// Its folder, the repo that suggests it and the one it works only in,
+    /// raw: part of what you're agreeing to, however they're drawn.
+    pub whose: Vec<String>,
     pub title: String,
     /// Where it came from: its name is its author's, and could say anything.
+    /// Empty for several, which each say it.
     pub from: String,
     /// The Full access warning, with what makes it so.
     pub full: Option<Vec<String>>,
@@ -1379,17 +1448,6 @@ pub struct VersionLine {
     pub button: Option<(&'static str, String)>,
 }
 
-/// Where it's on, or where it will be.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Projects {
-    pub title: &'static str,
-    /// Nothing for a plugin that can't be on everywhere.
-    pub everywhere: Option<bool>,
-    /// Raw folders, as `Place` has them.
-    pub folders: Vec<String>,
-    pub note: Option<&'static str>,
-}
-
 /// The main panel for a row picked, as it's drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detail {
@@ -1401,6 +1459,9 @@ pub struct Detail {
     pub full: bool,
     /// It wants something of you: what, and how things stand till then.
     pub waits: Option<String>,
+    /// The accounts of yours it uses: a card for each you're not signed in
+    /// to, a quiet line for the rest.
+    pub sign_ins: Vec<SignIn>,
     /// What's wrong, in orange.
     pub problems: Vec<String>,
     pub notes: Vec<String>,
@@ -1413,15 +1474,12 @@ pub struct Detail {
     /// Drawn where there are no pictures.
     pub sketch: Option<Sketch>,
     pub sections: Vec<Section>,
-    /// The choice of projects, while you're turning it on.
-    pub choose: Option<Projects>,
     pub main: Option<MainButton>,
     pub sheet: Option<Sheet>,
     /// "Stay on 1.3.0", beside Review, till you've said so.
     pub stay: Option<String>,
     /// The switch at the top, for one that's been allowed.
     pub on: Option<bool>,
-    pub projects: Option<Projects>,
     pub versions: Vec<VersionLine>,
     /// "From the Walkies repo", then its version: the quiet line at the foot.
     pub from: String,
@@ -1438,15 +1496,20 @@ fn by_risk<'a>(reach: impl IntoIterator<Item = &'a Reach>, new: bool) -> Vec<Lin
     let mut of: Vec<&Reach> = reach.into_iter().collect();
     of.sort_by_key(|r| match r.kind {
         ReachKind::Other => 0,
-        ReachKind::Run => 1,
-        ReachKind::Turn => 2,
-        ReachKind::Press => 3,
-        ReachKind::Prompt => 4,
-        ReachKind::Page => 5,
-        ReachKind::Open => 6,
-        ReachKind::Links => 7,
-        ReachKind::Git => 8,
-        ReachKind::Thread => 9,
+        ReachKind::SectionRun | ReachKind::AppRun => 1,
+        ReachKind::Run => 2,
+        ReachKind::Turn => 3,
+        ReachKind::Press => 4,
+        ReachKind::SignIn => 5,
+        ReachKind::SectionFetch | ReachKind::AppFetch => 6,
+        ReachKind::Fetch => 7,
+        ReachKind::Prompt => 8,
+        ReachKind::Page => 9,
+        ReachKind::Open => 10,
+        ReachKind::Links => 11,
+        ReachKind::Git => 12,
+        ReachKind::Thread => 13,
+        ReachKind::Section | ReachKind::AppPanel => 14,
     });
     of.into_iter().map(|r| r.shown(new)).collect()
 }
@@ -1477,7 +1540,13 @@ fn able_to(lines: Vec<Line>) -> Section {
 }
 
 /// The ways it runs a command.
-const COMMANDS: [ReachKind; 3] = [ReachKind::Run, ReachKind::Turn, ReachKind::Press];
+const COMMANDS: [ReachKind; 5] = [
+    ReachKind::SectionRun,
+    ReachKind::AppRun,
+    ReachKind::Run,
+    ReachKind::Turn,
+    ReachKind::Press,
+];
 
 /// What a Limited plugin can't do, given what it can, and what's worth
 /// knowing about the rest. A command it runs can read files and go online
@@ -1492,6 +1561,15 @@ fn limits(reach: &[Reach]) -> ((&'static str, &'static str), Vec<&'static str>) 
     let has = |kinds: &[ReachKind]| reach.iter().any(|r| kinds.contains(&r.kind));
     let runs = has(&COMMANDS);
     let mut notes = Vec::new();
+    if has(&[ReachKind::SectionRun]) {
+        notes.push("A section in your thread list has no Start to press: its commands run by themselves from the moment it's on.");
+    }
+    if has(&[ReachKind::AppRun]) {
+        notes.push("A panel that's in no project has no Start to press: once it's on, its commands run when the list says.");
+    }
+    if has(&[ReachKind::Run]) {
+        notes.push("A command that keeps a plugin up to date waits, in each project, until you press Start there once.");
+    }
     if runs {
         notes.push("A command does whatever it does when you run it yourself, which can include reading files and going online.");
     }
@@ -1501,18 +1579,32 @@ fn limits(reach: &[Reach]) -> ((&'static str, &'static str), Vec<&'static str>) 
     if has(&[ReachKind::Page]) {
         notes.push("A page is a website, and works like one.");
     }
+    if has(&[ReachKind::SignIn]) {
+        notes.push("You sign in after it's on, and Threadbear keeps the sign-in: the plugin never sees it.");
+    }
+    let asks_sites = has(&[
+        ReachKind::SectionFetch,
+        ReachKind::AppFetch,
+        ReachKind::Fetch,
+        ReachKind::SignIn,
+    ]);
     // Its git questions name files, though never what's in them.
     let words = if has(&[ReachKind::Other]) {
         (
             "It can't do anything that isn't listed here.",
             "None of them can do anything that isn't listed here.",
         )
+    } else if runs && asks_sites {
+        (
+            "It can't run anything else, or read your files or go anywhere else online by itself.",
+            "None of them can run anything else, or read your files or go anywhere else online by itself.",
+        )
     } else if runs {
         (
             "It can't run anything else, or read your files or go online by itself.",
             "None of them can run anything else, or read your files or go online by itself.",
         )
-    } else if has(&[ReachKind::Page, ReachKind::Open, ReachKind::Links]) {
+    } else if asks_sites || has(&[ReachKind::Page, ReachKind::Open, ReachKind::Links]) {
         (
             "It can't read what's in your files, run commands or go anywhere else online.",
             "None of them can read what's in your files, run commands or go anywhere else online.",
@@ -1579,8 +1671,7 @@ fn full_sections(
     .collect()
 }
 
-/// The suggested ones that one yes can turn on together, each for its own
-/// repo. One with Full access is trusted on its own page, and one
+/// The suggested ones that one yes can turn on together. One with Full access is trusted on its own page, and one
 /// folder two repos suggest is a choice between them.
 pub fn suggested_together(list: &Snapshot) -> Vec<&Suggested> {
     let all = &list.suggested;
@@ -1590,27 +1681,17 @@ pub fn suggested_together(list: &Snapshot) -> Vec<&Suggested> {
         .collect()
 }
 
-fn place_line(text: &str, place: String) -> Line {
-    Line {
+/// Which of several this is. Its name is its author's and two repos' folders
+/// can share one, so it's the whole path.
+fn whose(s: &Suggested, home: &str) -> Vec<Line> {
+    let line = |text: &str, path: &str| Line {
         icon: Some("folder"),
         text: text.to_owned(),
-        strong: Some(place),
+        strong: Some(shown_path(path, home)),
         ..Line::default()
-    }
-}
-
-/// Where one of several goes on. Its name is its author's and two repos'
-/// folders can share one, so it's the whole path; with two of one name in a
-/// repo, which of them it is too.
-fn whose(s: &Suggested, of: &[&Suggested], home: &str) -> Vec<Line> {
-    let line = |text: &str, path: &str| place_line(text, shown_path(path, home));
-    let twice = (of.iter()).any(|o| o.dir != s.dir && o.repo == s.repo && o.name == s.name);
-    let mut lines: Vec<Line> = (s.folders().iter()).map(|at| line("On in", at)).collect();
-    if s.everywhere {
-        lines.push(place_line("On in", s.place()));
-    }
-    lines.extend(twice.then(|| line("From", &s.dir)));
-    lines
+    };
+    let only = s.only.iter().map(|at| line("Works only in", at));
+    std::iter::once(line("From", &s.dir)).chain(only).collect()
 }
 
 /// What turning them all on asks: everything each can do, under its name.
@@ -1627,18 +1708,15 @@ pub fn together_sheet(of: &[&Suggested], home: &str) -> Option<Sheet> {
             .collect::<Vec<_>>()
             .join(" "),
         // Which is which too: two could swap repos and read the same.
-        places: of
-            .iter()
-            .flat_map(|s| [vec![s.dir.clone(), s.repo.clone()], s.folders()].concat())
-            .collect(),
+        whose: of.iter().flat_map(|s| s.whose()).collect(),
         title: format!("Turn on {n} plugins?"),
-        from: "Each one only where it says".to_owned(),
+        from: String::new(),
         full: None,
         sections: of
             .iter()
             .map(|s| Section {
                 title: s.name.clone(),
-                lines: (whose(s, of, home).into_iter())
+                lines: (whose(s, home).into_iter())
                     .chain(able_to(by_risk(&s.reach, false)).lines)
                     .collect(),
                 notes: Vec::new(),
@@ -1647,11 +1725,11 @@ pub fn together_sheet(of: &[&Suggested], home: &str) -> Option<Sheet> {
         cannot: Some(none_can),
         notes,
         confirm: "Turn them on",
-        confirm_tip: format!("Turn on all {n}, each where it says"),
+        confirm_tip: format!("Turn on all {n}"),
     })
 }
 
-pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
+pub fn suggested_detail(s: &Suggested) -> Detail {
     let full = s.access == Access::Full;
     let sheet = (!full && s.problem.is_none())
         .then(|| s.digest.clone())
@@ -1660,25 +1738,15 @@ pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
             let (cannot, notes) = cannot(&s.reach);
             Sheet {
                 digest,
-                places: [vec![s.repo.clone()], s.folders()].concat(),
-                title: format!("Turn on {} in {}?", s.name, s.place()),
+                whose: s.whose(),
+                title: format!("Turn on {}?", s.name),
                 from: s.from(),
                 full: None,
-                sections: (!s.projects.is_empty())
-                    .then(|| Section {
-                        title: "Where it goes on".to_owned(),
-                        lines: (s.projects.iter())
-                            .map(|at| place_line("On in", shown_path(at, home)))
-                            .collect(),
-                        notes: Vec::new(),
-                    })
-                    .into_iter()
-                    .chain([able_to(by_risk(&s.reach, false))])
-                    .collect(),
+                sections: vec![able_to(by_risk(&s.reach, false))],
                 cannot: Some(cannot),
                 notes,
                 confirm: "Turn on",
-                confirm_tip: format!("Turn on {} for {}", s.name, s.place()),
+                confirm_tip: format!("Turn on {}", s.name),
             }
         });
     Detail {
@@ -1687,6 +1755,7 @@ pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
         line: s.description.clone().or_else(|| s.why.clone()),
         full,
         waits: None,
+        sign_ins: Vec::new(),
         problems: s
             .problem
             .iter()
@@ -1699,7 +1768,6 @@ pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
         pictures: s.page.pictures.clone(),
         sketch: sketch(&s.adds, &s.page),
         sections: adds_section(&s.adds, &s.page).into_iter().collect(),
-        choose: None,
         main: s.problem.is_none().then(|| MainButton {
             act: Act::AddSuggested,
             // Full access is only ever trusted on its own page.
@@ -1715,7 +1783,6 @@ pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
         sheet,
         stay: None,
         on: None,
-        projects: None,
         versions: Vec::new(),
         from: s.from(),
         version: s.version.clone(),
@@ -1725,35 +1792,9 @@ pub fn suggested_detail(s: &Suggested, home: &str) -> Detail {
     }
 }
 
-/// Where it'll be on, for the sheet's title: " in walkies", " everywhere".
-fn placed(p: &Installed, place: &Place) -> String {
-    if !p.has_ui {
-        return String::new();
-    }
-    if place.everywhere && !p.needs_project {
-        return " everywhere".to_owned();
-    }
-    // Two folders of one name are told apart by the folder they're in.
-    let name = |f: &String| {
-        let own = folder_name(f);
-        let twice = (place.projects.iter()).any(|o| o != f && folder_name(o) == own);
-        let above = trimmed(f).strip_suffix(own.as_str()).map(folder_name);
-        match above.filter(|a| twice && !a.is_empty()) {
-            Some(above) => exact(&format!("{above}/{own}")),
-            None => exact(&own),
-        }
-    };
-    match place.projects.as_slice() {
-        [] => String::new(),
-        [one] => format!(" in {}", name(one)),
-        [one, two] => format!(" in {} and {}", name(one), name(two)),
-        more => format!(" in {} projects", more.len()),
-    }
-}
-
 /// What its blue button asks: the first time, what it can do; after that,
 /// what's new since you last said yes.
-fn installed_sheet(p: &Installed, place: &Place, home: &str) -> Option<Sheet> {
+fn installed_sheet(p: &Installed, home: &str) -> Option<Sheet> {
     let digest = p.offered()?.to_owned();
     let (first, update, full) = (p.first_time(), p.wants_more(), p.full());
     let to = p.waiting.as_ref().and_then(|w| w.version.as_deref());
@@ -1781,55 +1822,42 @@ fn installed_sheet(p: &Installed, place: &Place, home: &str) -> Option<Sheet> {
         }
     }
     let (limits, notes) = cannot(&p.reach);
-    // Somewhere new is part of the question. Where it was before isn't.
-    let place_asked = if p.asks_where() {
-        placed(p, place)
-    } else {
-        String::new()
-    };
     let (title, confirm, confirm_tip) = match (full, first, update) {
         (_, true, _) => (
-            format!("Turn on {}{place_asked}?", p.name),
+            format!("Turn on {}?", p.name),
             "Turn on",
             format!("Turn on {}", p.name),
         ),
         (_, _, true) if p.unseen() => (
-            format!("Let {} add to your threads{}?", p.name, placed(p, place)),
+            format!("Let {} add to {}?", p.name, p.adds_to()),
             "Allow",
-            format!("Let {} add this to your threads", p.name),
+            format!("Let {} add this to {}", p.name, p.adds_to()),
         ),
         (false, _, true) if p.more.is_empty() => (
-            format!("Update {}{place_asked}?", p.name),
+            format!("Update {}?", p.name),
             "Allow and update",
             format!("Update {}", p.name),
         ),
         (false, _, true) => (
-            format!("Let {} do more{place_asked}?", p.name),
+            format!("Let {} do more?", p.name),
             "Allow and update",
             format!("Let {} do what's new, and update it", p.name),
         ),
         _ => (
-            format!("Trust {} as it is now{place_asked}?", p.name),
+            format!("Trust {} as it is now?", p.name),
             "Trust",
             format!("Trust {} as it is now", p.name),
         ),
     };
-    let (everywhere, folders) = if p.asks_where() {
-        (place.everywhere, &place.projects)
-    } else {
-        (p.everywhere, &p.projects)
-    };
     Some(Sheet {
         digest,
-        places: if everywhere && !p.needs_project {
-            vec!["everywhere".to_owned()]
-        } else {
-            folders.clone()
-        },
+        whose: std::iter::once(p.dir.clone())
+            .chain(p.only.clone())
+            .collect(),
         title,
         from: match &p.shared {
             Some(shared) => shared.said(),
-            None => format!("From {}", shown_path(&p.dir, home)),
+            None => p.from(home),
         },
         full: full.then(|| p.full_why.clone()),
         sections,
@@ -1863,7 +1891,9 @@ fn waits_for(p: &Installed) -> Option<String> {
     }
     let to = p.waiting.as_ref().and_then(|w| w.version.as_deref());
     let what = to.map_or_else(|| "A new version".to_owned(), |v| format!("Version {v}"));
-    let wants = if p.unseen() {
+    let wants = if p.unseen() && p.only_sections() {
+        "It wants to add a section to your thread list.".to_owned()
+    } else if p.unseen() {
         "It wants to add buttons and panels to your threads.".to_owned()
     } else if full {
         "It has changed.".to_owned()
@@ -1880,7 +1910,7 @@ fn waits_for(p: &Installed) -> Option<String> {
         _ if p.unseen() => "None of them are on yet.".to_owned(),
         // Those stop as soon as its files change. What it adds to threads
         // stays at the version allowed.
-        _ if full => "Its skills and servers are stopped until you trust it again. Its buttons and panels are still the ones you had.".to_owned(),
+        _ if full => "Its skills and servers are stopped until you trust it again. What it adds to Threadbear is still what you had.".to_owned(),
         Some(v) if Some(v) != to && p.enabled => format!("You still have {v}, and it works."),
         Some(v) if Some(v) != to => format!("You still have {v}, and it's off."),
         _ if p.enabled => "You still have the one you allowed, and it works.".to_owned(),
@@ -1889,16 +1919,7 @@ fn waits_for(p: &Installed) -> Option<String> {
     Some(format!("{wants} {still}"))
 }
 
-/// `place` is what you've picked so far, for one you're turning on.
-/// `ask_where` shows the choice of projects whatever the runner said, once it
-/// has refused for want of one.
-pub fn installed_detail<Tz: TimeZone>(
-    p: &Installed,
-    place: &Place,
-    ask_where: bool,
-    home: &str,
-    now: &DateTime<Tz>,
-) -> Detail {
+pub fn installed_detail<Tz: TimeZone>(p: &Installed, home: &str, now: &DateTime<Tz>) -> Detail {
     let (first, update, full) = (p.first_time(), p.wants_more(), p.full());
     let changed = !first && !update && p.stopped();
     let mut problems: Vec<String> = Vec::new();
@@ -1919,7 +1940,7 @@ pub fn installed_detail<Tz: TimeZone>(
             format!("None of what it adds works: {why}")
         });
     }
-    if let Some(why) = p.read_problem.as_ref().filter(|_| p.enabled && !first) {
+    if let Some(why) = p.read_failed().filter(|_| p.enabled && !first) {
         problems.push(format!("Its last read didn't work: {why}"));
     }
     let mut notes: Vec<String> = p
@@ -1967,8 +1988,7 @@ pub fn installed_detail<Tz: TimeZone>(
     }
 
     let asks = p.valid && p.asks() && p.blocked().is_none() && (full || p.ui_problem.is_none());
-    let choosing = asks && (p.asks_where() || (ask_where && p.has_ui));
-    let blocked = trust_request(p, place).err();
+    let blocked = trust_request(p).err();
     let main = asks.then(|| MainButton {
         act: Act::Trust,
         label: if first { "Turn on" } else { "Review" },
@@ -1997,6 +2017,11 @@ pub fn installed_detail<Tz: TimeZone>(
         line: p.description.clone(),
         full,
         waits: asks.then(|| waits_for(p)).flatten(),
+        sign_ins: if p.enabled {
+            p.sign_ins.clone()
+        } else {
+            Vec::new()
+        },
         problems,
         notes,
         about: p.page.about.clone(),
@@ -2005,25 +2030,10 @@ pub fn installed_detail<Tz: TimeZone>(
         pictures: p.page.pictures.clone(),
         sketch: sketch(&p.adds, &p.page),
         sections,
-        choose: choosing.then(|| Projects {
-            title: "Where should it be on?",
-            everywhere: (!p.needs_project).then_some(place.everywhere),
-            folders: place.projects.clone(),
-            note: (p.needs_project && place.projects.is_empty()).then_some(
-                "It works in a project's folder, so pick at least one. It does nothing in the others.",
-            ),
-        }),
-        sheet: asks.then(|| installed_sheet(p, place, home)).flatten(),
+        sheet: asks.then(|| installed_sheet(p, home)).flatten(),
         main,
         stay: stays(p).filter(|_| asks && !p.later),
         on: switches.then_some(p.enabled),
-        projects: (allowed && p.has_ui && !choosing && !p.unseen()).then(|| Projects {
-            title: "On for",
-            everywhere: (!p.needs_project).then_some(p.everywhere),
-            folders: p.projects.clone(),
-            note: (!p.everywhere && p.projects.is_empty())
-                .then_some("No project yet, so you won't see it anywhere."),
-        }),
         // One alone is only the version it's on, which the foot has.
         versions: if p.versions.len() > 1 {
             version_lines(p, now)
@@ -2032,7 +2042,7 @@ pub fn installed_detail<Tz: TimeZone>(
         },
         from: match &p.shared {
             Some(shared) => shared.from(),
-            None => format!("From {}", shown_path(&p.dir, home)),
+            None => p.from(home),
         },
         version: p.version_now().map(str::to_owned),
         removable: true,
@@ -2164,7 +2174,6 @@ mod tests {
             "enabled": true, "valid": true, "trustState": "trusted", "digest": "d2", "access": "limited",
             "adds": [{ "id": "rain", "kind": "panel", "title": "Rain", "detail": "live rows" }],
             "reach": [reach("run", "Run, by itself,", Some("git log -1")), reach("thread", "See the thread's title", None)],
-            "needsProject": true, "projects": ["/Users/alex/dev/walkies"],
             "running": { "digest": "d2", "version": "2.0.2", "at": days_ago(2) },
             "versions": [
                 { "digest": "d2", "version": "2.0.2", "at": days_ago(2), "how": "itself", "running": true },
@@ -2196,15 +2205,35 @@ mod tests {
             }),
         )
     }
-    fn fresh(needs_project: bool) -> Value {
+    fn fresh() -> Value {
         json!({
             "id": "new", "dir": "/w/new", "name": "new", "version": "0.1.0", "enabled": false, "valid": true,
-            "trustState": "untrusted", "digest": "f1", "access": "limited", "needsProject": needs_project,
-            "adds": [], "reach": [reach("git", "Read git branches", None)], "projects": []
+            "trustState": "untrusted", "digest": "f1", "access": "limited",
+            "adds": [], "reach": [reach("git", "Read git branches", None)]
         })
     }
     fn detail(p: &Installed) -> Detail {
-        installed_detail(p, &Place::of(p), false, "/Users/alex", &now())
+        installed_detail(p, "/Users/alex", &now())
+    }
+
+    #[test]
+    fn old_patches_are_the_folders_that_still_have_some() {
+        let list = Snapshot::decode(&json!({ "ui": true, "oldPatches": [
+            { "repo": "/Users/alex/dev/walkies", "repoName": "walkies", "files": [".threadbear/patches/checks.ts", ".threadbear/patches/re\u{202e}lease.ts"] },
+            { "repo": "/Users/alex", "repoName": "alex", "home": true, "files": [".threadbear/patches/notes.ts"] },
+            { "repo": "/Users/alex/dev/empty", "repoName": "empty", "files": [] },
+            { "repoName": "nowhere", "files": ["x.ts"] },
+        ] }));
+        let rows: Vec<(&str, String)> = (list.old_patches.iter())
+            .map(|o| (o.name.as_str(), o.file_names()))
+            .collect();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].0, "walkies");
+        assert!(rows[0].1.starts_with("checks.ts, re") && !rows[0].1.contains('\u{202e}'));
+        assert_eq!(rows[1], ("~/.threadbear", "notes.ts".to_owned()));
+        assert!(Snapshot::decode(&json!({ "ui": true }))
+            .old_patches
+            .is_empty());
     }
 
     #[test]
@@ -2222,8 +2251,8 @@ mod tests {
             "plugins": [
                 {}, 7, { "id": "bare" },
                 { "id": "odd", "access": "sometimes", "reach": "none", "adds": [{}, { "kind": "gadget", "title": "G" }],
-                  "projects": [1, "/w/a"], "versions": [{ "at": "soon" }, { "digest": "x", "how": "magic", "at": 1.5 }],
-                  "waiting": {}, "running": 3, "needsProject": "yes", "new": { "field": true } }
+                  "only": ["/w/a"], "versions": [{ "at": "soon" }, { "digest": "x", "how": "magic", "at": 1.5 }],
+                  "waiting": {}, "running": 3, "new": { "field": true } }
             ],
             "suggested": [{ "name": "no folder" }, { "repo": "/w/walkies", "dir": "/w/walkies/tools/p" }]
         }));
@@ -2236,16 +2265,15 @@ mod tests {
             "an access it doesn't know is the most it could be"
         );
         assert_eq!(odd.adds[0].kind, AddsKind::Other);
-        assert_eq!(odd.projects, ["/w/a"]);
         assert_eq!(odd.versions[0].how, How::Unknown);
-        assert!(odd.waiting.is_none() && !odd.needs_project);
+        assert!(odd.waiting.is_none() && odd.only.is_none());
         let s = &snap.suggested[0];
         assert_eq!((s.name.as_str(), s.repo_name.as_str()), ("p", "walkies"));
         assert_eq!(s.access, Access::Full);
         for p in &snap.installed {
             detail(p);
         }
-        suggested_detail(s, "/w");
+        suggested_detail(s);
     }
 
     #[test]
@@ -2255,7 +2283,7 @@ mod tests {
             "plugins": [
                 with(weather(), json!({ "id": "off", "enabled": false })),
                 weather(),
-                with(fresh(true), json!({ "waiting": { "digest": "f1" } })),
+                with(fresh(), json!({ "waiting": { "digest": "f1" } })),
                 wants_more()
             ],
             "suggested": [{ "repo": "/w/a", "dir": "/w/a/p", "digest": "s" }]
@@ -2293,7 +2321,6 @@ mod tests {
             ["Its newer version can't be used, so you still have 2.0.2: It needs a newer Threadbear."]
         );
         assert_eq!((d.on, d.main, d.sheet), (Some(true), None, None));
-        assert!(d.projects.is_some());
 
         let gone = plugin(with(
             weather(),
@@ -2331,10 +2358,10 @@ mod tests {
     }
 
     #[test]
-    fn a_yes_covers_all_it_does_and_where() {
+    fn a_yes_covers_all_it_does_and_whose_it_is() {
         // Its panel and buttons are allowed with its skills, so they're said.
         let full = plugin(with(
-            fresh(false),
+            fresh(),
             json!({
                 "access": "full", "fullWhy": ["It has skills."], "skills": [{ "name": "walk", "description": "" }],
                 "reach": [
@@ -2358,37 +2385,50 @@ mod tests {
                 ("Skills it gives your agents", 1)
             ]
         );
-        let place = |of: &[&str]| Place {
-            everywhere: false,
-            projects: of.iter().map(|&f| f.to_owned()).collect(),
-        };
-        let asks = trust_request(&full, &place(&["/w/a"])).unwrap();
+        let asks = trust_request(&full).unwrap();
         assert_eq!(asks["reach"].as_array().unwrap().len(), 5);
 
-        // An update that has to be somewhere now says where.
-        let nowhere = plugin(with(
-            wants_more(),
-            json!({ "projects": [], "everywhere": true, "needsProject": true }),
-        ));
-        let d = installed_detail(&nowhere, &place(&["/w/a"]), false, "/Users/alex", &now());
-        let sheet = d.sheet.unwrap();
-        assert_eq!(sheet.title, "Let rust-checks do more in a?");
-        assert_eq!(sheet.from, "From ~/dev/weather");
-        assert_eq!(sheet.places, ["/w/a"]);
-
-        // The same words about somewhere else aren't the same yes.
-        let one = plugin(wants_more());
-        let other = plugin(with(wants_more(), json!({ "projects": ["/w/walkies"] })));
-        let (a, b) = (detail(&one).sheet.unwrap(), detail(&other).sheet.unwrap());
-        assert_eq!(a.title, b.title);
+        // The same words about another folder's aren't the same yes.
+        let sheet = |over: Value| detail(&plugin(with(wants_more(), over))).sheet.unwrap();
+        let (a, b) = (sheet(json!({})), sheet(json!({ "dir": "/w/checks" })));
+        assert_eq!((&a.title, &a.sections), (&b.title, &b.sections));
         assert_ne!(a, b);
+    }
+
+    /// A repo's own is on only there, which is all there is to say of where.
+    #[test]
+    fn it_says_whose_it_is_and_no_projects() {
+        let from = |over: Value| {
+            let p = plugin(with(weather(), over));
+            (detail(&p).from, p.row_line())
+        };
+        let on = || "On".to_owned();
+        assert_eq!(from(json!({})), ("From ~/dev/weather".to_owned(), on()));
         assert_eq!(
-            placed(&plugin(fresh(true)), &place(&["/w/a/app", "/w/b/app/"])),
-            " in a/app and b/app"
+            from(json!({ "only": "/Users/alex/dev/walkies" })),
+            (
+                "From ~/dev/weather, and works only in that repo".to_owned(),
+                on()
+            )
         );
+        // As a runner from before 29 Dec 2026 says one that's on for none.
+        assert_eq!(from(json!({ "projects": [], "everywhere": false })).1, "On");
+        let suggested = |over: Value| {
+            let s = Suggested::decode(&with(stats(), over)).unwrap();
+            let sheet = suggested_detail(&s).sheet.unwrap();
+            assert_eq!(sheet.title, "Turn on walkies-stats?");
+            assert_eq!(s.yes()["everywhere"], true);
+            sheet.from
+        };
+        assert_eq!(suggested(json!({})), "From the Walkies repo");
         assert_eq!(
-            placed(&plugin(fresh(true)), &place(&["/w/a/app", "/w/b/web"])),
-            " in app and web"
+            suggested(json!({ "only": "/w/walkies" })),
+            "From the Walkies repo, and works only there"
+        );
+        assert_eq!(suggested(json!({ "own": true })), "Your own");
+        assert_eq!(
+            suggested(json!({ "own": true, "only": "/w/walkies" })),
+            "Your own, and works only in walkies"
         );
     }
 
@@ -2404,10 +2444,6 @@ mod tests {
             "Rain"
         );
         assert_eq!(
-            says(json!({ "projects": [], "description": "Rain" })),
-            "Not on for any project"
-        );
-        assert_eq!(
             says(json!({ "readProblem": "x" })),
             "Its last read didn't work"
         );
@@ -2416,7 +2452,7 @@ mod tests {
             "Threadbear can't read it"
         );
         assert_eq!(plugin(wants_more()).row_line(), "Wants to do more");
-        assert_eq!(plugin(fresh(true)).row_line(), "Not turned on yet");
+        assert_eq!(plugin(fresh()).row_line(), "Not turned on yet");
     }
 
     #[test]
@@ -2451,52 +2487,13 @@ mod tests {
         assert_eq!(of(json!({ "why": "Ours" })), "Ours");
         assert_eq!(of(json!({})), "From the Walkies repo");
         // Never said to come from a repo that knows nothing of it.
-        assert_eq!(of(json!({ "own": true })), "Your own, for Walkies");
+        assert_eq!(of(json!({ "own": true })), "Your own");
         let own = Suggested::decode(&with(stats(), json!({ "own": true }))).unwrap();
-        let d = suggested_detail(&own, "/w");
-        assert_eq!(d.from, "Your own, for Walkies");
-        assert_eq!(d.sheet.unwrap().from, d.from);
+        assert_eq!(suggested_detail(&own).from, "Your own");
         assert_eq!(
             of(json!({ "description": "x", "problem": "y" })),
             "It can't be added"
         );
-    }
-
-    #[test]
-    fn your_own_can_be_for_several_projects_or_every_one() {
-        let of = |over: Value| {
-            let base = json!({ "own": true, "repo": "/w/a", "repoName": "A", "digest": "d" });
-            Suggested::decode(&with(with(stats(), base), over)).unwrap()
-        };
-        let one = of(json!({}));
-        assert_eq!(one.folders(), ["/w/a"]);
-        // As it always was, for a runner from before there could be more.
-        assert!(one.yes().get("projects").is_none() && one.yes().get("everywhere").is_none());
-
-        // Each folder is there to read, and those are what the yes is to.
-        let several = of(json!({ "projects": ["/w/a", "/w/b"] }));
-        let sheet = suggested_detail(&several, "/w").sheet.unwrap();
-        assert_eq!(sheet.title, "Turn on walkies-stats in 2 projects?");
-        assert_eq!(sheet.from, "Your own, for 2 projects");
-        let places: Vec<_> = (sheet.sections[0].lines.iter())
-            .map(|l| l.strong.as_deref().unwrap())
-            .collect();
-        assert_eq!(places, ["~/a", "~/b"]);
-        assert_eq!(several.yes()["projects"], json!(["/w/a", "/w/b"]));
-        let fewer = of(json!({ "projects": ["/w/a", "/w/c"] }));
-        assert_ne!(suggested_detail(&fewer, "/w").sheet.unwrap(), sheet);
-
-        let every = of(json!({ "everywhere": true, "repo": "/w", "repoName": "every project" }));
-        let sheet = suggested_detail(&every, "/w").sheet.unwrap();
-        assert_eq!(sheet.title, "Turn on walkies-stats in every project?");
-        assert!(every.folders().is_empty() && every.yes()["everywhere"] == true);
-
-        let sheet = together_sheet(&[&several, &every], "/w").unwrap();
-        let places: Vec<Vec<_>> = (sheet.sections.iter())
-            .map(|s| s.lines.iter().filter_map(|l| l.strong.as_deref()).collect())
-            .collect();
-        assert_eq!(places[0][..2], ["~/a", "~/b"]);
-        assert_eq!(places[1][0], "every project");
     }
 
     #[test]
@@ -2590,19 +2587,78 @@ mod tests {
             "It can't read what's in your files, run commands or go anywhere else online."
         );
         // A command reads files and goes online as it likes.
-        for kind in ["run", "turn", "press"] {
+        // What it runs with no press of yours waits for one in each project.
+        for (kind, said) in [("run", 2), ("turn", 1), ("press", 1)] {
             let (words, notes) = of(&[kind, "git"]);
             assert_eq!(
                 words,
                 "It can't run anything else, or read your files or go online by itself."
             );
-            assert_eq!(notes, 1);
+            assert_eq!(notes, said);
         }
         assert_eq!(of(&["prompt", "page"]).1, 2);
         assert_eq!(
             of(&["run", "camera"]).0,
             "It can't do anything that isn't listed here."
         );
+        for (kind, said) in [("fetch", 0), ("signIn", 1)] {
+            assert_eq!(of(&[kind]).0, of(&["links"]).0, "it goes online by itself");
+            assert_eq!(of(&[kind]).1, said);
+            assert_eq!(
+                of(&[kind, "press"]).0,
+                "It can't run anything else, or read your files or go anywhere else online by itself."
+            );
+        }
+    }
+
+    #[test]
+    fn an_account_and_a_site_it_asks_come_before_the_links_it_shows() {
+        let kinds = ["links", "fetch", "prompt", "signIn", "press"];
+        let of: Vec<Reach> = kinds
+            .iter()
+            .map(|k| Reach::decode(&reach(k, k, None)).unwrap())
+            .collect();
+        let lines: Vec<(String, &str)> = by_risk(&of, false)
+            .into_iter()
+            .map(|l| (l.text, l.icon.unwrap()))
+            .collect();
+        let lines: Vec<(&str, &str)> = lines.iter().map(|(t, i)| (t.as_str(), *i)).collect();
+        assert_eq!(
+            lines,
+            [
+                ("press", "terminal"),
+                ("signIn", "person.crop.circle"),
+                ("fetch", "globe"),
+                ("prompt", "paperplane"),
+                ("links", "link")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_read_that_only_wants_a_sign_in_isnt_a_problem() {
+        let says = |state: &str, why: &str| {
+            let p = plugin(with(
+                weather(),
+                json!({ "readProblem": why, "signIns": [{
+                    "plugin": "weather", "name": "w", "title": "Rainfall", "hosts": ["api.rain.example"],
+                    "how": "key", "key": "k", "state": state
+                }] }),
+            ));
+            (p.row_line(), detail(&p).problems.len())
+        };
+        let on = "On".to_owned();
+        assert_eq!(
+            says("out", "not signed in to Rainfall"),
+            ("Needs you to sign in".to_owned(), 0)
+        );
+        // The runner has the words till it reads again.
+        assert_eq!(says("in", "not signed in to Rainfall"), (on, 0));
+        assert_eq!(
+            says("in", "It took over 25 seconds"),
+            ("Its last read didn't work".to_owned(), 1)
+        );
+        assert!(plugin(weather()).sign_ins.is_empty());
     }
 
     /// A suggestion with a page of its own.
@@ -2627,7 +2683,7 @@ mod tests {
 
     #[test]
     fn a_suggestions_page_says_what_its_for_and_the_sheet_what_it_can_do() {
-        let d = suggested_detail(&Suggested::decode(&stats()).unwrap(), "/w");
+        let d = suggested_detail(&Suggested::decode(&stats()).unwrap());
         assert_eq!(d.title, "walkies-stats");
         assert_eq!(d.line.as_deref(), Some("Live numbers"));
         assert_eq!(
@@ -2655,7 +2711,7 @@ mod tests {
 
         let sheet = d.sheet.unwrap();
         assert_eq!(sheet.digest, "s1");
-        assert_eq!(sheet.title, "Turn on walkies-stats in Walkies?");
+        assert_eq!(sheet.title, "Turn on walkies-stats?");
         assert_eq!(sheet.confirm, "Turn on");
         assert!(sheet.full.is_none() && sheet.cannot.is_some());
         assert_eq!(sheet.sections[0].title, "It will be able to");
@@ -2678,7 +2734,7 @@ mod tests {
 
     #[test]
     fn the_picture_has_its_buttons_and_made_up_rows_that_go_nowhere() {
-        let sketch = |v: Value| suggested_detail(&Suggested::decode(&v).unwrap(), "/w").sketch;
+        let sketch = |v: Value| suggested_detail(&Suggested::decode(&v).unwrap()).sketch;
         let s = sketch(stats()).unwrap();
         assert_eq!(s.buttons, ["Website"]);
         let panel = s.panel.unwrap();
@@ -2689,7 +2745,7 @@ mod tests {
             (row.title.as_str(), row.tone.as_deref()),
             ("Bondi", Some("done"))
         );
-        assert!(row.url.is_none() && row.path.is_none() && row.toggle.is_none());
+        assert!(row.url.is_none() && row.path.is_none());
         // With no made-up rows it says what the panel does.
         let panel = sketch(with(stats(), json!({ "page": null })))
             .unwrap()
@@ -2712,10 +2768,8 @@ mod tests {
             "pictures": [shot(1), { "path": "/x.png", "width": 0, "height": 9, "text": "None" }, { "path": "/x.png", "width": 9, "height": 9 }, shot(2)],
             "how": ["Reads\nproduction.", "", 7, "Every `5 minutes`."],
         });
-        let d = suggested_detail(
-            &Suggested::decode(&with(stats(), json!({ "page": page }))).unwrap(),
-            "/w",
-        );
+        let d =
+            suggested_detail(&Suggested::decode(&with(stats(), json!({ "page": page }))).unwrap());
         let shots: Vec<(&str, u32, &str)> = (d.pictures.iter())
             .map(|p| (p.path.as_str(), p.height, p.text.as_str()))
             .collect();
@@ -2739,7 +2793,7 @@ mod tests {
                 stats(),
                 json!({ "repoAt": { "name": "who/ever", "url": url } }),
             );
-            suggested_detail(&Suggested::decode(&v).unwrap(), "/w").repo_at
+            suggested_detail(&Suggested::decode(&v).unwrap()).repo_at
         };
         let ours = at("https://github.com/northwind-labs/walkies/tree/HEAD/tools/stats").unwrap();
         // Named from where it goes, whatever it's called.
@@ -2807,7 +2861,6 @@ mod tests {
         ] {
             let d = suggested_detail(
                 &Suggested::decode(&with(stats(), json!({ "page": page }))).unwrap(),
-                "/w",
             );
             assert_eq!(d.tile, Page::default().tile());
             assert!(d.uses.is_empty() && d.about.is_none());
@@ -2823,20 +2876,20 @@ mod tests {
             .map(|n| reach("links", "Show links to", Some(&format!("{n}.example"))))
             .collect();
         let s = Suggested::decode(&with(stats(), json!({ "reach": many }))).unwrap();
-        let sheet = suggested_detail(&s, "/w").sheet.unwrap();
+        let sheet = suggested_detail(&s).sheet.unwrap();
         assert_eq!(
             sheet.sections[0].title,
             "It will be able to do these 7 things"
         );
         let s = Suggested::decode(&with(stats(), json!({ "reach": [] }))).unwrap();
-        let sheet = suggested_detail(&s, "/w").sheet.unwrap();
+        let sheet = suggested_detail(&s).sheet.unwrap();
         assert_eq!(sheet.sections[0].lines[0].text, "Only show what it adds");
     }
 
     #[test]
     fn a_suggestion_with_full_access_is_only_added() {
         let s = Suggested::decode(&json!({ "repo": "/w/a", "dir": "/w/a/p", "access": "full", "fullWhy": ["It has a skill"], "digest": "s", "reach": [reach("git", "x", None)] })).unwrap();
-        let d = suggested_detail(&s, "/w");
+        let d = suggested_detail(&s);
         assert!(d.full && d.sheet.is_none());
         // Trusting it is on its own page, where the sheet warns.
         assert_eq!(d.main.unwrap().label, "Add");
@@ -2844,67 +2897,140 @@ mod tests {
             problem: Some("no plugin.json".into()),
             ..s
         };
-        let d = suggested_detail(&broken, "/w");
+        let d = suggested_detail(&broken);
         assert!(d.main.is_none() && d.sheet.is_none());
         assert_eq!(d.problems, ["It can't be added: no plugin.json"]);
     }
 
     #[test]
-    fn one_that_works_in_a_projects_folder_waits_for_a_project() {
-        let p = plugin(fresh(true));
-        let mut place = Place::of(&p);
-        assert!(!place.everywhere);
-        assert_eq!(trust_request(&p, &place), Err(PICK_A_PROJECT));
+    fn turning_one_on_asks_nothing_about_where() {
+        let p = plugin(fresh());
         let d = detail(&p);
-        assert_eq!(d.main.unwrap().blocked, Some(PICK_A_PROJECT));
+        assert_eq!(d.main.unwrap().blocked, None);
+        assert_eq!(d.sheet.unwrap().title, "Turn on new?");
+        assert!(d.on.is_none());
         assert!(
             d.sections.is_empty(),
             "what it can do is the sheet's to say"
         );
-        let choose = d.choose.unwrap();
-        assert!(choose.everywhere.is_none() && choose.note.is_some());
-        assert!(d.on.is_none() && d.projects.is_none());
-        // Asking for everywhere anyway changes nothing.
-        place.everywhere = true;
-        assert_eq!(trust_request(&p, &place), Err(PICK_A_PROJECT));
-        place.add("/w/walkies/");
-        place.add("/w/walkies");
-        assert_eq!(place.projects, ["/w/walkies"]);
-        let titled = |place: &Place| {
-            installed_detail(&p, place, false, "", &now())
-                .sheet
-                .unwrap()
-                .title
-        };
-        assert_eq!(titled(&place), "Turn on new in walkies?");
-        let mut more = place.clone();
-        more.add("/w/a");
-        assert_eq!(titled(&more), "Turn on new in walkies and a?");
-        more.add("/w/b");
-        assert_eq!(titled(&more), "Turn on new in 3 projects?");
         assert_eq!(
-            trust_request(&p, &place).unwrap(),
-            json!({ "id": "new", "digest": "f1", "enable": true, "folder": "/w/walkies", "projects": ["/w/walkies"], "reach": reach_keys(&p.reach) })
+            trust_request(&p).unwrap(),
+            json!({ "id": "new", "digest": "f1", "enable": true, "reach": reach_keys(&p.reach), "everywhere": true })
+        );
+        // Its files not read yet: nothing is allowed unseen.
+        let unread = Installed { digest: None, ..p };
+        assert!(trust_request(&unread).is_err());
+        assert!(detail(&unread).sheet.is_none());
+    }
+
+    fn reviews(over: Value) -> Installed {
+        let base = json!({
+            "adds": [{ "id": "waiting", "kind": "section", "title": "Review requests", "detail": "runs a command by itself every 5 minutes, in no project" }],
+            "reach": [
+                reach("section", "Add “Review requests” to your thread list", None),
+                reach("sectionRun", "Run by itself every 5 minutes while Threadbear is open, in no project,", Some("gh search prs")),
+            ],
+        });
+        plugin(with(with(fresh(), base), over))
+    }
+
+    #[test]
+    fn a_sections_command_is_named_before_its_on() {
+        let sheet = detail(&reviews(json!({}))).sheet.unwrap();
+        // First, and in the words of what it does by itself.
+        let first = &sheet.sections[0].lines[0];
+        assert!(first
+            .text
+            .starts_with("Run by itself every 5 minutes while Threadbear is open"));
+        assert_eq!(first.code.as_deref(), Some("gh search prs"));
+        // Nothing says it can't run a command, or waits for a Start.
+        assert!(sheet
+            .cannot
+            .unwrap()
+            .starts_with("It can't run anything else"));
+        assert!(sheet.notes[0].contains("no Start to press"));
+        assert!(!sheet.notes.iter().any(|n| n.contains("until you press")));
+
+        // As much of one a repo suggests, or that's one of your own.
+        let base = json!({ "own": true, "digest": "d", "reach": [reach("sectionRun", "Run by itself every hour,", Some("gh status"))] });
+        let s = Suggested::decode(&with(stats(), base)).unwrap();
+        let sheet = suggested_detail(&s).sheet.unwrap();
+        assert_eq!(
+            sheet.sections[0].lines[0].code.as_deref(),
+            Some("gh status")
+        );
+
+        // One that comes to want another is asked about it apart from what it has.
+        let more = reach(
+            "sectionRun",
+            "Run by itself every 5 minutes,",
+            Some("gh status"),
+        );
+        let on = json!({
+            "enabled": true, "trustState": "trusted", "running": { "digest": "f0", "version": "0.1.0" },
+            "waiting": { "digest": "f1", "version": "0.2.0" }, "more": [&more], "reach": [&more],
+        });
+        let p = reviews(on);
+        assert!(p.needs_you());
+        let sheet = detail(&p).sheet.unwrap();
+        assert_eq!(sheet.title, "Let new do more?");
+        assert_eq!(
+            sheet.sections[0].lines[0].code.as_deref(),
+            Some("gh status")
         );
     }
 
     #[test]
-    fn one_that_doesnt_can_be_on_everywhere() {
-        let p = plugin(fresh(false));
-        let mut place = Place::of(&p);
-        assert_eq!(trust_request(&p, &place).unwrap()["everywhere"], true);
-        assert_eq!(detail(&p).choose.unwrap().everywhere, Some(true));
-        assert_eq!(detail(&p).sheet.unwrap().title, "Turn on new everywhere?");
-        place.everywhere = false;
-        assert_eq!(trust_request(&p, &place), Err(PICK_A_PROJECT));
+    fn a_site_it_asks_by_itself_says_how_often() {
+        let says = "Talk to this site by itself every 5 minutes while Threadbear is open, and send it whatever “Reviews” reads:";
+        let base = json!({ "reach": [
+            reach("links", "Show links to", Some("github.com")),
+            reach("fetch", "Talk to this site by itself, and send it whatever the plugin reads:", Some("a.example")),
+            reach("sectionFetch", says, Some("api.example")),
+        ] });
+        let sheet = detail(&reviews(base)).sheet.unwrap();
+        let lines = &sheet.sections[0].lines;
+        assert_eq!(lines[0].text, says.trim_end_matches(':'));
+        let codes: Vec<_> = lines.iter().filter_map(|l| l.code.as_deref()).collect();
+        assert_eq!(codes, ["api.example", "a.example", "github.com"]);
+        assert_eq!(lines[0].icon, Some("globe"));
+        // It isn't one to say goes nowhere online.
+        for kind in ["sectionFetch", "appFetch"] {
+            let one = json!({ "reach": [reach(kind, says, Some("api.example"))] });
+            let cannot = detail(&reviews(one)).sheet.unwrap().cannot.unwrap();
+            assert!(cannot.contains("go anywhere else online"), "{cannot}");
+        }
+    }
+
+    #[test]
+    fn a_panel_in_no_project_says_theres_no_start() {
+        let base = json!({
+            "adds": [{ "id": "tube", "kind": "panel", "title": "YouTube comments", "detail": "runs a command by itself every 5 minutes, beside every thread" }],
+            "reach": [
+                reach("appPanel", "Show “YouTube comments” on the right of every thread, and with none open", None),
+                reach("appRun", "Run by itself every 5 minutes while Threadbear is open, in no project,", Some("yt comments")),
+            ],
+        });
+        let sheet = detail(&plugin(with(fresh(), base))).sheet.unwrap();
         assert_eq!(
-            place.request(&p),
-            json!({ "id": "new", "projects": [], "everywhere": false })
+            sheet.sections[0].lines[0].code.as_deref(),
+            Some("yt comments")
         );
-        // Its files not read yet: nothing is allowed unseen.
-        let unread = Installed { digest: None, ..p };
-        assert!(trust_request(&unread, &Place::of(&unread)).is_err());
-        assert!(detail(&unread).sheet.is_none());
+        assert!(sheet
+            .cannot
+            .unwrap()
+            .starts_with("It can't run anything else"));
+        assert!(sheet.notes[0].contains("no Start to press"));
+        assert!(!sheet.notes.iter().any(|n| n.contains("until you press")));
+    }
+
+    #[test]
+    fn a_sections_picture_is_left_of_the_thread() {
+        let d = detail(&reviews(
+            json!({ "page": { "sample": [{ "panel": "waiting", "items": [{ "title": "Pricing page copy", "thread": "t" }] }] } }),
+        ));
+        let panel = d.sketch.unwrap().panel.unwrap();
+        assert!(panel.in_list && panel.items.len() == 1);
     }
 
     #[test]
@@ -2938,54 +3064,24 @@ mod tests {
         assert_eq!(sheet.confirm, "Allow and update");
         assert_eq!(d.stay.as_deref(), Some("Stay on 1.3.0"));
         assert_eq!(d.on, Some(true));
-        // The one on screen, not the one it has; where it's on stays as it is.
+        // The one on screen, not the one it has.
         assert_eq!(
-            trust_request(&p, &Place::of(&p)).unwrap(),
-            json!({ "id": "checks", "digest": "n4", "enable": true, "reach": reach_keys(&p.reach) })
+            trust_request(&p).unwrap(),
+            json!({ "id": "checks", "digest": "n4", "enable": true, "reach": reach_keys(&p.reach), "everywhere": true })
         );
         // Turned off, it's updated and stays off.
         let off = Installed {
             enabled: false,
             ..p
         };
-        assert_eq!(
-            trust_request(&off, &Place::of(&off)).unwrap()["enable"],
-            false
-        );
-    }
-
-    #[test]
-    fn an_update_that_now_needs_a_project_asks_for_one() {
-        let p = plugin(with(
-            wants_more(),
-            json!({ "projects": [], "everywhere": true }),
-        ));
-        let d = detail(&p);
-        assert!(d.choose.is_some() && d.projects.is_none());
-        assert_eq!(d.main.unwrap().blocked, Some(PICK_A_PROJECT));
-        // One that kept a project from before it was on everywhere says so.
-        let p = plugin(with(
-            wants_more(),
-            json!({ "projects": ["/w/walkies"], "everywhere": true }),
-        ));
-        let d = detail(&p);
-        assert_eq!(d.choose.unwrap().folders, ["/w/walkies"]);
-        assert_eq!(
-            d.sheet.unwrap().title,
-            "Let rust-checks do more in walkies?"
-        );
-        // And one the runner refuses for want of a project shows the choice.
-        let p = plugin(with(wants_more(), json!({ "needsProject": null })));
-        assert!(detail(&p).choose.is_none());
-        let asked = installed_detail(&p, &Place::of(&p), true, "", &now());
-        assert!(asked.choose.is_some());
+        assert_eq!(trust_request(&off).unwrap()["enable"], false);
     }
 
     #[test]
     fn one_trusted_before_its_section_was_seen_wants_your_ok() {
         let p = plugin(with(
             wants_more(),
-            json!({ "access": "full", "trustState": "trusted", "running": null, "versions": [], "projects": [],
+            json!({ "access": "full", "trustState": "trusted", "running": null, "versions": [],
                 "mcpCommands": ["checks: node ./server.mjs"], "waiting": { "digest": "n4", "version": "1.4.0" } }),
         ));
         assert!(p.needs_you() && !p.first_time());
@@ -3002,17 +3098,8 @@ mod tests {
         // It's Full access, so the warning is there and no promise is.
         assert!(sheet.full.is_some() && sheet.cannot.is_none());
         assert_eq!(d.stay.as_deref(), Some("Not now"));
-        // Its skills are in use, so it can still be switched off; where what
-        // it adds goes is asked for first.
+        // Its skills are in use, so it can still be switched off.
         assert_eq!(d.on, Some(true));
-        assert!(d.choose.is_some() && d.projects.is_none());
-        let mut place = Place::of(&p);
-        assert_eq!(trust_request(&p, &place), Err(PICK_A_PROJECT));
-        place.add("/w/walkies");
-        assert_eq!(
-            trust_request(&p, &place).unwrap(),
-            json!({ "id": "checks", "digest": "n4", "enable": true, "folder": "/w/walkies", "projects": ["/w/walkies"], "reach": reach_keys(&p.reach) })
-        );
     }
 
     #[test]
@@ -3025,25 +3112,14 @@ mod tests {
         let d = detail(&p);
         assert_eq!(
             d.waits.as_deref(),
-            Some("It has changed. Its skills and servers are stopped until you trust it again. Its buttons and panels are still the ones you had.")
+            Some("It has changed. Its skills and servers are stopped until you trust it again. What it adds to Threadbear is still what you had.")
         );
         assert_eq!(
             d.sheet.as_ref().unwrap().title,
             "Trust rust-checks as it is now?"
         );
-        assert!(d.on == Some(true) && d.projects.is_some());
+        assert_eq!(d.on, Some(true));
         assert_eq!(d.stay.as_deref(), Some("Not now"));
-    }
-
-    #[test]
-    fn one_taken_off_every_project_isnt_put_everywhere_by_an_update() {
-        let p = plugin(with(
-            wants_more(),
-            json!({ "needsProject": false, "projects": [] }),
-        ));
-        assert!(!Place::of(&p).everywhere);
-        assert_eq!(trust_request(&p, &Place::of(&p)), Err(PICK_A_PROJECT));
-        assert_eq!(detail(&p).choose.unwrap().everywhere, Some(false));
     }
 
     #[test]
@@ -3067,10 +3143,10 @@ mod tests {
         };
         let s = suggested(json!({ "name": "walkies-stats", "title": "Walkies stats" }));
         assert_eq!(s.name, "Walkies stats");
-        assert_eq!(suggested_detail(&s, "/w").title, "Walkies stats");
+        assert_eq!(suggested_detail(&s).title, "Walkies stats");
         assert_eq!(
-            suggested_detail(&s, "/w").sheet.unwrap().title,
-            "Turn on Walkies stats in a?"
+            suggested_detail(&s).sheet.unwrap().title,
+            "Turn on Walkies stats?"
         );
         assert_eq!(
             suggested(json!({ "name": "walkies-stats" })).name,
@@ -3111,15 +3187,15 @@ mod tests {
         assert_eq!(
             lists,
             [
-                ("a", "~/a", Some("./a.sh")),
-                ("Bees", "~/b", Some("./b.sh"))
+                ("a", "~/a/plugin", Some("./a.sh")),
+                ("Bees", "~/b/plugin", Some("./b.sh"))
             ]
         );
         assert!(sheet
             .cannot
             .unwrap()
             .starts_with("None of them can run anything else"));
-        // Any of them changing, or being somewhere else, is another question.
+        // Any of them changing, or being someone else's, is another question.
         for other in [
             json!({ "digest": "d2" }),
             json!({ "repo": "/w/c" }),
@@ -3131,25 +3207,17 @@ mod tests {
             ]);
             assert_ne!(together_sheet(&suggested_together(&now)).unwrap(), sheet);
         }
-        // Two of one name are told apart, by repo and then by folder.
+        // Two of one name are told apart by folder, and a repo's own says so.
         let alike = |repo: &str, dir: &str| suggest("a", json!({ "repo": repo, "dir": dir }));
         let same = list(vec![
             alike("/w/x/a", "/w/x/a/1"),
-            alike("/w/y/a", "/w/y/a/1"),
-            alike("/w/y/a", "/w/y/a/2"),
+            with(alike("/w/y/a", "/w/y/a/1"), json!({ "only": "/w/y/a" })),
         ]);
         let sheet = together_sheet(&suggested_together(&same)).unwrap();
         let places: Vec<Vec<&str>> = (sheet.sections.iter())
             .map(|s| s.lines.iter().filter_map(|l| l.strong.as_deref()).collect())
             .collect();
-        assert_eq!(
-            places,
-            [
-                vec!["~/x/a"],
-                vec!["~/y/a", "~/y/a/1"],
-                vec!["~/y/a", "~/y/a/2"]
-            ]
-        );
+        assert_eq!(places, [vec!["~/x/a/1"], vec!["~/y/a/1", "~/y/a"]]);
         // One folder two repos suggest is a choice between them.
         let shared = list(vec![
             alike("/w/x", "/w/x/y/1"),
@@ -3239,7 +3307,7 @@ mod tests {
         assert!(p.full() && p.first_time() && !p.has_ui);
         let d = detail(&p);
         assert_eq!(d.main.as_ref().unwrap().label, "Turn on");
-        assert!(d.full && d.choose.is_none());
+        assert!(d.full);
         let sheet = d.sheet.unwrap();
         assert_eq!(sheet.title, "Turn on convex?");
         assert_eq!(sheet.full.as_deref().unwrap(), ["It runs a program"]);
@@ -3250,10 +3318,9 @@ mod tests {
             sheet.sections[0].lines[0].code.as_deref(),
             Some("convex: ./bin mcp start")
         );
-        // Nothing it adds is in a project, so none is sent.
         assert_eq!(
-            trust_request(&p, &Place::of(&p)).unwrap(),
-            json!({ "id": "convex", "digest": "c", "enable": true, "reach": reach_keys(&p.reach) })
+            trust_request(&p).unwrap(),
+            json!({ "id": "convex", "digest": "c", "enable": true, "reach": reach_keys(&p.reach), "everywhere": true })
         );
         let changed = Installed {
             trust: TrustState::Changed,
@@ -3277,7 +3344,7 @@ mod tests {
             ["Its last read didn't work: It took over 25 seconds"]
         );
         let p = plugin(with(
-            fresh(true),
+            fresh(),
             json!({ "uiProblem": "It needs a newer Threadbear.", "reach": [] }),
         ));
         let d = detail(&p);
@@ -3299,10 +3366,7 @@ mod tests {
     #[test]
     fn projects_offered_are_once_each_and_never_home() {
         let of = ["/Users/alex", "/w/a", "/w/a/", "", "/w/b", "/w/c", "/"].map(str::to_owned);
-        assert_eq!(
-            offered_projects(of, "/Users/alex/", &["/w/b".into()], 9),
-            ["/w/a", "/w/c"]
-        );
+        assert_eq!(offered_projects(of, "/Users/alex/", 2), ["/w/a", "/w/b"]);
     }
 
     #[test]

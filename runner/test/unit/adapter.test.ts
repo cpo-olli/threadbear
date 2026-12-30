@@ -1567,7 +1567,7 @@ test("below Full shells run unconfined, and the secrets text guard and tool refu
 });
 
 // On Linux and Windows the whole time a session is below Full is a window
-// patch trust watches; on a Mac only its edit calls are (sessionExposed).
+// Threadbear watches; on a Mac only its edit calls are (sessionExposed).
 for (const [platform, whole] of [['linux', true], ['win32', true], ['darwin', false]] as const) {
   test(`a session below Full is ${whole ? '' : 'not '}a whole-session exposure window on ${platform}`, async () => {
     const was = setExposure(new Exposure());

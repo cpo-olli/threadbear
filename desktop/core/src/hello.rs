@@ -223,18 +223,6 @@ pub fn any_ready(accounts: &[Account]) -> bool {
         .any(|r| r.state == AgentState::Ready)
 }
 
-/// The folder for another Claude login: the next `claude-N` after the ones
-/// there are, in the runner's `accounts` folder (how anyone adds a login,
-/// docs/guide.md, "Accounts, pools and Usage").
-pub fn next_login_id(accounts: &[Account]) -> String {
-    let top = accounts
-        .iter()
-        .filter_map(|a| a.id.strip_prefix("claude-")?.parse::<u32>().ok())
-        .max()
-        .unwrap_or(0);
-    format!("claude-{}", top + 1)
-}
-
 /// The line under the logins once a pool holds two or more of one
 /// provider's, so a thread moves on when one runs low: "Claude: 2 logins in
 /// one pool". The built-in pools gather every login of a provider by
@@ -397,23 +385,6 @@ mod tests {
         assert!(!any_ready(&[]));
         assert!(!any_ready(&[account("claude-1", "claude", None)]));
         assert!(any_ready(&[account("claude-1", "claude", Some("a@b.c"))]));
-    }
-
-    #[test]
-    fn another_login_takes_the_next_number() {
-        assert_eq!(next_login_id(&[]), "claude-1");
-        assert_eq!(
-            next_login_id(&[account("claude-main", "claude", None)]),
-            "claude-1"
-        );
-        assert_eq!(
-            next_login_id(&[
-                account("claude-1", "claude", None),
-                account("claude-3", "claude", None),
-                account("codex-7", "codex", None)
-            ]),
-            "claude-4"
-        );
     }
 
     #[test]

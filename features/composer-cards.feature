@@ -456,10 +456,73 @@ Feature: The open card in the composer
     And a schedule's message starts a turn
     And I send "How is it going?"
     Then the transcript shows my message "How is it going?"
+    And the runner received only the words "How is it going?"
     When that turn ends asking "Still open: Check who gets the beta"
     Then the card in the composer asks "Still open: Check who gets the beta"
     And ask 1 on the card is answered "something else: \"Only internal testers\""
     And the composer is empty
+
+  @card.somethingelse @card.answers
+  Scenario: A schedule starts before the open thread has caught up
+    Given the runner holds new transcript subscriptions
+    When I open the thread "Ship the beta to TestFlight"
+    And I write "Only internal testers" as my own answer to ask 2
+    And a schedule's message starts a turn
+    And I send "How is it going?"
+    And the runner lets transcript subscriptions through
+    Then the transcript shows my message "How is it going?"
+    And the runner received only the words "How is it going?"
+    When that turn ends asking "Still open: Check who gets the beta"
+    Then the card in the composer asks "Still open: Check who gets the beta"
+    And ask 1 on the card is answered "something else: \"Only internal testers\""
+    And the composer is empty
+
+  @card.somethingelse @card.answers
+  Scenario: A runner wake before catch-up leaves my answer attached
+    Given the runner holds new transcript subscriptions
+    When I open the thread "Ship the beta to TestFlight"
+    And I write "Only internal testers" as my own answer to ask 2
+    And the runner wakes the thread without closing its card
+    And I send "How is it going?"
+    And the runner lets transcript subscriptions through
+    Then the transcript shows my message "2. Check who gets the beta Only internal testers How is it going?"
+
+  @card.somethingelse @card.answers
+  Scenario: A schedule has already replaced the card before catch-up
+    Given the runner holds new transcript subscriptions
+    When I open the thread "Ship the beta to TestFlight"
+    And I write "Only internal testers" as my own answer to ask 2
+    And a schedule's message starts a turn
+    And that turn ends asking "Still open: Check who gets the beta"
+    And I send "How is it going?"
+    And the runner lets transcript subscriptions through
+    Then the changed card stops the send
+    And the composer says "How is it going?"
+    And ask 1 on the card is answered "something else: \"Only internal testers\""
+
+  @card.somethingelse @card.answers
+  Scenario: A schedule finishes without a card before catch-up
+    Given the runner holds new transcript subscriptions
+    When I open the thread "Ship the beta to TestFlight"
+    And I write "Only internal testers" as my own answer to ask 2
+    And a schedule's message starts a turn
+    And that turn finishes without asking anything
+    And I send "How is it going?"
+    And the runner lets transcript subscriptions through
+    Then the changed card stops the send
+    And the composer says the lines "How is it going?\nOnly internal testers"
+
+  @card.somethingelse @card.answers
+  Scenario: Typing over a reply while its card catches up cancels the send
+    Given the runner holds new transcript subscriptions
+    When I open the thread "Ship the beta to TestFlight"
+    And I write "Only internal testers" as my own answer to ask 2
+    And a schedule's message starts a turn
+    And I send "How is it going?"
+    And I type "Never mind" in the composer, replacing what's there
+    And the runner lets transcript subscriptions through
+    Then the changed card stops the send
+    And the composer says "Never mind"
 
   @card.somethingelse @card.answers
   Scenario: An answer I gave on my phone instead isn't asked of me again

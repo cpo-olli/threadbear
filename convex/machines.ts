@@ -98,13 +98,14 @@ export const rearmTimer = machines.internalMutation({
  * its own stays failed. A page, as Convex keeps a week of scheduled jobs with no index on
  * their state, and reading them all in one function went past its 4,096
  * reads (19 Nov 2026). 500 jobs a page leaves room for each failed one's
- * row and its rearm. `npx convex run machines:rearmFailed`
+ * row and its rearm; the deploy asks for fewer after a page that failed
+ * (backend-stones.mjs, rearmAll). `npx convex run machines:rearmFailed`
  */
 export const rearmFailed = machines.internalMutation({
-  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  args: { cursor: v.optional(v.union(v.string(), v.null())), numItems: v.optional(v.number()) },
   returns: v.union(v.string(), v.null()),
-  handler: async (ctx, { cursor }) => {
-    const r = await machines.failedTimersPage(ctx, { cursor: cursor ?? null, numItems: 500 });
+  handler: async (ctx, { cursor, numItems }) => {
+    const r = await machines.failedTimersPage(ctx, { cursor: cursor ?? null, numItems: numItems ?? 500 });
     for (const t of r.page) await machines.rearmTimer(ctx, t);
     return r.isDone ? null : r.continueCursor;
   },

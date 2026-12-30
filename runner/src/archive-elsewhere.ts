@@ -43,7 +43,7 @@ const ANSWER_MS = 12_000;
 // How long what's known of who shares is gone by while none does, and how old it is when it's asked for again.
 const KNOWN_MS = 15 * 60_000;
 const LOOK_MS = 10 * 60_000;
-// With no other computer at all, both: one has to be added and let share before there's anything to find, which is asked behind each search too.
+// With no other computer at all, both: one has to be added and send something before there's anything to find, which is asked behind each search too.
 const ALONE_MS = 60 * 60_000;
 // While Convex isn't answering it's asked again no sooner than this, and nobody waits for it.
 const PROBE_MS = 30_000;

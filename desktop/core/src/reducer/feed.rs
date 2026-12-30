@@ -100,8 +100,18 @@ impl ThreadFeed {
         self.is_catching_up
     }
 
+    /// A failed gap fetch leaves later events buffered for the next retry.
+    pub fn has_sequence_gap(&self) -> bool {
+        !self.ahead.is_empty()
+    }
+
     pub fn stalled_catch_ups(&self) -> u32 {
         self.stalled_catch_ups
+    }
+
+    /// Text streaming into a row can't change which card is open.
+    pub fn has_pending_persisted_events(&self) -> bool {
+        self.pending.iter().any(|event| !event.is_transient())
     }
 
     pub fn has_pending(&self) -> bool {

@@ -38,7 +38,7 @@ Tests: 31 functions in 373 lines, nearly all on the tree. Drag feel is only test
 **(c) Must preserve.**
 - [ ] Arbitrary nesting. After every change: no empty groups, no one-child splits, same-axis splits flattened, fractions sum to 1.
 - [ ] Same-axis edge drop joins as a sibling halving the target's space. Window-edge drop takes 25% or its old share, clamped to 10-90%.
-- [ ] Panels with `available == false` keep their place but give up their room (per-thread patch panels).
+- [ ] Panels with `available == false` keep their place but give up their room (a thread's own panels).
 - [ ] Removing the selected tab selects its neighbour. Last panel can't close or float. Middle-click closes on release.
 - [ ] Drop targets, tried in this order:
   - Over another bar: ghost tab drawn in it, after the titles.
@@ -272,7 +272,7 @@ GPUI: `show_system_notification` (tag, title, body, buttons) and a response call
 |---|---|---|---|
 | **Transcript engine** (`NSTableView`, TextKit, `NSAttributedString`) | 11/3, 49/11, 338/21 | `TranscriptController`, `Cells` (2,449), `TextKit`, `MarkdownRenderer` | Biggest rewrite. I didn't study its behaviours here. |
 | `NSTextView` composer, IME | 24/9 | `ComposerView` (1,580) | Inline picture chips. Mike dictates, so test Voice Type against it [inferred] |
-| **WKWebView** | 35/5 + 13/3 related | `PanelsView` (1,253), `RichRenderer`, `LocalPreviewSchemeHandler`, `PreviewSandbox`, `FirstClick` | GPUI has no web view seen; patch panels and html/mermaid blocks depend on one. The lockdown is security work that needs re-proving (`SECURITY.md`). |
+| **WKWebView** | 35/5 + 13/3 related | `PanelsView` (1,253), `RichRenderer`, `LocalPreviewSchemeHandler`, `PreviewSandbox`, `FirstClick` | GPUI has no web view seen; plugins' panels and html/mermaid blocks depend on one. The lockdown is security work that needs re-proving (`SECURITY.md`). |
 | AVKit | 13/2 | `ReviewWindow`, `HighlightsView` | The GPUI app uses it too on a Mac, through `desktop/gpui/native/media_views.m` (12 Nov) |
 | SwiftTerm | 13/2 | `TerminalPanel` | Needs another terminal |
 | Highlightr, Charts, CoreImage (QR) | 7/1, 3/1, 2/1 | `TextFileView`, `UsagePanel`, `DevicesSettings` | gpui-component has highlighter and chart folders; QR needs a crate |

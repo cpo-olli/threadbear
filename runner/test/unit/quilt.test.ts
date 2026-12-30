@@ -210,16 +210,17 @@ test('quilt: a new thread earns a square, celebrated once and told to every clie
   assert.ok(!s.square('threads-1000').shownAt);
 });
 
-test('quilt: a message from the phone and a patch written in a thread earn theirs', () => {
+test('quilt: a message from the phone and a plugin written in a thread earn theirs', () => {
   const s = setup();
   s.get();
   s.event({ type: 'user.message', text: 'x', images: [] });
   s.event({ type: 'user.message', text: 'x', images: [], origin: 'schedule' });
-  s.event({ type: 'tool.call', itemId: 'a', name: 'Read', kind: 'read', title: '', input: { file_path: '/r/.threadbear/patches/a.ts' } });
-  s.event({ type: 'tool.call', itemId: 'a', name: 'Edit', kind: 'edit', title: '', input: { file_path: '/r/src/a.ts', new_string: '.threadbear/patches/a.ts' } });
+  s.event({ type: 'tool.call', itemId: 'a', name: 'Read', kind: 'read', title: '', input: { file_path: '/r/.threadbear/plugins/a/plugin.json' } });
+  s.event({ type: 'tool.call', itemId: 'a', name: 'Edit', kind: 'edit', title: '', input: { file_path: '/r/src/a.ts', new_string: '.threadbear/plugins/a/plugin.json' } });
+  s.event({ type: 'tool.call', itemId: 'a', name: 'Edit', kind: 'edit', title: '', input: { file_path: '/r/.threadbear/plugins.json' } });
   assert.equal(s.sent.length, 0);
   s.event({ type: 'user.message', text: 'x', images: [], origin: 'phone' });
-  s.event({ type: 'tool.call', itemId: 'a', name: 'Write', kind: 'write', title: '', input: { file_path: '/r/.threadbear/patches/a.ts' } });
+  s.event({ type: 'tool.call', itemId: 'a', name: 'Write', kind: 'write', title: '', input: { file_path: '/r/.threadbear/plugins/a/plugin.json' } });
   assert.equal(s.sent.length, 2);
   assert.ok(s.square('away').at && s.square('plugin').at && !s.square('away').shownAt);
 });

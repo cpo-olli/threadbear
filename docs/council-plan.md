@@ -284,7 +284,12 @@ Where it departs from the plan below, and why:
   council tied to the runner it started on would rarely finish. What
   happens next is worked out from the records each time, and only the
   deadline's timer and the fresh-eyes call are in memory (the call is
-  made again after a handover).
+  made again after a handover). While the old runner still has the
+  asking thread (its agent is mid-turn, say) the council is held: it
+  starts nothing there, its clock stops, the thread says so once, and
+  the next runner goes on with the time that was left. Before 29 Dec
+  2026 the old runner went on with it, could start no thread, and ended
+  it with "no login had room to chair it".
 - **Fresh eyes reads the answers, after round 1.** The plan had it
   beside round 1, on the goal alone. What it is for is the assumption
   the seats share, and it can't see that without their answers. It
@@ -436,6 +441,9 @@ Known limits, left as they are:
   measurement in a block is taken at its first words.
 - "Don't do X yourself, ask the council" can be read as the user not asking
   for one, so it counts against the agent's own limit.
+- Once the asking thread has moved to a new runner, stopping the council
+  there doesn't stop a turn still running on the old one: that ends by
+  itself, or when its time is up.
 - A long script is read from its own file only, but the folder that file
   is in isn't checked for being a link to somewhere else.
 

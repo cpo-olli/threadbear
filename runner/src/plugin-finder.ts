@@ -14,6 +14,7 @@ import { outermostBraces } from './linear-text.ts';
 import type { ListedPlugin } from './plugin-directory.ts';
 import type { ModelFailure, ModelResult } from './models/index.ts';
 import { mainProject } from './plugin-projects.ts';
+import { oldPatchesBrief, type OldPatches } from './old-patches.ts';
 import { ErrorCode, RpcError } from './protocol.ts';
 import { alike, askWords } from './thread-ask.ts';
 
@@ -30,7 +31,7 @@ export type PluginHit = Ref & { sure: boolean };
 type Candidate = { ref: Ref; title: string; does: string };
 
 export const FIND_SYSTEM = [
-  'You match what someone would like their app to do with the plugins there are for it. The app runs coding agents in threads. A plugin adds buttons above the message box, panels beside a thread, or a check that runs after an agent\'s turn.',
+  'You match what someone would like their app to do with the plugins there are for it. The app runs coding agents in threads. A plugin adds buttons above the message box, panels beside a thread or beside every one, a check that runs after an agent\'s turn, or a section of its own in the list of threads.',
   'The message gives what they would like, then the plugins, one per line: number | name | what it does.',
   'Pick the plugins that would do it, best first, at most 4. Match on what the plugin does, not on shared words. One that is only about the same subject does not count.',
   'Answer with JSON only, nothing before or after it: {"hits":[{"n":3,"sure":true}]}',
@@ -53,7 +54,7 @@ function candidate(ref: Ref, p: PluginView | SuggestedPlugin | ListedPlugin): Ca
 function findCandidates(list: PluginsListResponse, isPrivateFolder: (cwd: string) => boolean): { yours: Candidate[]; shared: Candidate[] } {
   // One with only skills or MCP servers adds nothing to a thread you'd see.
   const added = list.plugins.filter((p) => p.valid && p.access !== undefined && !isFolderPrivate(p.dir, isPrivateFolder));
-  const suggested = (list.suggested ?? []).filter((s) => !s.problem && ![s.dir, s.repo, ...(s.projects ?? [])].some((d) => isFolderPrivate(d, isPrivateFolder)));
+  const suggested = (list.suggested ?? []).filter((s) => !s.problem && ![s.dir, s.repo, ...(s.for ?? [])].some((d) => isFolderPrivate(d, isPrivateFolder)));
   const of = (shared: boolean) => added.filter((p) => Boolean(p.from) === shared).map((p) => candidate({ id: p.id }, p));
   return { yours: [...of(false), ...suggested.map((s) => candidate({ dir: s.dir }, s))], shared: of(true) };
 }
@@ -99,6 +100,8 @@ export type PluginFinderDeps = {
   };
   /** docs/writing-plugins.md, for the agent that makes one, where this copy has it. */
   guide: () => string | undefined;
+  /** The folders with patch files left in them (old-patches.ts), as `plugins.list` has them. */
+  oldPatches?: () => OldPatches[];
   home?: string;
 };
 
@@ -160,28 +163,35 @@ export class PluginFinder {
     }
     fs.mkdirSync(path.join(own, 'plugins'), { recursive: true });
     const every = project === undefined;
-    const line = `{ "path": "./.threadbear/plugins/<name>", "for": ${JSON.stringify(every ? '*' : cwd)}, "why": "…" }`;
+    const line = `{ "path": "./.threadbear/plugins/<name>", ${every ? '' : `"for": ${JSON.stringify(cwd)}, `}"why": "…" }`;
     const guide = this.d.guide();
     return {
       cwd,
       text: [
         `Make me a Threadbear plugin: ${wish}`,
         '',
-        `It's for ${every ? 'every project' : cwd}, and just for me, so keep it out of any repo: put it in ${path.join(own, 'plugins', '<name>')}, with a line in the "suggests" list of ${path.join(own, 'plugins.json')}: \`${line}\`.${every ? " One that runs commands by itself can't be on everywhere: if it has to, ask me which projects, and put their folders in `for` instead." : ''}`,
+        `It's for ${every ? 'every project' : cwd}, and just for me, so keep it out of any repo: put it in ${path.join(own, 'plugins', '<name>')}, with a line in the "suggests" list of ${path.join(own, 'plugins.json')}: \`${line}\`.${every ? '' : " It shows wherever it can work, so give what it adds a `where` naming files only that project has at its top. A section in the thread list is in no project, so it can't have one."}`,
         '',
         `${guide ? `${guide} says how to make one.` : '`tb plugin new <folder>` starts one from a working example.'} Look at what \`tb plugin preview\` draws and show me. Then tell me what it adds and what it can do, so I can turn it on in Plugins.`,
       ].join('\n'),
     };
   }
+
+  /** plugins.brief for a folder's old patch files: where a thread that turns them into plugins runs, and what it's told. */
+  briefOldPatches(repo: string): { cwd: string; text: string; lands?: true } {
+    const of = this.d.oldPatches?.().find((o) => o.repo === repo);
+    if (!of) throw new RpcError(ErrorCode.badParams, 'There are no old patches in that folder now.');
+    return oldPatchesBrief(of, this.d.guide());
+  }
 }
 
-export function pluginFinderMethods(f: Pick<PluginFinder, 'find' | 'brief'>): Record<string, (p: Record<string, unknown>) => unknown> {
+export function pluginFinderMethods(f: Pick<PluginFinder, 'find' | 'brief' | 'briefOldPatches'>): Record<string, (p: Record<string, unknown>) => unknown> {
   const text = (p: Record<string, unknown>): string => {
     if (typeof p.text !== 'string') throw new RpcError(ErrorCode.badParams, 'text must be a string');
     return p.text;
   };
   return {
     'plugins.find': (p) => f.find(text(p)),
-    'plugins.brief': (p) => f.brief(text(p), typeof p.project === 'string' && p.project ? p.project : undefined),
+    'plugins.brief': (p) => (typeof p.oldPatches === 'string' ? f.briefOldPatches(p.oldPatches) : f.brief(text(p), typeof p.project === 'string' && p.project ? p.project : undefined)),
   };
 }

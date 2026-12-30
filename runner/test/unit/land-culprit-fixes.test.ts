@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { freeFixes, halveGroup, land, lookedFor, landLimits, setAside, type LandTarget } from '../../src/worktrees.ts';
 import { joinQueue, queueDir, readEntry, setRunning, waiting, waitingLine } from '../../src/land-queue.ts';
-import { capture, commit, holdUntil, makeBranch, makeRepo, sh, until, write } from '../helpers/worktrees-git.ts';
+import { capture, commit, holdUntil, makeBranch, makeRepo, sh, until, write, WHOLE_LANDINGS } from '../helpers/worktrees-git.ts';
 
 landLimits.goneMs = 50;
 
@@ -54,7 +54,7 @@ async function queued(root: string, _main: string, a: LandTarget, others: { t: L
 }
 const said = (caps: ReturnType<typeof capture>[]): string => caps.map((c) => c.out.concat(c.err).join('\n')).join('\n---\n');
 
-test('fixes that only fail together are halved like any other once main passes what failed', async () => {
+test('fixes that only fail together are halved like any other once main passes what failed', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d, e] = branches(main, ['a', 'b', 'c', 'd', 'e']);
   const body = 'if test -n "${THREADBEAR_CHECK_ONLY:-}"; then echo \'--only ran: "feature pairing"\'; fi; ' +
@@ -75,7 +75,7 @@ test('fixes that only fail together are halved like any other once main passes w
 // What a holder that died just after its group of fixes failed leaves
 // behind (halveGroup, before anything slow), and the next holder keeps to
 // it: fixes too, which used to ride into every group outside the limit.
-test("the next holder keeps to the halving a dead holder's failed group of fixes left", async () => {
+test("the next holder keeps to the halving a dead holder's failed group of fixes left", WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d] = branches(main, ['a', 'b', 'c', 'd']);
   const common = path.join(main, '.git');
@@ -101,7 +101,7 @@ test("the next holder keeps to the halving a dead holder's failed group of fixes
 
 // Codex's second review: a main that skipped what failed (ran nothing of
 // it) hasn't failed it, so the fixes stay halved with the rest.
-test("fixes stay halved when main only skipped what failed, rather than failed it", async () => {
+test("fixes stay halved when main only skipped what failed, rather than failed it", WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d, e] = branches(main, ['a', 'b', 'c', 'd', 'e']);
   const body = 'if test -n "${THREADBEAR_CHECK_ONLY:-}"; then ' +
@@ -134,7 +134,7 @@ test('freeFixes: every fix waiting rides free again on that main, not only one g
 // in) fails only the second step, which main passes, so the repair is
 // halved like the rest and can be left out; the next failure is main's own
 // step, and is looked into too, which lets the repair ride free again.
-test('a step that fails only once halving leaves the repair out is looked into, and the repair rides free again', async () => {
+test('a step that fails only once halving leaves the repair out is looked into, and the repair rides free again', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, p, q, r] = branches(main, ['a', 'p', 'q', 'r']);
   commit(main, { 'broken.txt': 'x\n' }, 'Break main');
@@ -220,7 +220,7 @@ test('setAside: one left out of a passing check is set aside, fixes too, and the
   assert.deepEqual(out2.out, ['Set aside to be checked by itself, as the group failed with it and passed without: thread/fix.']);
 });
 
-test('a landing set aside is never in anyone else\'s group, and its own tb checks it alone', async () => {
+test('a landing set aside is never in anyone else\'s group, and its own tb checks it alone', WHOLE_LANDINGS, async () => {
   const { root, main } = makeRepo();
   const [a, b, c, d] = branches(main, ['a', 'b', 'c', 'd']);
   const check = recorded(root, 'true');

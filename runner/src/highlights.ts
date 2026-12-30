@@ -77,13 +77,16 @@ export function emptyHighlights(): HighlightState {
   return { seq: 0, items: [], edited: [] };
 }
 
-type Ctx = { cwd: string; home?: string; exists?: (p: string) => boolean };
+// `only`: which files here may be its (Runner.filesOnlyIn); left out, any.
+type Ctx = { cwd: string; home?: string; exists?: (p: string) => boolean; only?: (p: string) => boolean };
 
 // Reads events in order into the state. Returns whether anything changed.
 export function observe(state: HighlightState, events: Iterable<PersistedEvent>, ctx: Ctx): boolean {
   let changed = false;
   const home = ctx.home ?? os.homedir();
-  const isFile = ctx.exists ?? defaultIsFile;
+  const may = ctx.only ?? (() => true);
+  const exists = ctx.exists ?? defaultIsFile;
+  const isFile = (p: string) => may(p) && exists(p);
   const add = (h: Omit<Highlight, 'lastSeq' | 'at'>, e: PersistedEvent) => {
     if (upsert(state, { ...h, lastSeq: e.seq, at: e.ts })) changed = true;
   };
@@ -105,7 +108,7 @@ export function observe(state: HighlightState, events: Iterable<PersistedEvent>,
           for (const f of files) {
             const abs = absolute(f, ctx.cwd, home);
             noteEdited(state, abs);
-            if (REVIEW_EXTENSIONS.has(path.extname(abs).toLowerCase())) add({ id: `file:${abs}`, kind: 'file', title: path.basename(abs), path: abs, how: 'written', seq: e.seq }, e);
+            if (may(abs) && REVIEW_EXTENSIONS.has(path.extname(abs).toLowerCase())) add({ id: `file:${abs}`, kind: 'file', title: path.basename(abs), path: abs, how: 'written', seq: e.seq }, e);
           }
         } else if (e.kind === 'edit' && typeof input.file_path === 'string') {
           noteEdited(state, absolute(input.file_path, ctx.cwd, home));

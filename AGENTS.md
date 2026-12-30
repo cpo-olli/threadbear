@@ -107,7 +107,7 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
 - Keep true: `docs/guide.md` (what a user sees or does); `docs/on-your-mac.md` (files
   outside the repo, timers, what it reads, network calls: a stranger's agent checks the
   code against it); `docs/forking.md` (where features live, anything of Mike's in the
-  code; what only his setup needs goes in his runner.json). A patch or plugin here
+  code; what only his setup needs goes in his runner.json). A plugin here
   shows in every fork: Mike's own go in `~/.threadbear`.
 - Rust in `desktop/`: `cd desktop && cargo fmt --all` before committing (light, fine
   here). Clippy runs with `-D warnings`; an exception is `#[expect(clippy::x, reason =
@@ -118,7 +118,7 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
   failure truly doesn't matter. Don't hand-edit `eslint-suppressions.json` (lint fails
   wrong counts): `npx eslint <file> --suppress-rule <rule>` adds, `--prune-suppressions` removes.
 - When Mike asks for a button or panel for a project, make it a plugin
-  (docs/writing-plugins.md), never a new patch: patches are going (docs/plugins-plan.md).
+  (docs/writing-plugins.md).
 
 ## UI
 
@@ -145,7 +145,7 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
   mockup and check the layout matches, not just the wording.
 - A feature Mike uses: once it's live on his app, show it working before calling it done,
   with a real example he can try there and then (a show_options with a clip, a small
-  thread offering the new button, a patch panel with sample rows) plus a clip or shot.
+  thread offering the new button, a plugin's panel with sample rows) plus a clip or shot.
 - Files and links for Mike go in the thread's Highlights with `pin` (`show: true` opens
   it), not `open`; the app's own panels with `show_panel`.
 

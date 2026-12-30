@@ -5430,11 +5430,13 @@ test('agy usage ends the groups of its own its helpers made, as the registry not
   const registry = new ProcessRegistry(path.join(root, 'run'), nullLogger);
   const kidFile = path.join(root, 'kid');
   const script = path.join(root, 'agy');
-  // A helper in a session of its own, quiet, that would outlive it.
-  fs.writeFileSync(script, `#!/bin/sh\nperl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 30' ${JSON.stringify(kidFile)} >/dev/null 2>&1 </dev/null &\nsleep 1\necho '{}'\n`, { mode: 0o755 });
-  const running = runUsageCli(script, ['usage', '--json'], { cwd: root, env: process.env, registry, deadlineMs: 10_000, graceMs: 200 });
-  await until(() => fs.existsSync(kidFile) && fs.readFileSync(kidFile, 'utf8') !== '');
+  // A helper in a session of its own, quiet, that would outlive it. It ends once the registry has looked, however slow that is.
+  const looked = path.join(root, 'looked');
+  fs.writeFileSync(script, `#!/bin/sh\nperl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 30' ${JSON.stringify(kidFile)} >/dev/null 2>&1 </dev/null &\nwhile [ ! -e ${JSON.stringify(looked)} ]; do sleep 0.1; done\necho '{}'\n`, { mode: 0o755 });
+  const running = runUsageCli(script, ['usage', '--json'], { cwd: root, env: process.env, registry, deadlineMs: 60_000, graceMs: 200 });
+  await until(() => fs.existsSync(kidFile) && fs.readFileSync(kidFile, 'utf8') !== '', 30_000);
   await registry.scan();
+  fs.writeFileSync(looked, '');
   await running;
   const kid = Number(fs.readFileSync(kidFile, 'utf8'));
   try {

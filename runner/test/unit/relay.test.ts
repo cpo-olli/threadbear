@@ -842,6 +842,19 @@ test('a last upload that ends past 75 s sends nothing, and a slow queue still an
   await assert.rejects(made, /hasn't answered yet/);
 });
 
+test("a new thread called off while its pictures went up queues nothing, and they're discarded", async () => {
+  const h = harness({ apiVersion: 63 });
+  let up: string[] = [];
+  const queueing = () => {
+    up = h.calls.map((c) => c.fn);
+    throw new Error('It changed.');
+  };
+  await assert.rejects(h.relay.create('mac-mini', { text: 'x', images: [{ path: '/inbox/a.png' }] }, queueing), /It changed/);
+  assert.ok(up.includes('relay:pictureUploadUrl'), 'asked once they were up');
+  assert.ok(!h.calls.some((c) => c.fn === 'relay:queueCommand'));
+  assert.deepEqual(h.calls.at(-1), { ...h.calls.at(-1)!, fn: 'relay:discardPictures', args: { key: 'owner', storageIds: ['st1'] } });
+});
+
 test("pictures uploaded for a command that couldn't be queued are discarded", async () => {
   const h = harness({ queueFails: true });
   await assert.rejects(h.relay.call(T, 'threads.send', { threadId: T, text: 'x', images: [{ path: '/inbox/a.png' }, { path: '/inbox/b.png' }] }), /Convex is away/);
@@ -1278,6 +1291,19 @@ test('a failed command says why, and an offline runner is said at once', async (
   const off = harness({ online: false });
   await assert.rejects(off.relay.call(T, 'threads.send', { threadId: T, text: 'x' }), /mac-mini is offline/);
   assert.equal(off.calls.length, 0);
+});
+
+test("a sign-in's answer read after the backend has cleared it is no answer, not an empty one", async () => {
+  const h = harness();
+  const answers = [{ state: 'waiting', code: 'AB12-CD345' }, undefined];
+  for (const [i, result] of answers.entries()) {
+    const asked = h.relay.cloudCall('mac-mini', 'codex.signIn', { action: 'check' });
+    asked.catch(() => {});
+    await new Promise((r) => setImmediate(r));
+    h.subs.get('relay:commandState')![i]!.onUpdate({ state: 'done', ...(result ? { result } : {}) });
+    if (result) assert.deepEqual(await asked, result);
+    else await assert.rejects(asked, /hasn't answered yet/);
+  }
 });
 
 test("a new thread there, a folder there and that runner's logins", async () => {

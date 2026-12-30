@@ -3,14 +3,18 @@
 // the runner, after plugin-panels.ts has checked the ask against what you
 // allowed.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { repoTop, realpath } from './module-scan.ts';
+import { onPath } from './platform.ts';
 import { killGroup } from './proc.ts';
+import { cutWhole } from './safe-cut.ts';
 import { trustBoundEnv } from './script-trust.ts';
 import { untrustedGit } from './safe-git.ts';
 import { liveCommandEnv } from './shell-allowlist.ts';
 import { repoCheckouts } from './plugin-projects.ts';
+import { namesOwnFile } from './plugin-ui.ts';
 
 const COMMAND_MS = 20_000;
 const MAX_OUT = 2 * 1024 * 1024;
@@ -18,7 +22,12 @@ const WORKTREES_KEPT = 100;
 // How long what a command printed may take to arrive once it has ended.
 const DRAIN_MS = 5_000;
 
-export type HostOptions = { cwd: string; signal?: AbortSignal; timeoutMs?: number; home?: string };
+/**
+ * `alone`: `cwd` is a folder of Threadbear's that's in no project, whatever repo it may be under
+ * (a home folder kept in git). `own`: the plugin's folders, which nothing is started from.
+ * `path`: where programs are looked for instead (tests).
+ */
+export type HostOptions = { cwd: string; signal?: AbortSignal; timeoutMs?: number; home?: string; alone?: { own: string[]; path?: string } };
 
 /**
  * Runs exactly these words, with no shell, in `cwd`, and gives what it
@@ -28,11 +37,19 @@ export type HostOptions = { cwd: string; signal?: AbortSignal; timeoutMs?: numbe
  */
 export function runWords(words: string[], opts: HostOptions): Promise<string> {
   if (process.platform === 'win32') return Promise.reject(new Error("a plugin can't run commands on Windows yet"));
-  const env = trustBoundEnv(() => ({}), { home: opts.home ?? os.homedir(), top: repoTop(realpath(opts.cwd)) });
+  const at = realpath(opts.cwd);
+  const base = trustBoundEnv(() => ({}), { home: opts.home ?? os.homedir(), top: opts.alone ? at : repoTop(at) });
+  const env = opts.alone ? inNoRepo({ ...base, ...(opts.alone.path === undefined ? {} : { PATH: opts.alone.path }) }, at) : base;
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return reject(new Error('stopped'));
     const name = words[0]!;
-    const child = spawn(name, words.slice(1), {
+    // What was looked at is what's started, by the name it has in the command:
+    // one program can be several, going by that (what mise puts on PATH).
+    const file = opts.alone ? programFile(name, env.PATH ?? '') : name;
+    if (file === undefined) return reject(new Error(`${name} wasn't found`));
+    if (opts.alone && namesOwnFile([file], opts.cwd, opts.alone.own)) return reject(new Error(`it runs ${name}, one of the plugin's own files`));
+    const child = spawn(file, words.slice(1), {
+      argv0: name,
       cwd: opts.cwd,
       env: { ...env, ...liveCommandEnv(env) } as NodeJS.ProcessEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -83,10 +100,34 @@ export function runWords(words: string[], opts: HostOptions): Promise<string> {
       clearTimeout(drain);
       done();
       if (over) reject(new Error(over));
-      else if (code !== 0) reject(new Error(`${name} failed${code === null ? '' : ` (${code})`}${said.trim() ? `: ${said.trim().split('\n').at(-1)!.slice(0, 200)}` : ''}`));
+      else if (code !== 0) reject(new Error(`${name} failed${code === null ? '' : ` (${code})`}${said.trim() ? `: ${cutWhole(said.trim().split('\n').at(-1)!, 200)}` : ''}`));
       else resolve(Buffer.concat(out).toString('utf8'));
     });
   });
+}
+
+// The file that starting `name` starts, found on PATH as the system would and
+// with every link followed: a name can lead anywhere.
+function programFile(name: string, PATH: string): string | undefined {
+  const at = name.includes('/') ? name : onPath(name, PATH);
+  try {
+    return at && fs.realpathSync.native(at);
+  } catch {
+    return undefined;
+  }
+}
+
+// Which repo git is in when it isn't told by the folder it starts in, and
+// where Threadbear itself was started.
+const ELSEWHERE = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_DISCOVERY_ACROSS_FILESYSTEM', 'OLDPWD']);
+
+// Git goes up from the folder it's in looking for a repo, but never into one
+// named here. Naming `cwd` itself does nothing, so it's the folder it's in. A
+// colon would split that name in two, so then it's told of a repo that isn't there.
+function inNoRepo(env: Record<string, string | undefined>, cwd: string): Record<string, string | undefined> {
+  const kept = Object.fromEntries(Object.entries(env).filter(([k]) => !ELSEWHERE.has(k)));
+  const up = path.dirname(cwd);
+  return { ...kept, PWD: cwd, ...(up.includes(path.delimiter) ? { GIT_DIR: path.join(cwd, 'none') } : { GIT_CEILING_DIRECTORIES: up }) };
 }
 
 async function mapLimit<T, R>(list: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -113,7 +154,7 @@ export async function gitAnswer(question: string, opts: HostOptions): Promise<un
   const git = async (args: string[], cwd = opts.cwd) => {
     if (opts.signal?.aborted) throw new Error('stopped');
     const r = await untrustedGit(cwd, args, { env: { GIT_OPTIONAL_LOCKS: '0' }, timeoutMs: opts.timeoutMs ?? COMMAND_MS, maxOutputBytes: MAX_OUT });
-    if (!r.ok) throw new Error(`git ${args[0]} failed${r.stderr.trim() ? `: ${r.stderr.trim().split('\n').at(-1)!.slice(0, 200)}` : ''}`);
+    if (!r.ok) throw new Error(`git ${args[0]} failed${r.stderr.trim() ? `: ${cutWhole(r.stderr.trim().split('\n').at(-1)!, 200)}` : ''}`);
     return r.stdout;
   };
   const line = async (args: string[], cwd?: string) => (await git(args, cwd)).trim();

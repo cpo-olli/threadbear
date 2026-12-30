@@ -212,6 +212,9 @@ pub struct RunnerLogins {
     pub accounts: Vec<Account>,
     pub providers: Vec<ProviderInfo>,
     pub pools: Vec<Pool>,
+    /// The pools are ones someone saved, which a new login isn't in, rather
+    /// than the built-in ones, which gather every login.
+    pub own_pools: bool,
     /// Remote pools for Usage; remote creation still chooses a login.
     pub usage_pools: Option<Vec<Pool>>,
     pub defaults: RunnerDefaults,
@@ -251,6 +254,7 @@ impl RunnerLogins {
             accounts: accounts_from(&hello["accounts"]),
             providers: lossy(&hello["providers"]),
             pools: pools_from(&hello["pools"]),
+            own_pools: own_pools(&hello["pools"]),
             usage_pools: hello.get("usagePools").map(pools_from),
             defaults: hello
                 .get("defaults")
@@ -387,6 +391,7 @@ impl RunnerLogins {
     /// `pools.updated`: the pools, which replace the ones from `hello`.
     pub fn set_pools(&mut self, pools: &Value) {
         self.pools = pools_from(pools);
+        self.own_pools = own_pools(pools);
     }
 
     /// `settings.get` / `settings.update` / `settings.updated`: keeps
@@ -514,6 +519,12 @@ fn accounts_from(v: &Value) -> Vec<Account> {
         }
     }
     accounts
+}
+
+fn own_pools(pools: &Value) -> bool {
+    pools
+        .as_array()
+        .is_some_and(|all| !all.is_empty() && all.iter().all(|p| p["builtIn"] != true))
 }
 
 fn pools_from(v: &Value) -> Vec<Pool> {

@@ -1,7 +1,8 @@
 // GitHub's own sign-in on the owner's cloud runner, for a repo it can't fetch
 // without one (docs/protocol/cloud-start.md, "GitHub"). `gh auth login` in its
 // browser form prints a code; the person enters it on github.com, and gh
-// keeps the token it gets on this machine's disk. Nothing here reads it.
+// keeps the token it gets on this machine's disk. It's read only for a thread
+// in its own Sprite (cloud-sprites.ts), which has its own git: `token` below.
 import { spawn } from 'node:child_process';
 import type { Logger } from './log.ts';
 
@@ -34,6 +35,20 @@ export class GitHubSignIn {
   async login(): Promise<string | undefined> {
     const r = await this.run(['api', '--hostname', 'github.com', 'user', '--jq', '.login']);
     return r.ok && /^[A-Za-z0-9-]{1,39}$/.test(r.out.trim()) ? r.out.trim() : undefined;
+  }
+
+  /** gh's token, for the environment of one command in a Sprite: never a file, an argument, the log or an error. */
+  async token(): Promise<string | undefined> {
+    const r = await this.run(['auth', 'token', '--hostname', 'github.com']);
+    const token = r.out.trim();
+    return r.ok && /^[A-Za-z0-9_]{20,255}$/.test(token) ? token : undefined;
+  }
+
+  /** Who commits are by, for a git that isn't this machine's: the login's name, and the address GitHub gives it for this. */
+  async author(): Promise<{ name: string; email: string } | undefined> {
+    const r = await this.run(['api', '--hostname', 'github.com', 'user', '--jq', '[.id, .login, .name // .login] | @tsv']);
+    const [id, login, name] = r.out.trim().split('\t');
+    return r.ok && /^\d+$/.test(id ?? '') && /^[A-Za-z0-9-]{1,39}$/.test(login ?? '') ? { name: (name || login!).replace(/[<>\n]/g, '').slice(0, 100), email: `${id}+${login}@users.noreply.github.com` } : undefined;
   }
 
   async signIn(action: 'start' | 'check' | 'cancel'): Promise<GitHubState> {

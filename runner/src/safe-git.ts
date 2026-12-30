@@ -1,8 +1,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { dataDirFor, noHooksPath } from './platform.ts';
+import { dataDirFor, noHooksPath, pathNamedIn } from './platform.ts';
 import os from 'node:os';
 import fs, { digestOf } from './trusted-fs.ts';
-import { startupEnv } from './startup-env.ts';
 import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 // guard. Resolve Git from absolute PATH entries, never the working folder.
 export function gitProgram(): string {
   if (process.platform !== 'win32') return 'git';
-  const env = startupEnv();
+  const env = { ...process.env };
   for (const dir of (Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '').split(path.delimiter)) {
     if (!path.isAbsolute(dir)) continue;
     const file = path.join(dir, 'git.exe');
@@ -27,17 +26,14 @@ export function gitProgram(): string {
 // `git worktree add`. Settings given with -c beat the repo's own, so these
 // turn it off (and the untracked cache, which feeds from it) whatever the
 // folder says. Every git the runner runs in a thread's folder goes through
-// these (docs/protocol/trust.md, "Trusting a repo's patches").
+// these (docs/protocol/trust.md, "Trusting a repo's worktree setup").
 const UNTRUSTED_GIT_CONFIG: readonly string[] = ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false'];
 
 // Keep Git's commit identities and its non-executable discovery ceiling.
 // Other GIT_ variables set when the runner was started from inside a git hook (or by hand) could point git
 // at another repo, or add config (GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS)
-// that comes after the -c settings above. From the environment as it was
-// before any patch ran in the runner (startup-env.ts): patch trust lists
-// files with it, so a patch's PATH or LD_PRELOAD mustn't choose the git
-// that answers (Gemini's review of Daybreak 221).
-export function untrustedGitEnv(base: NodeJS.ProcessEnv = startupEnv()): NodeJS.ProcessEnv {
+// that comes after the -c settings above.
+export function untrustedGitEnv(base: NodeJS.ProcessEnv = { ...process.env }): NodeJS.ProcessEnv {
   const env = { ...base };
   for (const k of Object.keys(env)) if (/^GIT_/i.test(k) && !/^GIT_(?:(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|CEILING_DIRECTORIES)$/.test(k)) delete env[k];
   // Git for Windows starts helpers by name (ssh, git merge-file) in the
@@ -489,7 +485,9 @@ function gitfileTarget(file: string): string | undefined {
   if (fs.statSync(file).size > 64 * 1024) throw refuse(`the .git file ${file} is too big to be one.`);
   const named = fs.readFileSync(file, 'utf8').slice(8).replace(/[\r\n]+$/, '');
   // Relative to the file's folder as written, as git's read_gitfile joins it.
-  const target = path.isAbsolute(named) ? named : `${file.slice(0, Math.max(file.lastIndexOf('/'), file.lastIndexOf(path.sep)))}${path.sep}${named}`;
+  const dir = file.slice(0, Math.max(file.lastIndexOf('/'), file.lastIndexOf(path.sep)));
+  if (pathNamedIn(dir, named) === undefined) throw refuse(`the .git file ${file} is for a folder on another computer.`);
+  const target = path.isAbsolute(named) ? named : `${dir}${path.sep}${named}`;
   try {
     return fs.realpathSync.native(target); // the OS's, which resolves `..` after a link
   } catch {
@@ -965,7 +963,7 @@ export function useGitSnapshotHome(home: string, isSecret?: (st: Stats) => boole
   if (isSecret) runnerSecret = isSecret;
 }
 function snapshotRoot(): string {
-  const env = startupEnv();
+  const env = { ...process.env };
   const home = snapshotHome ?? [env.THREADBEAR_HOME, env.THREADBEAR_DATA_DIR].find((h) => h && path.isAbsolute(h)) ?? dataDirFor();
   const root = path.join(home, 'runner', 'git-snapshots');
   try {

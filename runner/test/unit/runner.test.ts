@@ -6,6 +6,7 @@ import { FakeAccounts, FakeAdapter, makeHarness, tick, tmpDir, withCodex } from 
 import { nullLogger } from '../../src/log.ts';
 import { checkSequence, checkSummary } from '../helpers/protocol-check.ts';
 import { makePng } from '../helpers/png.ts';
+import { pluginsFor } from '../helpers/plugins.ts';
 import { AGENT_MESSAGE_PREFIX, CARRY_ON_MOVING, ErrorCode, RpcError, type ModelChoice } from '../../src/protocol.ts';
 import { MODEL_LIST_REFRESH_MS, MODEL_LIST_RETRY_MS, MODEL_LIST_TIMEOUT_MS, SessionNotFoundError } from '../../src/adapters/types.ts';
 import { askedLine, onMissingDisk, UNTIL_RESTART, WROTE_INSTEAD } from '../../src/runner.ts';
@@ -540,6 +541,104 @@ test('snooze releases the CLI, hides the thread, and brings it back unread', asy
   const seen = h.runner.markSeen(thread.id, t.lastSeq).thread;
   assert.equal(seen.needsYou, false);
   assert.equal(seen.woke, undefined);
+});
+
+// Cloud wakes to what was asked while it slept (docs/cloud-runner.md,
+// "Tidying while it's asleep") with a hibernation of its own that has run out.
+test("a Cloud just started ends no hibernation that ran out until it has done what was asked meanwhile", () => {
+  const h = makeHarness();
+  const { thread } = create(h);
+  h.adapter.last.init();
+  h.adapter.last.result();
+  h.runner.markSeen(thread.id, 99);
+  h.runner.holdSnoozes = true;
+  h.runner.update({ threadId: thread.id, snoozedUntil: new Date(h.clock.now() + 60 * MIN).toISOString() });
+  h.clock.advance(3 * 60 * MIN);
+  assert.ok(h.runner.get(thread.id).snoozedUntil, 'not before it has looked');
+  // Looked at on the phone before that ran out, or after: it comes back all the same.
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, h.clock.now() - 60 * MIN);
+  h.runner.letSnoozesEnd();
+  const t = h.runner.get(thread.id);
+  assert.deepEqual([t.snoozedUntil, t.needsYou, t.lastSeq > t.lastSeenSeq], [undefined, true, true]);
+});
+
+test('looked at a while ago, as a Cloud hears of it: only what had come by then is seen', () => {
+  const h = makeHarness();
+  const { thread } = create(h);
+  h.adapter.last.init();
+  h.adapter.last.result();
+  const seen = () => { const t = h.runner.get(thread.id); return [t.needsYou, t.lastSeq > t.lastSeenSeq]; };
+  const first = h.runner.get(thread.id).lastSeq;
+  h.clock.advance(MIN);
+  const looked = h.clock.now();
+  h.clock.advance(MIN);
+  h.runner.send(thread.id, 'and the hinges?');
+  h.adapter.last.result();
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, looked);
+  assert.deepEqual([...seen(), h.runner.get(thread.id).lastSeenSeq], [true, true, first]);
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, h.clock.now());
+  assert.deepEqual(seen(), [false, false]);
+  // Its hibernation ended since.
+  h.runner.update({ threadId: thread.id, snoozedUntil: new Date(h.clock.now() + 60 * MIN).toISOString() });
+  h.clock.advance(61 * MIN);
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, h.clock.now() - 30 * MIN);
+  assert.ok(h.runner.get(thread.id).woke);
+  assert.deepEqual(seen(), [true, true]);
+  // A note for its user since, which is no turn and leaves its last activity as it was.
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq);
+  h.clock.advance(MIN);
+  h.runner.withhold(h.runner.threads.get(thread.id)!, 'a thread it started finished', 'Read it, and send a message here to carry on.');
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, h.clock.now() - 1000);
+  assert.deepEqual(seen(), [true, true]);
+  h.runner.markSeen(thread.id, h.runner.get(thread.id).lastSeq, h.clock.now());
+  assert.deepEqual(seen(), [false, false]);
+});
+
+test("a thread's record is said to be on disk only once it is", () => {
+  const h = makeHarness();
+  const { thread } = create(h);
+  h.adapter.last.init();
+  h.adapter.last.result();
+  const onDisk = () => (JSON.parse(fs.readFileSync(path.join(h.cfg.home, 'threads', thread.id, 'thread.json'), 'utf8')) as { title: string }).title;
+  h.runner.update({ threadId: thread.id, title: 'One' });
+  assert.equal(h.runner.savedNow(thread.id), true);
+  assert.equal(onDisk(), 'One');
+  const save = h.runner.store.save.bind(h.runner.store);
+  h.runner.store.save = () => { throw new Error('disk full'); };
+  h.runner.update({ threadId: thread.id, title: 'Two' });
+  assert.equal(h.runner.savedNow(thread.id), false);
+  h.runner.store.save = save;
+  assert.equal(h.runner.savedNow(thread.id), true);
+  assert.equal(onDisk(), 'Two');
+});
+
+test("a Cloud catching up wakes what slept until it started, unless what was asked meanwhile ended that", () => {
+  const h = makeHarness();
+  const ids = ['left', 'archived', 'later', 'again', 'cut off'].map((text) => {
+    const { thread } = create(h, { text });
+    h.adapter.last.init();
+    if (text !== 'cut off') h.adapter.last.result();
+    return thread.id;
+  });
+  const [left, archived, later, again, cut] = ids as [string, string, string, string, string];
+  for (const id of ids) h.runner.update({ threadId: id, snoozedUntil: 'restart' });
+  h.runner.threads.get(cut)!.rec.stoppedMidTurn = { turnId: 't', at: new Date(h.clock.now()).toISOString() };
+  h.runner.flush();
+  const next = h.restart((r) => (r.holdSnoozes = true));
+  const sleeping = (id: string) => Boolean(next.runner.get(id).snoozedUntil);
+  assert.deepEqual([left, archived, later].map(sleeping), [true, true, true], 'not before it has looked');
+  assert.equal(sleeping(cut), false, 'its turn goes on from where it was');
+  const tomorrow = new Date(h.clock.now() + 24 * 60 * MIN).toISOString();
+  next.runner.update({ threadId: archived, archived: true });
+  next.runner.update({ threadId: later, snoozedUntil: tomorrow });
+  // Until it next starts, asked for since it started.
+  next.runner.update({ threadId: again, snoozedUntil: 'restart' });
+  next.runner.letSnoozesEnd();
+  assert.equal(sleeping(left), false);
+  assert.ok(next.runner.get(left).woke);
+  assert.equal(next.runner.get(archived).woke, undefined);
+  assert.equal(next.runner.get(later).snoozedUntil, tomorrow);
+  assert.equal(sleeping(again), true);
 });
 
 // Archived while hibernating, it woke in the archive anyway: a "Woke up"
@@ -2156,44 +2255,44 @@ test('panels.convexKey makes a deploy key in the project folder, for the panel o
   await assert.rejects(h.runner.convexPanelLogin(thread.id, 'nope'), /no panel called nope/);
 });
 
-test('patch files give a thread actions; a command action runs in the folder and lands in the transcript', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.threadbear/patches/tools.ts'), `export default { actions: [
-    { title: "Say hi", run: "echo hi from $PWD; echo thread $THREADBEAR_THREAD_ID" },
-    { title: "Fail", run: "echo bad >&2; exit 2" },
-    { title: "Explain", prompt: "Explain this folder." },
-    { title: "Docs", url: "https://example.com/docs" },
-  ] };`);
+test("a plugin's buttons: a command runs in the folder and lands in the transcript, a page opens, and words are sent", { skip: process.platform === 'win32' }, async () => {
+  const project = fs.realpathSync(tmpDir());
   const opened: string[] = [];
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000, openUrl: async (u: string) => void opened.push(u) });
+  const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000, openUrl: async (u: string) => void opened.push(u) });
+  // Left from when plugins were an experiment: nothing reads it.
+  fs.writeFileSync(path.join(h.home, 'runner.json'), JSON.stringify({ experiments: { plugins: false } }));
+  const plugins = pluginsFor(h);
+  const id = plugins.turnOn('tools', {
+    contributions: [
+      { id: 'hi', kind: 'button', title: 'Say hi', run: ['sh', 'hi.sh'] },
+      { id: 'fail', kind: 'button', title: 'Fail', run: ['sh', 'fail.sh'] },
+      { id: 'explain', kind: 'button', title: 'Explain', prompt: 'Explain this folder.' },
+      { id: 'docs', kind: 'button', title: 'Docs', url: 'https://example.com/docs' },
+      { id: 'wait', kind: 'button', title: 'Wait', run: ['sleep', '1'] },
+    ],
+  });
+  fs.writeFileSync(path.join(project, 'hi.sh'), 'echo hi from $PWD');
+  fs.writeFileSync(path.join(project, 'fail.sh'), 'echo bad >&2; exit 2');
   const { thread } = create(h, { cwd: project });
-  // The first summary has the built-in bits only; the files follow.
-  assert.equal(thread.actions, undefined);
   await tick();
   await h.runner.patchesIdle();
   const loaded = h.runner.get(thread.id);
   assert.deepEqual(checkSummary(loaded), []);
-  assert.deepEqual(loaded.actions?.map((a) => a.id), ['tools.say-hi', 'tools.fail', 'tools.explain', 'tools.docs']);
-  assert.deepEqual(loaded.patches, [{ id: 'tools', source: 'project', file: path.join(project, '.threadbear/patches/tools.ts') }]);
-  // No note for patches found on the first read.
+  assert.deepEqual(loaded.actions?.map((a) => a.id), ['hi', 'fail', 'explain', 'docs', 'wait'].map((a) => `plugin.${id}.${a}`));
   assert.ok(!h.events(thread.id).some((e) => e.type === 'system.note'));
+  const press = (a: string) => h.runner.runAction(thread.id, `plugin.${id}.${a}`);
 
-  const r = await h.runner.runAction(thread.id, 'tools.say-hi');
+  const r = await press('hi');
   assert.equal(r.ok, true);
   assert.equal(r.exitCode, 0);
   const run = h.events(thread.id).find((e) => e.type === 'action.run');
   assert.ok(run);
   assert.equal(run.seq, r.seq);
   assert.deepEqual(checkSequence(h.events(thread.id).filter((e) => !e.type.endsWith('.delta'))), []);
-  assert.equal(run.actionId, 'tools.say-hi');
-  assert.equal(run.title, 'Say hi');
-  assert.equal(run.patch, 'tools');
-  assert.match(run.text, new RegExp(`hi from ${fs.realpathSync(project)}\nthread ${thread.id}`));
-  assert.equal(run.ok, true);
+  assert.deepEqual([run.actionId, run.title, run.patch, run.ok], [`plugin.${id}.hi`, 'Say hi', `plugin:${id}`, true]);
+  assert.equal(run.text.trim(), `hi from ${project}`);
 
-  const bad = await h.runner.runAction(thread.id, 'tools.fail');
+  const bad = await press('fail');
   assert.equal(bad.ok, false);
   assert.equal(bad.exitCode, 2);
   const failed = h.events(thread.id).filter((e) => e.type === 'action.run').at(-1);
@@ -2203,267 +2302,72 @@ test('patch files give a thread actions; a command action runs in the folder and
   // A url action is opened (for an older app that asks the runner), with
   // nothing added to the transcript.
   const before = h.events(thread.id).length;
-  const page = await h.runner.runAction(thread.id, 'tools.docs');
+  const page = await press('docs');
   assert.equal(page.ok, true);
   assert.equal(page.seq, undefined);
   assert.deepEqual(opened, ['https://example.com/docs']);
   assert.equal(h.events(thread.id).length, before);
 
+  const first = press('wait');
+  await tick();
+  await assert.rejects(press('wait'), (e: RpcError) => e.code === -32020 && /already running/.test(e.message));
+  assert.equal((await first).ok, true);
+
   // A prompt action is a message.
-  const sent = await h.runner.runAction(thread.id, 'tools.explain');
+  const sent = await press('explain');
   assert.ok(sent.turnId);
   const messages = h.events(thread.id).filter((e) => e.type === 'user.message');
   assert.equal(messages.at(-1).text, 'Explain this folder.');
 
-  await assert.rejects(h.runner.runAction(thread.id, 'tools.nope'), (e: RpcError) => e.code === -32602);
+  await assert.rejects(press('nope'), (e: RpcError) => e.code === -32602);
 });
 
-test('a patch file written later is noticed within the TTL and said in the transcript; two runs of one action at once are refused', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(project, { recursive: true });
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
+test("a plugin's check that keeps failing is told to the agent twice at most, until a person says something", { skip: process.platform === 'win32' }, async () => {
+  const project = fs.realpathSync(tmpDir());
+  const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
+  const plugins = pluginsFor(h);
+  const id = plugins.turnOn('checks', { contributions: [{ id: 'types', kind: 'afterTurn', title: 'Typecheck', run: ['sh', 'types.sh'], edited: '**/*.ts' }, { id: 'count', kind: 'afterTurn', title: 'Count', run: ['echo', 'counted'], tell: 'never' }] });
+  fs.writeFileSync(path.join(project, 'types.sh'), "echo 'a.ts(1,1): error TS1' >&2; exit 1");
+  plugins.start(id, project);
   const { thread } = create(h, { cwd: project });
   await tick();
   await h.runner.patchesIdle();
-  assert.equal(h.runner.get(thread.id).patches, undefined);
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.threadbear/patches/slow.ts'), `export default { actions: [{ title: "Wait", run: "sleep 1" }], panels: [{ title: "Docs", url: "http://localhost:8000" }] };`);
-  h.clock.advance(16_000);
-  h.runner.get(thread.id);
-  await tick();
-  await h.runner.patchesIdle();
-  const notes = h.events(thread.id).filter((e) => e.type === 'system.note').map((e) => e.text);
-  assert.deepEqual(notes, ['Patch slow added: action Wait, panel Docs.']);
-  assert.equal(h.runner.get(thread.id).panels?.[0].id, 'slow.docs');
-
-  const first = h.runner.runAction(thread.id, 'slow.wait');
-  await tick();
-  await h.runner.patchesIdle();
-  await assert.rejects(h.runner.runAction(thread.id, 'slow.wait'), (e: RpcError) => e.code === -32020 && /already running/.test(e.message));
-  assert.equal((await first).ok, true);
-
-  // Broken later: said once, not on every read.
-  fs.writeFileSync(path.join(project, '.threadbear/patches/slow.ts'), `export default 42;`);
-  const later = new Date(Date.now() + 5000);
-  fs.utimesSync(path.join(project, '.threadbear/patches/slow.ts'), later, later);
-  for (let i = 0; i < 2; i++) {
-    h.clock.advance(16_000);
-    h.runner.get(thread.id);
-    await tick();
-    await h.runner.patchesIdle();
-  }
-  const after = h.events(thread.id).filter((e) => e.type === 'system.note').map((e) => e.text);
-  assert.deepEqual(after.slice(1), ['Patch slow couldn\'t load: The default export should be an object with actions and/or panels.']);
-  assert.equal(h.runner.get(thread.id).actions, undefined);
-});
-
-test('live state: threads in the same folder share one run of a command, and a slow one is joined, not started again', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, 'count'), '2');
-  // Each run adds a line to runs, so the test can count them.
-  fs.writeFileSync(path.join(project, '.threadbear/patches/review.ts'), `
-    const count = async ({ sh }) => Number((await sh("echo run >> runs; cat count")).trim());
-    export default { actions: [{ title: "Your turn", prompt: "Do my comments.", badge: count }] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  const a = create(h, { cwd: project }).thread;
-  const b = create(h, { cwd: project }).thread;
-  const settle = async () => {
-    for (let i = 0; i < 50; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      await tick();
-    }
-    await h.runner.patchesIdle();
-  };
-  await settle();
-  const runs = () => fs.readFileSync(path.join(project, 'runs'), 'utf8').trim().split('\n').length;
-  assert.deepEqual([a, b].map((t) => h.runner.get(t.id).actions?.[0].badge), [2, 2]);
-  assert.equal(runs(), 1, 'one run for both threads');
-  h.clock.advance(21_000);
-  await settle();
-  assert.equal(runs(), 2, 'the next poll runs it again, once');
-});
-
-test('live state: a when chip comes and goes by itself on the poll, with its badge', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  // A comment count in a file stands in for tandem comments --json.
-  fs.writeFileSync(path.join(project, 'count'), '0');
-  fs.writeFileSync(path.join(project, '.threadbear/patches/review.ts'), `
-    const count = async ({ sh }) => Number((await sh("cat count")).trim());
-    export default { actions: [{ title: "Your turn", prompt: "Do my comments.", when: async (c) => (await count(c)) > 0, badge: count }] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  const { thread } = create(h, { cwd: project });
-  const settle = async () => {
-    for (let i = 0; i < 50; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-      await tick();
-    }
-  };
-  await settle();
-  assert.equal(h.runner.get(thread.id).actions, undefined);
-  fs.writeFileSync(path.join(project, 'count'), '3');
-  // No summary asked for: the poll reads it again by itself.
-  h.clock.advance(21_000);
-  // The poll runs a real shell, which a busy Mac can take seconds to start.
-  await until(() => h.runner.get(thread.id).actions !== undefined, 'the chip to show');
-  const shown = h.runner.get(thread.id);
-  assert.deepEqual(shown.actions?.map((a) => [a.title, a.badge]), [['Your turn', 3]]);
-  assert.deepEqual(checkSummary(shown), []);
-  // A chip coming and going isn't a patch change worth a note.
-  assert.ok(!h.events(thread.id).some((e) => e.type === 'system.note'));
-  fs.writeFileSync(path.join(project, 'count'), '0');
-  h.clock.advance(21_000);
-  await until(() => h.runner.get(thread.id).actions === undefined, 'the chip to go');
-});
-
-test('live state: a command action that changes what its chips ask swaps them straight away, without waiting for the poll', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.threadbear/patches/server.ts'), `
-    import fs from "node:fs";
-    const on = async ({ cwd }) => fs.existsSync(cwd + "/running");
-    export default { actions: [
-      { title: "Start", run: "touch running", when: async (c) => !(await on(c)) },
-      { title: "Stop", run: "rm running", when: on },
-    ] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  const { thread } = create(h, { cwd: project });
-  const titles = () => h.runner.get(thread.id).actions?.map((a) => a.title);
-  await until(() => titles()?.length === 1, 'the patch to load');
-  assert.deepEqual(titles(), ['Start']);
-  await h.runner.runAction(thread.id, 'server.start');
-  await h.runner.patchesIdle();
-  assert.deepEqual(titles(), ['Stop'], 'no clock advanced: read again because the action ran');
-  await h.runner.runAction(thread.id, 'server.stop');
-  await h.runner.patchesIdle();
-  assert.deepEqual(titles(), ['Start']);
-});
-
-// The turn's end asks for live state again (the agent may have resolved
-// comments or started a server). It went through refreshPatches, which
-// drops the ask while a read is going, so a poll's read that looked before
-// the turn's change stood until the next poll, 20 s later (13 Nov 2026,
-// the implicit state machines scan; the same shape as 589c357f4).
-test("live state: a turn's end while a poll's read is going reads again once that read ends", async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  const gate = tmpDir();
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  // The chip shows while `on` exists. With `hold` there, a read notes what
-  // it saw, then waits for `go` before answering with it.
-  fs.writeFileSync(path.join(project, '.threadbear/patches/server.ts'), `
-    import fs from "node:fs";
-    const gate = ${JSON.stringify(gate)};
-    const on = async ({ cwd }) => {
-      const seen = fs.existsSync(cwd + "/on");
-      if (fs.existsSync(gate + "/hold")) {
-        fs.writeFileSync(gate + "/entered", "");
-        while (!fs.existsSync(gate + "/go")) await new Promise((r) => setTimeout(r, 10));
-      }
-      return seen;
-    };
-    export default { actions: [{ title: "Stop", run: "rm on", when: on }] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  const { thread } = create(h, { cwd: project });
-  await until(() => h.adapter.last !== undefined && h.runner.get(thread.id).patches?.length === 1, 'the CLI to start and the patch to load');
   const s = h.adapter.last;
   s.init();
-  await h.runner.patchesIdle();
-  assert.equal(h.runner.get(thread.id).actions, undefined);
-
-  // The poll's read starts, and looks before the turn starts the server.
-  fs.writeFileSync(path.join(gate, 'hold'), '');
-  h.clock.advance(21_000);
-  await until(() => fs.existsSync(path.join(gate, 'entered')), "the poll's read to start");
-  fs.writeFileSync(path.join(project, 'on'), '');
+  const runs = () => h.events(thread.id).filter((e) => e.type === 'action.run');
+  const told = () => h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner');
+  // A turn that edits nothing: only the one for every turn runs, and says nothing.
   s.result('completed');
-  await tick();
-  fs.rmSync(path.join(gate, 'hold'));
-  fs.writeFileSync(path.join(gate, 'go'), '');
-  await until(() => h.runner.get(thread.id).actions !== undefined, "the turn's change to show without another poll");
-  assert.deepEqual(h.runner.get(thread.id).actions?.map((a) => a.title), ['Stop']);
-});
-
-test('a turn.end hook runs after a turn that edited a matching file, and a failure is told to the agent twice at most', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.threadbear/patches/checks.ts'), `export default { hooks: [
-    { title: "Typecheck", on: "turn.end", run: "echo 'a.ts(1,1): error TS1' >&2; exit 1", edited: "**/*.ts" },
-    { title: "Count", on: "turn.end", run: "echo counted", tell: "never" },
-  ] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
-  const { thread } = create(h, { cwd: project });
-  await tick();
-  await h.runner.patchesIdle();
-  assert.equal(h.runner.get(thread.id).hooks?.length, 2);
-
-  // A turn that edits nothing: only the unfiltered hook runs, and says nothing.
-  let s = h.adapter.last;
-  s.init();
-  s.text('m1', 'Looked around.');
-  s.result('completed');
-  const runsSoFar = () => h.events(thread.id).filter((e) => e.type === 'action.run');
-  await until(() => runsSoFar().length >= 1, 'the first hook run');
-  let runs = runsSoFar();
-  assert.deepEqual(runs.map((e) => [e.actionId, e.ok, e.trigger]), [['checks.count', true, 'turn.end']]);
-  assert.equal(h.events(thread.id).filter((e) => e.type === 'user.message').length, 1);
-  assert.deepEqual(checkSequence(h.events(thread.id).filter((e) => !e.type.endsWith('.delta'))), []);
-
-  // A turn that edits a .ts file: Typecheck runs, fails, and the agent hears.
-  h.runner.send(thread.id, 'Edit a.ts');
-  s.out({ kind: 'event', event: { type: 'tool.call', itemId: 'c1', name: 'Edit', kind: 'edit', title: 'Edit a.ts', input: { file_path: path.join(project, 'a.ts') } } });
-  s.out({ kind: 'event', event: { type: 'tool.result', itemId: 'c1', ok: true, text: '', truncated: false, images: [] } });
-  s.result('completed');
-  await until(() => runsSoFar().length >= 3, 'both hooks after the edit');
-  runs = runsSoFar();
-  assert.equal(runs.length, 3);
-  const typecheck = runs.find((e) => e.actionId === 'checks.typecheck');
-  assert.equal(typecheck.ok, false);
-  assert.equal(typecheck.exitCode, 1);
-  assert.match(typecheck.text, /error TS1/);
-  let told = h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner');
-  assert.equal(told.length, 1);
-  assert.match(told[0].text, /^\[Threadbear hook\] Typecheck \(patch checks\) ran after your turn and failed \(exit 1\):\n\n```\na\.ts\(1,1\): error TS1\n```/);
-  assert.equal(h.runner.get(thread.id).status, 'running', 'the hook message started a turn');
-
-  // The agent "fixes" it, editing the file again; the hook fails again and
-  // is told again, then after the limit it's only posted.
-  // Two more turns: the second told run, then one past the limit, after
-  // which no turn starts (so there's no third to try in).
-  for (let i = 0; i < 2; i++) {
-    const before = runsSoFar().length;
-    s.out({ kind: 'event', event: { type: 'edit.diff', itemId: `e${i}`, path: 'a.ts', hunks: [] } });
-    s.result('completed');
-    await until(() => runsSoFar().length >= before + 2, `hook run ${i}`);
-    await tick(5);
-  }
-  told = h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner');
-  assert.equal(told.length, 2, 'told twice, then left in the transcript');
-  assert.equal(h.events(thread.id).filter((e) => e.actionId === 'checks.typecheck').length, 3, 'but it still ran every time');
+  await until(() => runs().length === 1, 'the check for every turn');
+  assert.deepEqual(runs().map((e) => [e.actionId, e.ok, e.trigger]), [[`plugin.${id}.count`, true, 'turn.end']]);
   assert.equal(h.runner.get(thread.id).status, 'idle');
 
-  // A message from a person resets the count.
+  const edit = (itemId: string) => s.out({ kind: 'event', event: { type: 'edit.diff', itemId, path: 'a.ts', hunks: [] } });
+  h.runner.send(thread.id, 'Edit a.ts');
+  for (const turn of [1, 2, 3]) {
+    edit(`e${turn}`);
+    s.result('completed');
+    await until(() => runs().length === 1 + turn * 2, `the checks after turn ${turn}`);
+    await tick(5);
+    // The third time it's only in the transcript.
+    assert.equal(told().length, Math.min(turn, 2));
+    assert.equal(h.runner.get(thread.id).status, turn < 3 ? 'running' : 'idle');
+  }
+  assert.match(told()[0].text, /^\[Threadbear hook\] Typecheck \(plugin checks\) ran after your turn and failed \(exit 1\):\n\n```\na\.ts\(1,1\): error TS1\n```/);
+
   h.runner.send(thread.id, 'Try once more');
-  s.out({ kind: 'event', event: { type: 'edit.diff', itemId: 'e9', path: 'a.ts', hunks: [] } });
-  const before = runsSoFar().length;
+  edit('e4');
   s.result('completed');
-  await until(() => runsSoFar().length >= before + 2, 'the last hook run');
+  await until(() => runs().length === 9, 'the last checks');
   await tick(5);
-  assert.equal(h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner').length, 3);
+  assert.equal(told().length, 3);
 });
 
-test('hooks don\'t run after an interrupted or failed turn, or a turn the runner opened for background work', async () => {
-  const root = tmpDir();
-  const project = path.join(root, 'app');
-  fs.mkdirSync(path.join(project, '.threadbear/patches'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.threadbear/patches/h.ts'), `export default { hooks: [{ title: "Every", on: "turn.end", run: "echo ran", tell: "never" }] };`);
-  const h = makeHarness(undefined, {}, { panelsRoot: root, actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
+test("a plugin's checks don't run after an interrupted or failed turn", { skip: process.platform === 'win32' }, async () => {
+  const project = fs.realpathSync(tmpDir());
+  const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 5000 });
+  const plugins = pluginsFor(h);
+  plugins.start(plugins.turnOn('every', { contributions: [{ id: 'every', kind: 'afterTurn', title: 'Every', run: ['echo', 'ran'], tell: 'never' }] }), project);
   const { thread } = create(h, { cwd: project });
   await tick();
   const s = h.adapter.last;
@@ -2476,7 +2380,7 @@ test('hooks don\'t run after an interrupted or failed turn, or a turn the runner
   assert.equal(h.events(thread.id).filter((e) => e.type === 'action.run').length, 0);
   h.runner.send(thread.id, 'and again');
   s.result('completed');
-  await until(() => h.events(thread.id).some((e) => e.type === 'action.run'), 'the hook after a completed turn');
+  await until(() => h.events(thread.id).some((e) => e.type === 'action.run'), 'the check after a completed turn');
   assert.equal(h.events(thread.id).filter((e) => e.type === 'action.run').length, 1);
 });
 

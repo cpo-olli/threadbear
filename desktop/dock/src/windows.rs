@@ -39,7 +39,7 @@ impl FloatingWindows {
     }
     /// Opens a window for each floating panel without one, closes those
     /// whose panel went back into the dock or was closed. A panel with
-    /// nothing to show right now (a thread's patch panel while another
+    /// nothing to show right now (a thread's own panel while another
     /// thread is on show) keeps its window, hidden, until it has something
     /// again (Swift's `sync`; hiding needs the raw window, so for now a
     /// window stays showing while its panel is unavailable).

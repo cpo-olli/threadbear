@@ -20,9 +20,16 @@ import { hasImageSignature, imageBudget } from '../runner/src/image-budget.ts';
  * `raw`: bytes that are never a picture and never served by URL (an index
  * segment's part, cut anywhere in it), so not looked at as one.
  */
-export type Claimed = { claim: string; raw?: true } | false | 'later';
+export type Claimed = { claim: string; raw?: true } | false | 'later' | Full;
 /** What a finish mutation answers: kept, refused, or over an allowance for now. */
-export type Finished = boolean | 'later';
+export type Finished = boolean | 'later' | Full;
+/**
+ * No room left in what its runner may keep, in bytes (API 201). Unlike
+ * "later", which is over once the hour is, this one waits for something to be
+ * deleted or the limit to be raised.
+ */
+export type Full = { full: { held: number; limit: number } };
+const isFull = (a: Claimed | Finished): a is Full => typeof a === 'object' && 'full' in a;
 
 type UploadCtx = {
   runMutation: (fn: any, args: any) => Promise<any>;
@@ -43,6 +50,9 @@ export type UploadRoute = {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const refuse = (status: number, error: string) => json(status, { error });
 const LATER = 'over the upload allowance for now: try again later';
+// A 429 too, as a runner from before API 201 keeps the picture and tries again
+// on one, where any other refusal would drop it. `full` is for a newer one.
+const refuseFull = ({ full }: Full) => json(429, { error: "this runner's storage is full", full });
 
 export async function takeUpload(ctx: UploadCtx, request: Request, route: UploadRoute): Promise<Response> {
   const ticket = new URL(request.url).searchParams.get('ticket') ?? '';
@@ -53,6 +63,7 @@ export async function takeUpload(ctx: UploadCtx, request: Request, route: Upload
   if (said && /^\d+$/.test(said) && Number(said) > route.maxBytes) return refuse(413, 'too big');
   const claimed = (await ctx.runMutation(route.claim, { ticket })) as Claimed;
   if (claimed === 'later') return refuse(429, LATER);
+  if (isFull(claimed)) return refuseFull(claimed);
   if (!claimed) return refuse(403, 'bad or used upload ticket');
   const { claim } = claimed;
   let body = await readCapped(request, route.maxBytes);
@@ -80,6 +91,7 @@ export async function takeUpload(ctx: UploadCtx, request: Request, route: Upload
     if (done !== true) await ctx.storage.delete(storageId);
   }
   if (done === 'later') return refuse(429, LATER);
+  if (isFull(done)) return refuseFull(done);
   if (done !== true) return refuse(403, route.refused);
   return json(200, { storageId });
 }

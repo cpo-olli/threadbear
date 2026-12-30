@@ -14,9 +14,13 @@ import { tmpDir } from '../helpers/tmp.ts';
 
 const skip = process.platform === 'win32';
 const node = process.execPath;
+// Its pid goes in whole: read half written, it was 0, and ending group 0 ends
+// the test run and whatever else its shell had going (29 Dec 2026).
+const SAY_PID = "require('node:fs').writeFileSync('pid.new', String(process.pid)); require('node:fs').renameSync('pid.new', 'pid');";
+const SILENT = `${SAY_PID} setInterval(() => {}, 1000)`;
 // Serves its folder's name, and says who it is.
 const SERVE = `const http = require('node:http');
-require('node:fs').writeFileSync('pid', String(process.pid));
+${SAY_PID}
 console.log('starting');
 setTimeout(() => http.createServer((_, res) => res.end(process.cwd())).listen(Number(process.argv[2]), '127.0.0.1'), 100);`;
 // One that won't end when asked, with a program of its own that won't either.
@@ -46,6 +50,7 @@ function setup(name: string, opts: { upWithinMs?: number; graceMs?: number } = {
   };
   const pid = (of: ServerOf) => {
     const n = Number(fs.readFileSync(path.join(of.cwd, 'pid'), 'utf8'));
+    assert.ok(n > 1, 'no pid written');
     started.add(n);
     return n;
   };
@@ -144,17 +149,20 @@ test("one from before a restart that has gone isn't taken for whatever has its n
 });
 
 test("one that fails says why, and one that never answers is stopped", { skip }, async () => {
-  const t = setup('servers-fail', { upWithinMs: 700 });
+  const t = setup('servers-fail');
   const bad = await t.servers.start(t.checkout('bad', "console.error('\\u001b[31mno such story\\u001b[39m'); process.exit(3)"), WORDS);
   assert.deepEqual([bad.ok, bad.exitCode, bad.text], [false, 3, 'no such story']);
   const gone = await t.servers.start(t.checkout('gone'), ['no-such-program-here', '{port}']);
   assert.deepEqual([gone.ok, gone.text], [false, "no-such-program-here wasn't found"]);
-  const quiet = t.checkout('quiet', "require('node:fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)");
-  const never = await t.servers.start(quiet, WORDS);
+  assert.deepEqual(t.kept(), []);
+  // Long enough for it to have started on a busy Mac.
+  const s = setup('servers-silent', { upWithinMs: 3_000 });
+  const quiet = s.checkout('quiet', SILENT);
+  const never = await s.servers.start(quiet, WORDS);
   assert.equal(never.ok, false);
   assert.match(never.text, /Nothing answered on port \d+/);
-  assert.equal(groupAlive(t.pid(quiet)), false);
-  assert.deepEqual(t.kept(), []);
+  assert.equal(groupAlive(s.pid(quiet)), false);
+  assert.deepEqual(s.kept(), []);
 });
 
 test('all of it goes, what it started and what will not go by itself too', { skip }, async () => {
@@ -238,7 +246,8 @@ test('what may run is asked just before it does, with its port in it', { skip },
 test('everyone who stops it waits for its end, and a Start then waits too', { skip }, async () => {
   const t = setup('servers-stop-twice', { graceMs: 300 });
   const a = t.checkout('a', STUBBORN);
-  await t.servers.start(a, WORDS);
+  const up = await t.servers.start(a, WORDS);
+  assert.equal(up.ok, true, up.text);
   const id = t.pid(a);
   const first = t.servers.stop(a);
   assert.equal(t.servers.port(a, WORDS), undefined, 'on its way out is not up');
@@ -323,7 +332,7 @@ test('one left half started by a restart is taken on once it answers, or ended w
   const third = t.pid(a);
   await t.make().sweep(() => false);
   assert.equal(groupAlive(third), false);
-  const never = t.checkout('never', "require('node:fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)");
+  const never = t.checkout('never', SILENT);
   void t.servers.start(never, WORDS);
   await until(() => t.kept().length === 1 && fs.existsSync(path.join(never.cwd, 'pid')));
   const file = path.join(t.home, 'plugin-servers', t.kept()[0]!);

@@ -15,7 +15,7 @@ import { tmpDir } from '../helpers/tmp.ts';
 import { load } from '../helpers/convex-memory.ts';
 
 // Plain .mjs (Node built-ins only, as deploy-backend.mjs), loaded as deploy-steps' tests load theirs.
-const { backfillsAt, isBackfillDone, lastJson, rearmCursor, withStepping } = await import(pathToFileURL(path.join(import.meta.dirname, '..', '..', 'scripts', 'backend-stones.mjs')).href);
+const { backfillsAt, isBackfillDone, lastJson, rearmAll, rearmCursor, REARM_GROW, REARM_TRIES, withStepping } = await import(pathToFileURL(path.join(import.meta.dirname, '..', '..', 'scripts', 'backend-stones.mjs')).href);
 const ROOT = path.join(import.meta.dirname, '..', '..', '..');
 
 function repo() {
@@ -101,6 +101,37 @@ test("rearmFailed's answer is the next page's cursor, or null after the last", (
   assert.equal(rearmCursor('null\n'), null);
   assert.throws(() => rearmCursor('3\n'), /other than a cursor/);
   assert.throws(() => rearmCursor('Something went wrong'), /other than a cursor/);
+});
+
+test('a page of failed timers that fails is tried again smaller, and only a run of failures gives up', () => {
+  const asked: { cursor: string | null; numItems: number }[] = [];
+  const answers = [{ status: 1 }, { status: 1 }, { status: 0, stdout: '"p2"\n' }, { status: 1 }, { status: 0, stdout: '' }];
+  let waits = 0;
+  const io = { wait: () => void waits++, describe: () => 'timed out' };
+  rearmAll((args: (typeof asked)[number]) => (asked.push(args), answers.shift()), io);
+  assert.deepEqual(asked, [
+    { cursor: null, numItems: 500 },
+    { cursor: null, numItems: 100 },
+    { cursor: null, numItems: 20 },
+    { cursor: 'p2', numItems: 20 },
+    { cursor: 'p2', numItems: 4 },
+  ]);
+  assert.equal(waits, 3);
+  let runs = 0;
+  waits = 0;
+  assert.throws(() => rearmAll(() => (runs++, { status: 1 }), io), /timers that failed while a machine was off, in 6 tries: timed out/);
+  assert.equal(runs, REARM_TRIES);
+  assert.equal(waits, REARM_TRIES - 1, 'no wait after the last try');
+  assert.throws(() => rearmAll(() => ({ status: 0, stdout: '3' }), io), /other than a cursor/);
+});
+
+test('a backend that only manages small pages is asked for a bigger one now and then, not after each', () => {
+  const PAGES = 3 * REARM_GROW;
+  let done = 0;
+  let waits = 0;
+  rearmAll(({ numItems }: { numItems: number }) => (numItems > 20 ? { status: 1 } : { status: 0, stdout: ++done < PAGES ? `"p${done}"\n` : '' }), { wait: () => void waits++, describe: () => 'timed out' });
+  assert.equal(done, PAGES);
+  assert.equal(waits, 2 + 2, '500 and 100 at the start, then 100 once in every REARM_GROW pages');
 });
 
 // The schema and machines as the stepping stone deploys them: the field

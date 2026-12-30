@@ -205,6 +205,9 @@ export const threadFields = {
   // Back from hibernating by itself and not opened yet: the row says
   // "Woke up" (docs/protocol.md, ThreadSummary.woke).
   woke: v.optional(v.object({ at: v.string(), since: v.optional(v.string()) })),
+  // Cloud's, since API 199: when something besides a turn (a note, a wake) last
+  // marked it unread, so what was seen before that isn't taken for seen (cloudTidy.ts fold).
+  newsAt: v.optional(v.string()),
   // Who started it, when that wasn't Mike: the row's byline
   // (docs/protocol/threads.md, "Who started a thread"). Since API 22.
   startedBy: v.optional(v.object({ kind: v.string(), label: v.string(), icon: v.optional(v.string()), why: v.optional(v.string()) })),
@@ -409,6 +412,35 @@ export const threadFields = {
   ),
 };
 
+// What tidying a Cloud thread while Cloud sleeps can change on its rows (cloudTidy.ts).
+export const tidiedFields = v.object({
+  title: threadFields.title,
+  archivedAt: threadFields.archivedAt,
+  starredAt: threadFields.starredAt,
+  snoozedUntil: threadFields.snoozedUntil,
+  snoozedUntilRestart: threadFields.snoozedUntilRestart,
+  wakeNote: threadFields.wakeNote,
+  wakeWhen: threadFields.wakeWhen,
+  woke: threadFields.woke,
+  unread: threadFields.unread,
+  needsYou: threadFields.needsYou,
+  waitState: threadFields.waitState,
+  lastActivityAt: threadFields.lastActivityAt,
+  newsAt: threadFields.newsAt,
+});
+// One change over what Cloud last sent. `commandId`: the update it's waiting
+// to do. `doneAt`: a Cloud
+// from before API 199 has done it, and may not have sent its rows yet.
+export const tidyChange = v.object({
+  op: v.union(v.literal('archive'), v.literal('unarchive'), v.literal('snooze'), v.literal('wake'), v.literal('star'), v.literal('title'), v.literal('seen')),
+  at: v.number(),
+  commandId: v.optional(v.id('commands')),
+  until: v.optional(v.string()),
+  on: v.optional(v.boolean()),
+  title: v.optional(v.string()),
+  doneAt: v.optional(v.number()),
+});
+
 // Which list a thread is in on the phone, worked out by the runner so the
 // phone and the Mac app agree: "inbox", "hibernating" (snoozed) or "den"
 // (archived). A starred thread that's snoozed stays in "inbox", as Starred
@@ -541,9 +573,42 @@ export const appSchema = defineSchema({
     // How big its machine is (cloudFly.ts GUESTS). None on one from before there was a choice: small.
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- set once when it's made, whatever its state; rows from before API 194 have none
     size: v.optional(hostSizeV),
-    // The release its first boot installs.
+    // The release it runs: the one its first boot installs, then each it has checked in on.
     commit: v.string(),
-    // The app's Fly key and the machine's boot token, under BOX_SEAL_KEY
+    // Keeping it current (cloudHost.ts considerUpdate): the release the main
+    // Mac runs, when an update was last begun, and one that never came up.
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- kept across states, and rows from before API 196 have none
+    release: v.optional(v.object({ wanted: v.optional(v.string()), triedAt: v.optional(v.number()), failed: v.optional(v.string()) })),
+    // Starting it for hibernations that ran out: when it last was, a few times (cloudRunner.ts due).
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- kept across states, and rows from before API 199 have none
+    dueStarts: v.optional(v.array(v.number())),
+    // It has started again, and what it had in hand is being put back in its queue (cloudTidy.ts askAgain): since when.
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- as above, and none once that's done
+    askingAgain: v.optional(v.number()),
+    // The key for its threads' own Sprites, which is sealed with the others
+    // below: the names it reaches, when it runs out, whose they are, as
+    // fly.io's addresses have it, and Fly's id for the key it was made from
+    // (sprites-mint.ts). None: threads share its machine.
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- kept across states, and rows from before API 200 have none
+    sprites: v.optional(v.object({ prefix: v.string(), expiresAt: v.number(), org: v.string(), root: v.string() })),
+    // The approval that may put new keys on it, until then (cloudHost.ts keysTurn).
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- whatever its state, and only while one is under way
+    approval: v.optional(v.object({ attempt: v.string(), until: v.number() })),
+    // Where the owner wants it moved, begun once it's asleep (cloudHost.ts
+    // considerUpdate). `error`: it was tried, and why it's still where it was.
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- asked for in one state and acted on in another
+    move: v.optional(v.object({ to: v.string(), error: v.optional(v.string()) })),
+    // Disks a move left in its app, by name: deleted from `until`, their
+    // machines at once (cloudHost.ts tidy). `used`: Cloud ran on it; `volume`: Fly's id for it then, if known.
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- kept across states, and rows from before API 200 have none
+    left: v.optional(v.array(v.object({ disk: v.string(), region: v.string(), until: v.number(), used: v.optional(v.boolean()), volume: v.optional(v.string()) }))),
+    // Disks of ours in its app that nothing uses, by Fly's id, and when each was first seen (cloudFly.ts tidyOnFly).
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- as above, and none when there are none
+    spare: v.optional(v.array(v.object({ id: v.string(), at: v.number() }))),
+    // When each of its last moves could be making disks, `to` once that's over: only those are a move's to delete (cloudFly.ts tidyOnFly).
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- as above, and none for one that never moved
+    moves: v.optional(v.array(v.object({ from: v.number(), to: v.optional(v.number()) }))),
+    // The app's Fly key, the Sprites key and the machine's boot token, under BOX_SEAL_KEY
     // (cloudHost.ts). Empty once there's nothing on Fly to reach.
     sealed: v.string(),
     keyExpiresAt: v.number(),
@@ -557,6 +622,19 @@ export const appSchema = defineSchema({
     hostState: hostStateV,
     hostStateTimers: machineTimers,
   }).index('by_bootTokenHash', ['bootTokenHash']),
+  // A Cloud thread tidied while Cloud sleeps (cloudTidy.ts): the changes its
+  // rows show over what Cloud last sent for it, which is kept here (`thread`
+  // for its threads row, `index` for its sidebar row). One row a thread, gone
+  // once Cloud has done them all.
+  cloudTidies: defineTable({
+    threadId: v.string(),
+    runnerId: v.string(),
+    changes: v.array(tidyChange),
+    thread: tidiedFields,
+    index: v.optional(tidiedFields),
+  })
+    .index('by_threadId', ['threadId'])
+    .index('by_runnerId', ['runnerId']),
   cloudIntervals: defineTable({
     machineId: v.string(),
     from: v.number(),
@@ -770,6 +848,23 @@ export const appSchema = defineSchema({
     .index('by_move', ['moveId'])
     .index('by_runner_issued', ['runnerId', 'issuedAt'])
     .index('by_issued', ['issuedAt']),
+
+  // The owner's limit on what each runner key may keep in file storage
+  // (sync:setStoredLimit, API 201): one row, or none for the default.
+  storageSettings: defineTable({
+    runnerLimit: v.number(),
+    updatedAt: v.number(),
+  }),
+  // A runner key whose last picture was refused as its storage is full (API
+  // 201), with what it held and might: the owner's heartbeat says so
+  // (sync.ts storageFullNow). Gone once one is kept. A table of its own, as
+  // runnerStorage is written with every message.
+  storageFull: defineTable({
+    runnerId: v.string(),
+    held: v.number(),
+    limit: v.number(),
+    at: v.number(),
+  }).index('by_runnerId', ['runnerId']).index('by_at', ['at']),
 
   // All a runner key's runner keeps in file storage, against its cap
   // (sync:finishUpload), less what's been deleted.
@@ -1085,8 +1180,7 @@ export const appSchema = defineSchema({
     updatedAt: v.number(),
   }),
   // Each runner's archive bytes and files in storage (a row a runner, so
-  // runners don't write one row at once), and whether the owner lets a
-  // runner key upload at all. The deployment's total is their sum.
+  // runners don't write one row at once). The deployment's total is their sum.
   archiveUsage: defineTable({
     runnerId: v.string(),
     // Text files (stage 2's, and every upload with no kind).
@@ -1095,6 +1189,8 @@ export const appSchema = defineSchema({
     // Index segments' parts (stage 3); none: 0.
     indexBytes: v.optional(v.number()),
     indexFiles: v.optional(v.number()),
+    // Whether a runner key's text is taken: its runner's user switched that on
+    // there (archiveFiles.ts allowArchive), or before API 195 the owner let it.
     allowed: v.optional(v.boolean()),
     // Whether its agents may search and read the others' (API 182,
     // archive:allowSearch), sharing or not. Its key's, as `allowed` is: gone with it.
@@ -1309,6 +1405,9 @@ export const appSchema = defineSchema({
     // the deploy that runs it (stepping.ts).
     commandState: requiredUnlessStepping('commandState', commandStateV),
     commandStateTimers: requiredUnlessStepping('commandState', machineTimers),
+    // Tidying the thread's rows already show, though Cloud, maybe asleep, has yet to do it (cloudTidy.ts).
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- app data: it can come in pending and stays, and most commands have none
+    kept: v.optional(v.boolean()),
     note: v.optional(v.string()),
     createdAt: v.number(),
     takenAt: v.optional(v.number()),
@@ -1336,8 +1435,8 @@ export const appSchema = defineSchema({
     .index('by_issuer_state', ['issuerTokenId', 'state'])
     // pruneOld: finished ones by when they finished.
     .index('by_state_done', ['state', 'doneAt'])
-    // pruneOld: ones no runner took in COMMAND_KEEP_MS, by when they were made.
-    .index('by_state_created', ['state', 'createdAt'])
+    // pruneFiles: ones no runner took in COMMAND_KEEP_MS, by when they were made. `kept` ones wait longer.
+    .index('by_state_created', ['state', 'kept', 'createdAt'])
     // lapseCommands: taken ones whose lease has run out, by when they were taken.
     .index('by_state_taken', ['state', 'takenAt'])
     // The Machines page's counts and lists of commands in a state (viewer.ts).

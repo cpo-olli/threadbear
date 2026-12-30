@@ -85,6 +85,7 @@ class BackendTest {
             { b.setTaskState("mac", "t", 1, true) }, { b.commentTask("mac", "t", "Done") }, { b.cancel("cmd1") },
             { b.setRunnerOrder(listOf("mac")) }, { b.setNotifications("token", NotifyMode.entries.first()) },
             { b.setStarredModels(listOf("m")) }, { b.setUserPrefs(UserPrefsPatch(accent = "honey")) },
+            { b.setProfilePicture(null) },
         )
         for (change in changes) assertFailsWith<TransportError.Network> { change() }
         t.connected.value = true

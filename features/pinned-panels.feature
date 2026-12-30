@@ -10,9 +10,9 @@ Feature: A side panel pinned to its thread
   @dock.pin
   Scenario: A pinned panel stays on its thread when another thread is picked
     When I open the thread "Rebuild the three landing pages"
-    And I show the "deploys.previews" section of the pane
-    Then the "deploys.previews" panel's menu offers "Pin"
-    When I choose "Pin" from the "deploys.previews" panel's menu
+    And I show the "plugin.deploys.previews" section of the pane
+    Then the "plugin.deploys.previews" panel's menu offers "Pin"
+    When I choose "Pin" from the "plugin.deploys.previews" panel's menu
     Then "Previews" is pinned to "Rebuild the three landing pages" and showing
     When I open the thread "Morning brief"
     Then "Previews" is pinned to "Rebuild the three landing pages" and showing
@@ -21,8 +21,8 @@ Feature: A side panel pinned to its thread
   @dock.pin
   Scenario: A pinned panel comes back after a relaunch, and Unpin puts the ordinary one back
     When I open the thread "Rebuild the three landing pages"
-    And I show the "deploys.previews" section of the pane
-    And I choose "Pin" from the "deploys.previews" panel's menu
+    And I show the "plugin.deploys.previews" section of the pane
+    And I choose "Pin" from the "plugin.deploys.previews" panel's menu
     # The GPUI app writes its settings at most every 300 ms, and the spec's
     # quit kills it without waiting for that: the pin, a moment after the
     # section showed, was lost on GitHub's slower machines.
@@ -32,19 +32,19 @@ Feature: A side panel pinned to its thread
     When I choose "Unpin" from the pinned "Previews" panel's menu
     Then nothing is pinned
     When I open the thread "Rebuild the three landing pages"
-    Then the pane is showing "deploys.previews"
-    And the "deploys.previews" panel's menu offers "Pin"
+    Then the pane is showing "plugin.deploys.previews"
+    And the "plugin.deploys.previews" panel's menu offers "Pin"
 
   @dock.pin
-  Scenario: Only a thread's own patch panels offer Pin
+  Scenario: Only a thread's own panels offer Pin
     When I open the thread "Rebuild the three landing pages"
     Then the "threadbear.highlights" panel's menu offers nothing
 
   @dock.menu @dock.pin
   Scenario: Closing the other tabs keeps the chosen tab and the pinned panel
     When I open the thread "Rebuild the three landing pages"
-    And I show the "deploys.previews" section of the pane
-    And I choose "Pin" from the "deploys.previews" panel's menu
+    And I show the "plugin.deploys.previews" section of the pane
+    And I choose "Pin" from the "plugin.deploys.previews" panel's menu
     And I show the "threadbear.highlights" section of the pane
     And I show the "threadbear.files" section of the pane
     And I choose "Close Other Tabs" by right-clicking the "Files" tab

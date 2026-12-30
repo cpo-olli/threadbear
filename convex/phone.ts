@@ -9,6 +9,7 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import { components, internal } from './_generated/api';
 import { AUTH_SECRET, P256DH, endpointProblem } from './webPushEndpoint';
 import type { Doc, Id } from './_generated/dataModel';
+import { stateFor, tidied } from './cloudTidy';
 import { command as commandMachine, queued } from './machines';
 import { mailReply, messageButton, noteCard, projectTask, taskActivityItem, taskActivityPage, runnerDefaults, taskBadgeValidator, taskBadgesValidator, agentFinishedValidator, threadFields, usagePool, userPrefsPatch, userPrefsSnapshot, views } from './schema';
 import { FRAME_GUARD } from './artifactPage';
@@ -672,7 +673,7 @@ export const command = query({
         result = undefined;
       }
     }
-    return { state: c.state, ...(c.note ? { note: c.note } : {}), ...(c.resultThreadId ? { threadId: c.resultThreadId } : {}), ...(result !== undefined ? { result } : {}) };
+    return { state: stateFor(c), ...(c.note ? { note: c.note } : {}), ...(c.resultThreadId ? { threadId: c.resultThreadId } : {}), ...(result !== undefined ? { result } : {}) };
   },
 });
 
@@ -1836,7 +1837,9 @@ export const update = mutation({
       const existing = await existingMarkSeen(ctx, t, me.id);
       if (existing) return existing;
     }
-    return queue(ctx, me.id, t.runnerId, 'update', threadId, change);
+    const commandId = await queue(ctx, me.id, t.runnerId, 'update', threadId, change);
+    await tidied(ctx, commandId);
+    return commandId;
   },
 });
 
@@ -1847,16 +1850,18 @@ export const update = mutation({
 async function existingMarkSeen(ctx: QueryCtx, t: Doc<'threads'>, issuer: Id<'tokens'>) {
   const isMarkSeen = (c: Doc<'commands'>) =>
     c.runnerId === t.runnerId && c.kind === 'update' && (c.args as { markSeen?: unknown } | undefined)?.markSeen === true;
+  // One its rows show already (cloudTidy.ts) covers it unless something has come since.
+  const covers = (c: Doc<'commands'>) => isMarkSeen(c) && !(c.kept && (t.unread || t.woke));
   // Only this token's waiting one: another's fails if that phone is signed
   // out before its runner takes it (commandSender.ts senderGone), and this
   // one's ask would go with it. One per token still stops the flood.
   for await (const c of ctx.db.query('commands').withIndex('by_thread_state', (q) => q.eq('threadId', t.threadId).eq('state', 'pending'))) {
-    if (isMarkSeen(c) && c.issuerTokenId === issuer) return c._id;
+    if (covers(c) && c.issuerTokenId === issuer) return c._id;
   }
   const updatedMs = t.updatedMs;
   if (typeof updatedMs !== 'number') return undefined;
   for await (const c of ctx.db.query('commands').withIndex('by_thread_state', (q) => q.eq('threadId', t.threadId).eq('state', 'taken'))) {
-    if (isMarkSeen(c) && (c.takenAt ?? c.createdAt) >= updatedMs) return c._id;
+    if (covers(c) && (c.takenAt ?? c.createdAt) >= updatedMs) return c._id;
   }
   if (!t.unread && !t.woke) {
     const recent = await ctx.db

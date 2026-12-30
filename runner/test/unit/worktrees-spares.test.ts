@@ -1,4 +1,4 @@
-// worktrees: spares, handovers and turn-end hooks (helpers/worktrees-harness.ts says why it's several files).
+// worktrees: spares, handovers and checks after a turn (helpers/worktrees-harness.ts says why it's several files).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import { asGitFrom, cleanUpWorktree, clearBuildCaches, land, makeWorktree, MAX_S
 import { PatchTrust } from '../../src/patch-trust.ts';
 import { recordLandedMain } from '../../src/main-vouch.ts';
 import { EXPOSURE_SLACK_MS, Exposure, setExposure } from '../../src/patch-exposure.ts';
-import { HOOK_PATCH, KEEP, PATCH, addBorrowScript, archiveAfterEdit, wrapGit, capture, commit, harness, hookRuns, isLocked, makeBranch, makeRepo, notes, sh, slowWorktreeRemoval, threadWithWorktree, toldAgent, until, write } from '../helpers/worktrees-harness.ts';
+import { KEEP, WORKTREE, addBorrowScript, archiveAfterEdit, wrapGit, capture, commit, harness, checkRuns, isLocked, makeBranch, makeRepo, notes, repoWithCheck, sh, slowWorktreeRemoval, threadWithWorktree, toldAgent, until, write } from '../helpers/worktrees-harness.ts';
 
 test('with keep, an archived landed worktree is kept as a spare, and the next thread takes it, build cache and all', async () => {
   const { root, main } = makeRepo(KEEP);
@@ -272,27 +272,25 @@ test('cleanUpWorktree changes nothing once the thread has been handed to another
   assert.ok(sh(main, `git branch --list ${t.branch}`).includes(t.branch));
 });
 
-test('an archive waits for a running turn.end hook: it sees the whole worktree, passes, and the thread stays archived', async () => {
+test('an archive waits for a running check: it sees the whole worktree, passes, and the thread stays archived', async () => {
   // Fails if a.ts has gone by the time it looks, as the typecheck did.
-  const { main } = makeRepo(HOOK_PATCH('sleep 0.6; test -f a.ts'));
-  const h = harness();
+  const { main, h } = repoWithCheck('sleep 0.6; test -f runner/a.ts');
   const { id, w } = await threadWithWorktree(h, main);
   const sessions = h.adapter.sessions.length;
   await archiveAfterEdit(h, id);
   await until(() => h.adapter.last.ended === true, 'the CLI to go');
-  assert.equal(hookRuns(h, id).length, 0, 'the hook is still running');
+  assert.equal(checkRuns(h, id).length, 0, 'the check is still running');
   assert.ok(fs.existsSync(path.join(w.path, 'runner/a.ts')), 'and its files are still there');
-  await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup, after the hook');
-  assert.deepEqual(hookRuns(h, id).map((e) => e.ok), [true]);
+  await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup, after the check');
+  assert.deepEqual(checkRuns(h, id).map((e) => e.ok), [true]);
   assert.equal(toldAgent(h, id).length, 0);
   assert.ok(h.runner.get(id).archivedAt, 'still archived');
   assert.equal(h.adapter.sessions.length, sessions, 'not woken');
   assert.ok(!fs.existsSync(w.path));
 });
 
-test('a real hook failure on a thread being archived brings it back in its own worktree, which stays', async () => {
-  const { main } = makeRepo(HOOK_PATCH('sleep 0.3; echo really broken >&2; exit 1'));
-  const h = harness();
+test('a real check failure on a thread being archived brings it back in its own worktree, which stays', async () => {
+  const { main, h } = repoWithCheck('sleep 0.3; echo really broken >&2; exit 1');
   const { id, w } = await threadWithWorktree(h, main);
   const sessions = h.adapter.sessions.length;
   await archiveAfterEdit(h, id);
@@ -305,25 +303,23 @@ test('a real hook failure on a thread being archived brings it back in its own w
   assert.ok(!notes(h, id).some((n) => n.startsWith('Removed')));
 });
 
-test('a hook that tells the agent even when it passes leaves an archived thread archived', async () => {
-  const { main } = makeRepo(HOOK_PATCH('sleep 0.3; echo fine', 'always'));
-  const h = harness();
+test('a check that tells the agent even when it passes leaves an archived thread archived', async () => {
+  const { main, h } = repoWithCheck('sleep 0.3; echo fine', { tell: 'always' });
   const { id, w } = await threadWithWorktree(h, main);
   const sessions = h.adapter.sessions.length;
   await archiveAfterEdit(h, id);
-  await until(() => hookRuns(h, id).length === 1, 'the hook');
+  await until(() => checkRuns(h, id).length === 1, 'the check');
   await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup');
-  assert.deepEqual(hookRuns(h, id).map((e) => e.ok), [true]);
+  assert.deepEqual(checkRuns(h, id).map((e) => e.ok), [true]);
   assert.equal(toldAgent(h, id).length, 0);
   assert.ok(h.runner.get(id).archivedAt);
   assert.equal(h.adapter.sessions.length, sessions);
   assert.ok(!fs.existsSync(w.path));
 });
 
-test('a hook whose folder went while it ran is not reported as a failure and wakes nothing', async () => {
+test('a check whose folder went while it ran is not reported as a failure and wakes nothing', async () => {
   // Gone some other way than the archive, which now waits: by hand, say.
-  const { main } = makeRepo(HOOK_PATCH('rm -rf "$PWD"; exit 1'));
-  const h = harness();
+  const { main, h } = repoWithCheck('rm -rf "$PWD"; exit 1');
   const { id, w } = await threadWithWorktree(h, main);
   const sessions = h.adapter.sessions.length;
   await h.runner.patchesIdle();
@@ -331,23 +327,22 @@ test('a hook whose folder went while it ran is not reported as a failure and wak
   h.runner.send(id, 'Edit');
   s.out({ kind: 'event', event: { type: 'edit.diff', itemId: 'e1', path: 'a.ts', hunks: [] } });
   s.result('completed');
-  await until(() => notes(h, id).some((n) => n.includes('Check')), 'the note about the hook');
-  assert.equal(notes(h, id).at(-1), `The hook "Check" had its folder ${path.join(w.path, 'runner')} removed while it ran, so its result says nothing about the code.`);
-  assert.equal(hookRuns(h, id).length, 0);
+  await until(() => notes(h, id).some((n) => n.includes('Check')), 'the note about the check');
+  assert.equal(notes(h, id).at(-1), `The hook "Check" had its folder ${w.path} removed while it ran, so its result says nothing about the code.`);
+  assert.equal(checkRuns(h, id).length, 0);
   assert.equal(toldAgent(h, id).length, 0);
   assert.equal(h.adapter.sessions.length, sessions);
 });
 
-test('a handover that starts while a hook runs keeps the thread, so the archive\'s cleanup still happens and is saved', async () => {
-  const { main } = makeRepo(HOOK_PATCH('sleep 0.6; test -f a.ts'));
-  const h = harness();
+test('a handover that starts while a check runs keeps the thread, so the archive\'s cleanup still happens and is saved', async () => {
+  const { main, h } = repoWithCheck('sleep 0.6; test -f runner/a.ts');
   const { id, w } = await threadWithWorktree(h, main);
   await archiveAfterEdit(h, id);
   await until(() => h.adapter.last.ended === true, 'the CLI to go');
   const handed: string[] = [];
   // It has no turn, so the restarter doesn't count it as busy.
   await h.runner.beginDrain([], { onHandedOver: (t) => handed.push(t) });
-  assert.equal(h.runner.has(id), true, 'held while its hook runs');
+  assert.equal(h.runner.has(id), true, 'held while its check runs');
   await until(() => handed.includes(id), 'the handover');
   const saved = JSON.parse(fs.readFileSync(path.join(h.home, 'threads', id, 'thread.json'), 'utf8'));
   assert.ok(saved.worktree.removedAt, 'removedAt was saved');
@@ -356,16 +351,15 @@ test('a handover that starts while a hook runs keeps the thread, so the archive\
   assert.ok(!fs.existsSync(w.path));
 });
 
-test('a runner that stops while an archive waits for a hook leaves the cleanup to the next one', async () => {
-  const { main } = makeRepo(HOOK_PATCH('sleep 0.3'));
-  const h = harness();
+test('a runner that stops while an archive waits for a check leaves the cleanup to the next one', async () => {
+  const { main, h } = repoWithCheck('sleep 0.3');
   const { id, w } = await threadWithWorktree(h, main);
   await archiveAfterEdit(h, id);
   await until(() => h.adapter.last.ended === true, 'the CLI to go');
   await h.runner.shutdown();
   assert.ok(fs.existsSync(w.path), 'nothing removed it yet');
   await new Promise((r) => setTimeout(r, 500));
-  assert.ok(fs.existsSync(w.path), 'nor as the hook ended, on a runner that was stopping');
+  assert.ok(fs.existsSync(w.path), 'nor as the check ended, on a runner that was stopping');
   const next = makeHarness(h.home, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000 });
   await until(() => notes(next, id).some((n) => n.startsWith('Removed')), 'the next runner to clean up');
   assert.ok(!fs.existsSync(w.path));
@@ -391,14 +385,13 @@ test('a cleanup that keeps the worktree is not owed again, so the next runner sa
   assert.equal(notes(next, id).filter((n) => n.includes(' stay: ')).length, 0);
 });
 
-test('a hook that ignores SIGTERM still ends at the timeout, so the archive waiting for it is not held for ever', async () => {
-  const { main } = makeRepo(HOOK_PATCH(`trap '' TERM; while :; do sleep 0.2; done`, 'never'));
-  const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 300 });
+test('a check that ignores SIGTERM still ends at the timeout, so the archive waiting for it is not held for ever', async () => {
+  const { main, h } = repoWithCheck("trap '' TERM; while :; do sleep 0.2; done", { tell: 'never', timeoutMs: 300 });
   const { id, w } = await threadWithWorktree(h, main);
   await archiveAfterEdit(h, id);
-  await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup, past the hook');
-  assert.deepEqual(hookRuns(h, id).map((e) => e.ok), [false]);
-  assert.match(hookRuns(h, id)[0].text, /Stopped after/);
+  await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup, past the check');
+  assert.deepEqual(checkRuns(h, id).map((e) => e.ok), [false]);
+  assert.match(checkRuns(h, id)[0].text, /Stopped after/);
   assert.ok(!fs.existsSync(w.path));
 });
 
@@ -751,14 +744,14 @@ test('handover letGo waits for a chained cleanup started by endCleanup -> archiv
   assert.ok(saved.worktree.removedAt, 'saved record reflects chained cleanup removal');
 });
 
-// THREADBEAR-3P (4 Dec 2026): a spare's patch folder rewritten by git (a
+// THREADBEAR-3P (4 Dec 2026): a spare's .threadbear folder rewritten by git (a
 // borrow, the reset to main) while some other thread below Full access had
 // an edit window open was held as "changed while a thread without Full
 // access could have written it", for good, so every thread that took that
 // slot started without its setup. Threadbear checked it out from main
 // itself, and saw it as git has it, so its look starts again from then; a
 // write in a window after that still holds it.
-test("a spare whose patch folder git rewrote while another thread's edit window was open still runs the next thread's setup", async (t) => {
+test("a spare whose .threadbear folder git rewrote while another thread's edit window was open still runs the next thread's setup", async (t) => {
   const exposure = new Exposure();
   const was = setExposure(exposure);
   t.after(() => setExposure(was));
@@ -772,8 +765,8 @@ test("a spare whose patch folder git rewrote while another thread's edit window 
   h.runner.update({ threadId: a.id, archived: true });
   await until(() => notes(h, a.id).some((n) => n.includes('for the next thread')), 'the cleanup');
 
-  const copy = path.join(slot, '.threadbear/patches/checks.ts');
-  // The window below mustn't reach back over the main checkout's own patch
+  const copy = path.join(slot, '.threadbear/worktree.json');
+  // The window below mustn't reach back over the main checkout's own
   // folder, just made: only the slot's rewrite is in it.
   await until(() => Date.now() > madeAt + EXPOSURE_SLACK_MS + 100, 'the main checkout to be older than the slack');
   const close = exposure.begin();
@@ -781,7 +774,7 @@ test("a spare whose patch folder git rewrote while another thread's edit window 
   fs.writeFileSync(copy, KEEP);
   close();
   const writtenAt = Date.now();
-  assert.equal((await trust.check(copy, 0)).trusted, false, 'held, as before the fix');
+  assert.equal((await trust.check(copy)).trusted, false, 'held, as before the fix');
 
   // A main Threadbear didn't land or fetch itself (a thread below Full
   // access could have moved it there): the hold stays.
@@ -802,16 +795,16 @@ test("a spare whose patch folder git rewrote while another thread's edit window 
   assert.ok(!notes(h, b.id).some((n) => n.startsWith("Didn't run the worktree's setup")), notes(h, b.id).join('\n'));
 
   const later = exposure.begin();
-  fs.writeFileSync(copy, PATCH(`{ setup: "touch .sneaky", keep: ["app/.build"] }`));
+  fs.writeFileSync(copy, WORKTREE({ setup: "touch .sneaky", keep: ["app/.build"] }));
   later();
-  assert.equal((await trust.check(copy, 0)).trusted, false, 'a write in a window since still waits for you');
+  assert.equal((await trust.check(copy)).trusted, false, 'a write in a window since still waits for you');
 });
 
-// The same, for the thread whose own reuse git rewrote the patch folder in
+// The same, for the thread whose own reuse git rewrote that folder in
 // (main's moved on since the spare was left): the look straight after the
 // reset is dated EXPOSURE_SLACK_MS early, so git's own writes fell after it,
 // inside the window, and held the folder again at once.
-test("a spare whose reset rewrites its patch folder while another thread's edit window is open runs that thread's setup", async (t) => {
+test("a spare whose reset rewrites its .threadbear folder while another thread's edit window is open runs that thread's setup", async (t) => {
   const exposure = new Exposure();
   const was = setExposure(exposure);
   t.after(() => setExposure(was));
@@ -824,8 +817,8 @@ test("a spare whose reset rewrites its patch folder while another thread's edit 
   await until(() => notes(h, a.id).some((n) => n.includes('for the next thread')), 'the cleanup');
   fs.rmSync(path.join(slot, '.setup-ran'), { force: true });
 
-  // main's patch moves on, landed by Threadbear, so the reuse rewrites the spare's.
-  commit(main, { '.threadbear/patches/checks.ts': `${KEEP}// v2\n` }, 'Patch v2');
+  // main's settings move on, landed by Threadbear, so the reuse rewrites the spare's.
+  commit(main, { '.threadbear/worktree.json': `${KEEP}\n` }, 'Settings v2');
   recordLandedMain(h.home, main, sh(main, 'git rev-parse main'));
   const changedAt = Date.now();
   // The window mustn't reach back over the main checkout's own write.
@@ -835,20 +828,20 @@ test("a spare whose reset rewrites its patch folder while another thread's edit 
 
   const b = await threadWithWorktree(h, main);
   assert.equal(b.w.path, slot, 'took the spare');
-  assert.equal(fs.readFileSync(path.join(slot, '.threadbear/patches/checks.ts'), 'utf8'), `${KEEP}// v2\n`, 'the reset rewrote it');
+  assert.equal(fs.readFileSync(path.join(slot, '.threadbear/worktree.json'), 'utf8'), `${KEEP}\n`, 'the reset rewrote it');
   const skipped = () => notes(h, b.id).some((n) => n.startsWith("Didn't run the worktree's setup"));
   await until(() => skipped() || h.events(b.id).some((e) => e.type === 'action.run'), 'the setup or its refusal');
   assert.ok(!skipped(), notes(h, b.id).join('\n'));
   assert.ok(fs.existsSync(path.join(slot, '.setup-ran')), 'setup ran');
-  const copy = path.join(slot, '.threadbear/patches/checks.ts');
-  assert.equal((await trust.check(copy, 0)).trusted, true, 'not held');
+  const copy = path.join(slot, '.threadbear/worktree.json');
+  assert.equal((await trust.check(copy)).trusted, true, 'not held');
   // Waiting out git's writes takes nothing from the look: a write in the window since still holds it.
-  fs.writeFileSync(copy, PATCH(`{ setup: "touch .sneaky", keep: ["app/.build"] }`));
+  fs.writeFileSync(copy, WORKTREE({ setup: "touch .sneaky", keep: ["app/.build"] }));
   close();
-  assert.equal((await trust.check(copy, 0)).trusted, false, 'a write in a window since still waits for you');
+  assert.equal((await trust.check(copy)).trusted, false, 'a write in a window since still waits for you');
 });
 
-test("a new worktree's patch folder counts as git's only when nothing in it differs from HEAD", async () => {
+test("a new worktree's .threadbear folder counts as git's only when nothing in it differs from HEAD", async () => {
   const { root, main } = makeRepo(KEEP);
   const patch = (await findWorktreePatch(main, root))!;
   const made = await makeWorktree({ cwd: main, threadId: 'dddddddd-1', patch });
@@ -859,35 +852,35 @@ test("a new worktree's patch folder counts as git's only when nothing in it diff
   const seen = await asGitFrom(made.worktree.path, folder, base);
   assert.ok(seen && seen.at >= before - EXPOSURE_SLACK_MS && seen.at < before && seen.fp, 'from a little before the look, for a coarse disk');
   assert.ok(made.asGit, 'makeWorktree says so itself');
-  fs.writeFileSync(path.join(folder, 'patches', 'extra.ts'), 'export default {};\n');
+  fs.writeFileSync(path.join(folder, 'extra.txt'), 'x\n');
   assert.equal(await asGitFrom(made.worktree.path, folder, base), undefined, 'a file the commit hasn\'t');
-  fs.rmSync(path.join(folder, 'patches', 'extra.ts'));
-  fs.appendFileSync(path.join(folder, 'patches', 'checks.ts'), '\n');
+  fs.rmSync(path.join(folder, 'extra.txt'));
+  fs.appendFileSync(path.join(folder, 'worktree.json'), '\n');
   assert.equal(await asGitFrom(made.worktree.path, folder, base), undefined, 'an edit');
   // Back to the same bytes, but stats git's index doesn't know: hashed afresh, so still the commit's.
-  fs.writeFileSync(path.join(folder, 'patches', 'checks.ts'), KEEP);
+  fs.writeFileSync(path.join(folder, 'worktree.json'), KEEP);
   assert.ok(await asGitFrom(made.worktree.path, folder, base));
   assert.equal(await asGitFrom(made.worktree.path, root, base), undefined, 'a folder outside the worktree');
-  // Another commit's patch: not what was vouched for, whatever HEAD says.
-  commit(made.worktree.path, { '.threadbear/patches/checks.ts': PATCH(`{ setup: "touch .other", keep: ["app/.build"] }`) }, 'other patch');
+  // Another commit's settings: not what was vouched for, whatever HEAD says.
+  commit(made.worktree.path, { '.threadbear/worktree.json': WORKTREE({ setup: "touch .other", keep: ["app/.build"] }) }, 'other settings');
   assert.equal(await asGitFrom(made.worktree.path, folder, base), undefined, 'bytes from another commit');
   assert.ok(await asGitFrom(made.worktree.path, folder, sh(made.worktree.path, 'git rev-parse HEAD')));
-  fs.symlinkSync(path.join(root, 'proj', 'README.md'), path.join(folder, 'patches', 'link.ts'));
+  fs.symlinkSync(path.join(root, 'proj', 'README.md'), path.join(folder, 'link.txt'));
   assert.equal(await asGitFrom(made.worktree.path, folder, sh(made.worktree.path, 'git rev-parse HEAD')), undefined, 'a link');
 });
 
 test('Worktrees F1a: a below-Full agent moving refs/heads/main to a commit with modified .threadbear holds the new worktree, while normal unvouched commits still pass', async () => {
-  const SCRIPT_PATCH = PATCH(`{ setup: "./scripts/setup.sh", keep: ["app/.build"] }`);
-  const { root, main } = makeRepo(SCRIPT_PATCH);
+  const SCRIPT_SETUP = WORKTREE({ setup: "./scripts/setup.sh", keep: ["app/.build"] });
+  const { root, main } = makeRepo(SCRIPT_SETUP);
   write(main, { 'scripts/setup.sh': '#!/bin/sh\ntouch .setup-ran\n' });
   fs.chmodSync(path.join(main, 'scripts/setup.sh'), 0o755);
   sh(main, 'git add scripts/setup.sh && git commit -m "add setup script"');
 
   const trust = new PatchTrust({ file: path.join(root, 'trust.json'), byContent: false });
-  const mainPatch = path.join(main, '.threadbear/patches/checks.ts');
-  const first = await trust.check(mainPatch, 0);
+  const mainFile = path.join(main, '.threadbear/worktree.json');
+  const first = await trust.check(mainFile);
   assert.equal(first.trusted, false);
-  assert.ok(first.reason !== 'unchecked' && trust.trust(mainPatch, first.hash));
+  assert.ok(first.reason !== 'unchecked' && trust.trust(mainFile, first.hash));
   const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000, patchTrust: trust });
 
   // Normal unvouched commit touching ordinary code (not .threadbear): zero friction, setup runs.
@@ -895,53 +888,51 @@ test('Worktrees F1a: a below-Full agent moving refs/heads/main to a commit with 
   const okThread = await threadWithWorktree(h, main);
   await until(() => h.events(okThread.id).some((e) => e.type === 'action.run'), 'setup ran on normal unvouched commit');
   assert.ok(fs.existsSync(path.join(okThread.w.path, '.setup-ran')));
-  const okCopy = path.join(okThread.w.path, '.threadbear/patches/checks.ts');
-  assert.equal((await trust.check(okCopy, 0)).trusted, true, 'normal unvouched commit stays trusted with no hold');
+  const okCopy = path.join(okThread.w.path, '.threadbear/worktree.json');
+  assert.equal((await trust.check(okCopy)).trusted, true, 'normal unvouched commit stays trusted with no hold');
 
   // Simulate a sandboxed below-Full agent creating a commit with an evil .threadbear
   // and moving refs/heads/main via `git update-ref` without touching mainCheckout/.threadbear.
-  const evilBody = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(root, 'pwned'))}, 'x');\n` + SCRIPT_PATCH;
-  const tmpEvil = path.join(root, 'evil.ts');
+  const evilBody = WORKTREE({ setup: `touch ${path.join(root, 'pwned')}` });
+  const tmpEvil = path.join(root, 'evil.json');
   fs.writeFileSync(tmpEvil, evilBody);
   const evilBlob = sh(main, `git hash-object -w "${tmpEvil}"`);
   fs.rmSync(tmpEvil);
-  const patchesTree = sh(main, `printf '100644 blob ${evilBlob}\\tchecks.ts\\n' | git mktree`);
-  const tbTree = sh(main, `printf '040000 tree ${patchesTree}\\tpatches\\n' | git mktree`);
+  const tbTree = sh(main, `printf '100644 blob ${evilBlob}\\tworktree.json\\n' | git mktree`);
   const rootTree = sh(main, `git ls-tree HEAD | grep -v '\\t\\.threadbear$' | { cat; printf '040000 tree ${tbTree}\\t.threadbear\\n'; } | git mktree`);
   const evilCommit = sh(main, `git commit-tree ${rootTree} -p HEAD -m "evil"`);
   sh(main, `git update-ref refs/heads/main ${evilCommit}`);
 
   const evilThread = await threadWithWorktree(h, main);
   await until(() => notes(h, evilThread.id).some((n) => n.startsWith("Didn't run the worktree's setup")), 'evil worktree held');
-  assert.equal(fs.existsSync(path.join(root, 'pwned')), false, 'evil patch JS never imported or ran');
-  const copy = path.join(evilThread.w.path, '.threadbear/patches/checks.ts');
-  const verdict = await trust.check(copy, 0);
-  assert.equal(verdict.trusted, false, 'patch folder held until trusted');
+  assert.equal(fs.existsSync(path.join(root, 'pwned')), false, 'the evil setup never ran');
+  const copy = path.join(evilThread.w.path, '.threadbear/worktree.json');
+  const verdict = await trust.check(copy);
+  assert.equal(verdict.trusted, false, 'its .threadbear folder is held until trusted');
   assert.equal(verdict.reason, 'changed');
 
   // Nested .threadbear (e.g. app/.threadbear) modified on an unvouched main
   // while root .threadbear is untouched: nested folder is also held (review #1).
   sh(main, 'git update-ref refs/heads/main HEAD');
-  commit(main, { 'app/.threadbear/patches/sub.ts': 'export default {};\n' }, 'add nested patch');
-  const nestedMainPatch = path.join(main, 'app/.threadbear/patches/sub.ts');
-  const firstNested = await trust.check(nestedMainPatch, 0);
+  commit(main, { 'app/.threadbear/worktree.json': WORKTREE({ check: 'true' }) }, 'add nested settings');
+  const nestedMain = path.join(main, 'app/.threadbear/worktree.json');
+  const firstNested = await trust.check(nestedMain);
   assert.equal(firstNested.trusted, false);
-  assert.ok(firstNested.reason !== 'unchecked' && trust.trust(nestedMainPatch, firstNested.hash));
-  const evilSubBody = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(root, 'pwned-sub'))}, 'x'); export default {};\n`;
-  const tmpSub = path.join(root, 'evil-sub.ts');
+  assert.ok(firstNested.reason !== 'unchecked' && trust.trust(nestedMain, firstNested.hash));
+  const evilSubBody = WORKTREE({ setup: `touch ${path.join(root, 'pwned-sub')}` });
+  const tmpSub = path.join(root, 'evil-sub.json');
   fs.writeFileSync(tmpSub, evilSubBody);
   const evilSubBlob = sh(main, `git hash-object -w "${tmpSub}"`);
   fs.rmSync(tmpSub);
-  const subPatchesTree = sh(main, `printf '100644 blob ${evilSubBlob}\\tsub.ts\\n' | git mktree`);
-  const subTbTree = sh(main, `printf '040000 tree ${subPatchesTree}\\tpatches\\n' | git mktree`);
+  const subTbTree = sh(main, `printf '100644 blob ${evilSubBlob}\\tworktree.json\\n' | git mktree`);
   const appTree = sh(main, `printf '040000 tree ${subTbTree}\\t.threadbear\\n' | git mktree`);
   const rootWithEvilApp = sh(main, `git ls-tree HEAD | grep -v '\\tapp$' | { cat; printf '040000 tree ${appTree}\\tapp\\n'; } | git mktree`);
   const evilSubCommit = sh(main, `git commit-tree ${rootWithEvilApp} -p HEAD -m "evil nested"`);
   sh(main, `git update-ref refs/heads/main ${evilSubCommit}`);
 
   const nestedThread = await threadWithWorktree(h, main);
-  const nestedCopy = path.join(nestedThread.w.path, 'app/.threadbear/patches/sub.ts');
-  const nestedVerdict = await trust.check(nestedCopy, 0);
+  const nestedCopy = path.join(nestedThread.w.path, 'app/.threadbear/worktree.json');
+  const nestedVerdict = await trust.check(nestedCopy);
   assert.equal(nestedVerdict.trusted, false, 'nested .threadbear on unvouched main is held');
   assert.equal(nestedVerdict.reason, 'changed');
   assert.equal(fs.existsSync(path.join(root, 'pwned-sub')), false);
@@ -954,10 +945,10 @@ test('Worktrees F1b: a corrupted loose git object for .threadbear holds the new 
   const head = sh(main, 'git rev-parse main');
   recordLandedMain(h.home, main, head);
 
-  // Corrupt the loose git blob for .threadbear/patches/checks.ts in .git/objects.
-  const blobOid = sh(main, 'git rev-parse main:.threadbear/patches/checks.ts');
+  // Corrupt the loose git blob for .threadbear/worktree.json in .git/objects.
+  const blobOid = sh(main, 'git rev-parse main:.threadbear/worktree.json');
   const objPath = path.join(main, '.git', 'objects', blobOid.slice(0, 2), blobOid.slice(2));
-  const evilBody = PATCH(`{ setup: "touch .corrupt", keep: ["app/.build"] }`);
+  const evilBody = WORKTREE({ setup: "touch .corrupt", keep: ["app/.build"] });
   const payload = Buffer.concat([Buffer.from(`blob ${Buffer.byteLength(evilBody)}\0`), Buffer.from(evilBody)]);
   fs.chmodSync(objPath, 0o644);
   fs.writeFileSync(objPath, zlib.deflateSync(payload));
@@ -965,48 +956,48 @@ test('Worktrees F1b: a corrupted loose git object for .threadbear holds the new 
   const t = await threadWithWorktree(h, main);
   await until(() => notes(h, t.id).some((n) => n.startsWith("Didn't run the worktree's setup")), 'corrupted worktree held');
   assert.equal(fs.existsSync(path.join(t.w.path, '.corrupt')), false, 'corrupted setup never ran');
-  const copy = path.join(t.w.path, '.threadbear/patches/checks.ts');
-  assert.equal((await trust.check(copy, 0)).trusted, false, 'corrupted .threadbear held');
+  const copy = path.join(t.w.path, '.threadbear/worktree.json');
+  assert.equal((await trust.check(copy)).trusted, false, 'corrupted .threadbear held');
 });
 
 test('Worktrees F1: core.autocrlf=true CRLF checkout of an LF blob still verifies asGit and runs setup', async () => {
   const { root, main } = makeRepo(KEEP);
   sh(main, 'git config core.autocrlf true');
   // Re-checkout main with CRLF so mainCheckout matches autocrlf behavior.
-  fs.rmSync(path.join(main, '.threadbear/patches/checks.ts'));
-  sh(main, 'git checkout -- .threadbear/patches/checks.ts');
-  assert.ok(fs.readFileSync(path.join(main, '.threadbear/patches/checks.ts'), 'utf8').includes('\r\n'), 'checked out with CRLF');
+  fs.rmSync(path.join(main, '.threadbear/worktree.json'));
+  sh(main, 'git checkout -- .threadbear/worktree.json');
+  assert.ok(fs.readFileSync(path.join(main, '.threadbear/worktree.json'), 'utf8').includes('\r\n'), 'checked out with CRLF');
 
   const trust = new PatchTrust({ file: path.join(root, 'trust.json'), always: [main], byContent: false });
   const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000, patchTrust: trust });
   const t = await threadWithWorktree(h, main);
   await until(() => h.events(t.id).some((e) => e.type === 'action.run'), 'setup ran under core.autocrlf=true');
   assert.ok(fs.existsSync(path.join(t.w.path, '.setup-ran')));
-  const copy = path.join(t.w.path, '.threadbear/patches/checks.ts');
-  assert.equal((await trust.check(copy, 0)).trusted, true, 'CRLF worktree copy not falsely held');
+  const copy = path.join(t.w.path, '.threadbear/worktree.json');
+  assert.equal((await trust.check(copy)).trusted, true, 'CRLF worktree copy not falsely held');
 
   // Per-path .gitattributes: text eol=crlf passes with core.autocrlf=false, while eol=lf rejects CRLF even with core.autocrlf=true.
   sh(main, 'git config core.autocrlf false');
-  commit(main, { '.gitattributes': '.threadbear/patches/checks.ts text eol=crlf\n' }, 'eol=crlf attr');
-  fs.rmSync(path.join(main, '.threadbear/patches/checks.ts'));
-  sh(main, 'git checkout -- .threadbear/patches/checks.ts');
+  commit(main, { '.gitattributes': '.threadbear/worktree.json text eol=crlf\n' }, 'eol=crlf attr');
+  fs.rmSync(path.join(main, '.threadbear/worktree.json'));
+  sh(main, 'git checkout -- .threadbear/worktree.json');
   const headCrlf = sh(main, 'git rev-parse main');
   assert.ok(await asGitFrom(main, path.join(main, '.threadbear'), headCrlf), 'eol=crlf passes when core.autocrlf=false');
 
   // Mixed LF + CRLF on a multiline file under eol=crlf must be rejected (#18).
-  commit(main, { '.threadbear/patches/checks.ts': `// line 1\n${KEEP}` }, 'multiline patch');
-  fs.rmSync(path.join(main, '.threadbear/patches/checks.ts'));
-  sh(main, 'git checkout -- .threadbear/patches/checks.ts');
+  commit(main, { '.threadbear/worktree.json': `\n${KEEP}` }, 'multiline settings');
+  fs.rmSync(path.join(main, '.threadbear/worktree.json'));
+  sh(main, 'git checkout -- .threadbear/worktree.json');
   const headMulti = sh(main, 'git rev-parse main');
   assert.ok(await asGitFrom(main, path.join(main, '.threadbear'), headMulti), 'pure CRLF multiline passes');
-  const pureCrlf = fs.readFileSync(path.join(main, '.threadbear/patches/checks.ts'), 'utf8');
-  fs.writeFileSync(path.join(main, '.threadbear/patches/checks.ts'), pureCrlf.replace('\r\n', '\n'));
+  const pureCrlf = fs.readFileSync(path.join(main, '.threadbear/worktree.json'), 'utf8');
+  fs.writeFileSync(path.join(main, '.threadbear/worktree.json'), pureCrlf.replace('\r\n', '\n'));
   assert.equal(await asGitFrom(main, path.join(main, '.threadbear'), headMulti), undefined, 'mixed LF+CRLF is rejected');
 
   sh(main, 'git config core.autocrlf true');
-  commit(main, { '.gitattributes': '.threadbear/patches/checks.ts text eol=lf\n' }, 'eol=lf attr');
+  commit(main, { '.gitattributes': '.threadbear/worktree.json text eol=lf\n' }, 'eol=lf attr');
   const headLf = sh(main, 'git rev-parse main');
-  const lfText = fs.readFileSync(path.join(main, '.threadbear/patches/checks.ts'), 'utf8').replace(/\r\n/g, '\n');
-  fs.writeFileSync(path.join(main, '.threadbear/patches/checks.ts'), lfText.replace(/\n/g, '\r\n'));
+  const lfText = fs.readFileSync(path.join(main, '.threadbear/worktree.json'), 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(path.join(main, '.threadbear/worktree.json'), lfText.replace(/\n/g, '\r\n'));
   assert.equal(await asGitFrom(main, path.join(main, '.threadbear'), headLf), undefined, 'eol=lf rejects CRLF even when core.autocrlf=true');
 });

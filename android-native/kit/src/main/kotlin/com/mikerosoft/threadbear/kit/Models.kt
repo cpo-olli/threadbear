@@ -693,6 +693,8 @@ data class PhoneIdentity(val name: String, val expiresAt: Instant?, val apiVersi
 
 /** What the app relies on from the backend (BackendCompatibility). */
 object BackendApi {
+    /** From 193 whose Threadbear it is, with a picture (phone:profile, phone:setProfilePicture). */
+    const val PROFILE = 193
     /** From 188 the Live pages page (phone:livePages, phone:livePage). */
     const val LIVE_PAGES = 188
     const val MESSAGE_PAGES = 2

@@ -1,4 +1,4 @@
-// How long the runner waits for things: draining for an update, patches,
+// How long the runner waits for things: draining for an update, folders,
 // live state and hooks. Split out of runner.ts (24 Nov 2026) so its parts
 // under runner/ can read them without importing runner.ts back
 // (mikecann-lint's no-import-cycle).
@@ -32,19 +32,16 @@ export const DRAIN_CARD_WAIT_MS = 30 * 60_000;
 // saved, a crash or a handover would lose what changed (THREADBEAR-9).
 export const SAVE_RETRY_MS = 5000;
 
-// How long a thread's patches are kept before the folder is read again.
+// How long what a thread's folder gives it is kept before it's read again.
 export const PATCHES_TTL_MS = 15_000;
-// How long a folder listing (and a patch file's time, a .env) read for one
-// thread's patches serves every other thread in the same folders
+// How long a folder listing (and a worktree.json's time, a .env) read for one
+// thread serves every other thread in the same folders
 // (folder-cache.ts). A turn ending forgets them, as it may have added one.
 export const FOLDER_CACHE_MS = 10_000;
-// How often a thread whose patches have live state (when, badge) has it
-// read again by itself, while it's in the inbox: comments Mike leaves in
-// Tandem turn into a "Your turn" chip within this long.
+// How often a thread with a plugin's live panel has it looked at again by
+// itself, while it's in the inbox: comments Mike leaves in Tandem turn into a
+// "Your turn" chip within this long.
 export const LIVE_POLL_MS = 20_000;
-// How long a live state command's output serves every thread in the same
-// folder (runLiveCommand): well inside one poll, so each poll runs it again.
-export const LIVE_SHARE_MS = 10_000;
 
 // How many turns in a row one hook may start with its result.
 export const HOOK_TELL_LIMIT = 2;

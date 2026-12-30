@@ -9,8 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { makeHarness } from '../helpers/fakes.ts';
+import { tmpDir } from '../helpers/tmp.ts';
 import { patiently } from '../helpers/patience.ts';
 import { readToken } from '../../src/config.ts';
+import { PLUGIN_SCHEMA_V1 } from '../../src/agent-plugins.ts';
+import { engineProblem } from '../../src/plugin-engine.ts';
+import { PLUGIN_NAMESPACE } from '../../src/plugin-ui.ts';
+import { groupAlive } from '../../src/proc.ts';
 import { RunnerClient } from '../../src/client.ts';
 import { RpcServer } from '../../src/rpc.ts';
 import { writeDrainInfo } from '../../src/handover.ts';
@@ -148,4 +153,32 @@ test("a thread whose record can't be read as the real runner starts is said to b
   fs.renameSync(`${file}.was`, file);
   await reached('taken in', () => logged().includes('adopted a thread'));
   assert.deepEqual(await listed(client), [bad, fine].sort());
+});
+
+// Not a handover, but main.ts's own wiring again: the switch is the plugin's, and what it stops is its section's.
+test('turning a plugin off stops a command a section of its is running', { timeout: 240_000, skip: process.platform === 'win32' || engineProblem() }, async (t) => {
+  const { home } = makeHarness();
+  const root = fs.realpathSync(tmpDir('switched-off'));
+  const [slow, pidFile, dir] = ['slow', 'pid', 'plugin'].map((f) => path.join(root, f)) as [string, string, string];
+  // Well over what's waited for below, and under the 20 seconds a command may take.
+  fs.writeFileSync(slow, `#!/bin/sh\necho $$ > '${pidFile}'\nsleep 60\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, PLUGIN_NAMESPACE), { recursive: true });
+  const ours = (f: string) => `${PLUGIN_NAMESPACE}/${f}`;
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ $schema: PLUGIN_SCHEMA_V1, name: 'stats', version: '1.0.0', extensions: { [PLUGIN_NAMESPACE]: { api: 1, ui: ours('ui.json') } } }));
+  fs.writeFileSync(path.join(dir, ours('ui.json')), JSON.stringify({ contributions: [{ id: 'reviews', kind: 'section', title: 'Reviews', run: { waiting: [slow] }, read: { script: ours('read.js') }, needs: ['threadSection'] }] }));
+  fs.writeFileSync(path.join(dir, ours('read.js')), 'export async function read({ run }) { await run("waiting"); return { items: [] }; }');
+  const { reached, listening } = startRunner(t, home);
+  const client = await (await listening())();
+  await client.call('plugins.add', { dir });
+  const [plugin] = (await client.call<{ plugins: { id: string; digest: string; reach: { key: string }[] }[] }>('plugins.reload', {})).plugins;
+  await client.call('plugins.trust', { id: plugin!.id, digest: plugin!.digest, reach: plugin!.reach.map((r) => r.key) });
+  const read = assert.rejects(client.call('plugins.readSection', { key: 'plugin.stats.reviews' }), /isn't on/);
+  await reached('ran the command', () => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').endsWith('\n'));
+  const pid = Number.parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
+  assert.ok(groupAlive(pid));
+  const at = performance.now();
+  await client.call('plugins.setEnabled', { id: plugin!.id, enabled: false });
+  await read;
+  await reached('stopped the command', () => !groupAlive(pid));
+  assert.ok(performance.now() - at < 10_000, 'by the switch, not by running out of time');
 });

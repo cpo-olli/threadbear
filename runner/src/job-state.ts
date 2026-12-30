@@ -4,7 +4,7 @@ import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
 import type { BackgroundTask } from './adapters/types.ts';
 import type { BackgroundState } from './protocol.ts';
-import { IS_WINDOWS } from './platform.ts';
+import { IS_WINDOWS, pathNamedIn } from './platform.ts';
 import { readLanding, type Landing } from './land-queue.ts';
 import {
   QUIET_MS,
@@ -179,6 +179,19 @@ function judgeJob(memory: Memory, look: Look): BackgroundState | undefined {
   const wroteAt = task.kind === 'agent' ? file.lastOutputAt : newest && !findQueueEnd(newest.text) ? newest.writtenAt : undefined;
   if (wroteAt !== undefined) memory.activeAt = Math.max(memory.activeAt ?? 0, wroteAt);
   const processes = shell?.processes ?? [];
+  // Waiting on Mike is neither work nor a hang, though it began by writing
+  // what it waits for: on 29 Dec 2026 a page left for him to sign in to said
+  // "Working 30m". Counted afresh from when he's done.
+  const waitsUntil = waitDeadline(processes);
+  if (waitsUntil !== undefined && now < waitsUntil) {
+    // The first wait on Mike sets it, as in stuck-jobs.ts.
+    memory.handoffUntil ??= waitsUntil;
+    memory.workSince = now;
+    memory.activeAt = undefined;
+    memory.cpu = undefined;
+    memory.idle = false;
+    return undefined;
+  }
   const elsewhere = processes.some((p) => worksElsewhere(p.command));
   if (elsewhere) {
     memory.elsewhereAt = now;
@@ -194,8 +207,6 @@ function judgeJob(memory: Memory, look: Look): BackgroundState | undefined {
   if (now - since < QUIET_MS) return undefined;
   if (task.kind === 'agent') return say('quiet', since);
   if (!shell || !memory.idle || landingStarted(processes) !== undefined || processes.some((p) => p.piped)) return undefined;
-  // The first wait on Mike sets it, as in stuck-jobs.ts.
-  memory.handoffUntil ??= waitDeadline(processes);
   if (memory.handoffUntil !== undefined && now < memory.handoffUntil) return undefined;
   return say('quiet', since);
 }
@@ -351,10 +362,10 @@ function commonGitDir(cwd: string): string | undefined {
     const git = path.join(dir, '.git');
     try {
       if (fs.statSync(git).isDirectory()) return git;
-      const own = /^gitdir: (.+)$/m.exec(fs.readFileSync(git, 'utf8'))?.[1];
+      const own = /^gitdir: (.+)$/m.exec(fs.readFileSync(git, 'utf8'))?.[1]?.trim();
       if (!own) return undefined;
-      const gitDir = path.resolve(dir, own);
-      return path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
+      const gitDir = pathNamedIn(dir, own);
+      return gitDir && pathNamedIn(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
     } catch {
       if (path.dirname(dir) === dir) return undefined;
     }

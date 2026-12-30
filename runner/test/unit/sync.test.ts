@@ -1,14 +1,16 @@
 // The Convex mirror (src/sync.ts) against a fake deployment: what it
 // writes, when it coalesces, and how it carries on when Convex is away.
+import { CHECK_MS, CHECKS, KEEP_MS } from '../../src/sprites-scope.ts';
 import { matchAnswers, wireAnswers } from '../../src/runner/messages.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import net from 'node:net';
 import { patientConnects } from '../../src/network-cause.ts';
 import { FakeAccounts, FakeAdapter, makeHarness, tick, tmpDir, withCodex } from '../helpers/fakes.ts';
-import { ConvexSync, forBackend, APPROVAL_REASON_API_VERSION, RELAY_CARDS_API_VERSION, ASKED_API_VERSION, LINKS_API_VERSION, PROJECTS_DIFF_API_VERSION, STARS_API_VERSION, NETWORK_WAIT_API_VERSION, OPTION_NOTES_API_VERSION, NEXT_PICK_API_VERSION, MOBILE_PICKER_API_VERSION, BACKEND_API_VERSION, MAC_RUNNER_STATS_API_VERSION, TURNS_API_VERSION, ICONS_API_VERSION, RUNNER_ICON_API_VERSION, SCHEDULES_API_VERSION, SHARE_API_VERSION, SHARE_PICTURES_API_VERSION, WOKE_API_VERSION, STARTED_BY_API_VERSION, SECTIONS_API_VERSION, MODELS_API_VERSION, REPLY_IMAGES_API_VERSION, REPLY_IMAGES_LOOKBACK_MS, REPLY_IMAGES_SCANS_PER_FLUSH, toAccountDoc, PRESENCE_MS, SYNC_COALESCE_MS, HEARTBEAT_MS, ARRIVING_RETRY_MS, SHARED_USAGE_POLL_MS, SYNC_BATCH, ensureRunnerId, toThreadDoc, ruleAskSent, ASK_RULE_API_VERSION, convexPoster, convexUploader, indexPartTimeoutMs, pictureName, type ThreadDoc } from '../../src/sync.ts';
+import { ConvexSync, forBackend, APPROVAL_REASON_API_VERSION, RELAY_CARDS_API_VERSION, ASKED_API_VERSION, LINKS_API_VERSION, PROJECTS_DIFF_API_VERSION, STARS_API_VERSION, NETWORK_WAIT_API_VERSION, OPTION_NOTES_API_VERSION, NEXT_PICK_API_VERSION, MOBILE_PICKER_API_VERSION, BACKEND_API_VERSION, MAC_RUNNER_STATS_API_VERSION, TURNS_API_VERSION, ICONS_API_VERSION, RUNNER_ICON_API_VERSION, SCHEDULES_API_VERSION, SHARE_API_VERSION, SHARE_PICTURES_API_VERSION, WOKE_API_VERSION, STARTED_BY_API_VERSION, SECTIONS_API_VERSION, MODELS_API_VERSION, REPLY_IMAGES_API_VERSION, REPLY_IMAGES_LOOKBACK_MS, REPLY_IMAGES_SCANS_PER_FLUSH, toAccountDoc, PRESENCE_MS, SYNC_COALESCE_MS, HEARTBEAT_MS, ARRIVING_RETRY_MS, SHARED_USAGE_POLL_MS, SYNC_BATCH, TIDY_API_VERSION, ensureRunnerId, toThreadDoc, ruleAskSent, ASK_RULE_API_VERSION, convexPoster, convexUploader, indexPartTimeoutMs, pictureName, type ThreadDoc } from '../../src/sync.ts';
 import { CloudArrivals } from '../../src/cloud-arrivals.ts';
 import type { ModelChoice, Project, ThreadSummary } from '../../src/protocol.ts';
 import { phoneCommands } from '../../src/handover.ts';
@@ -606,6 +608,10 @@ test("a search of the archive in Convex may take longer than any other call: it 
   await post('action', 'archive:search', {});
   await post('action', 'archive:putSegment', {});
   assert.deepEqual(limits, [40_000, 15_000]);
+  // And so may keeping a cloud runner's keys, which asks Fly about them first.
+  for (const fn of ['cloudHost:setUpCloud', 'cloudHost:renewCloudKeys']) await post('action', fn, {});
+  assert.deepEqual(limits.slice(2), [KEEP_MS, KEEP_MS]);
+  assert.ok(KEEP_MS > CHECKS * CHECK_MS + 20_000);
 });
 
 // Daybreak, 7 Nov: sync took any http:// URL, and every post carries the
@@ -905,6 +911,8 @@ function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId:
       onNotification: (fn) => h.runner.onNotification(fn),
       list: (i) => h.runner.list(i),
       get: (id) => h.runner.get(id),
+      savedNow: (id) => h.runner.savedNow(id),
+      newsAt: (id) => h.runner.newsAt(id),
       events: (id, o) => h.runner.events(id, o),
       ...(opts.threadIsPrivate ? { threadIsPrivate: opts.threadIsPrivate } : {}),
       listProjects: () => [{ id: 'p1', title: 'Threadbear', folders: ['/w'], goals: 'g', state: 's', notes: 'n', links: [], createdBy: 'mike', createdAt: '2026-10-27T00:00:00.000Z', updatedAt: '2026-10-27T00:00:00.000Z', threadCount: 1 }],
@@ -929,6 +937,7 @@ function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId:
         cloud: {
           prepare: async (p) => (applied.push(`prepare ${JSON.stringify(p)}`), { state: 'working' }),
           gitHub: async (action) => (applied.push(`github ${action}`), { state: 'idle' }),
+          codex: async (ask) => (applied.push(`codex ${JSON.stringify(ask)}`), { state: 'idle' }),
           ...((a) => ({ take: a.take.bind(a), thread: a.thread.bind(a) }))(new CloudArrivals({ file: path.join(h.home, 'refused.json'), has: (id) => h.runner.has(id), had: (id, m) => h.runner.hadFromMac(id, m), now: () => 1 })),
           send: (id, text, images, m) => h.runner.sendFromMac(id, text, images, m),
         },
@@ -984,9 +993,9 @@ function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId:
         applied.push(`keepWaiting ${id} ${wake}`);
         return h.runner.keepWaiting(id, wake);
       },
-      markSeen: (id) => {
+      markSeen: (id, by) => {
         applied.push(`markSeen ${id}`);
-        return h.runner.markSeen(id, h.runner.get(id).lastSeq);
+        return h.runner.markSeen(id, h.runner.get(id).lastSeq, by);
       },
       create: (p) => {
         applied.push(`create ${p.text} ${p.origin}${p.model ? ` ${p.model}` : ''}${p.effort ? ` ${p.effort}` : ''}`);
@@ -1540,10 +1549,12 @@ test('commands: a create under an id the main Mac chose makes one thread however
   cloud.push([create('a4', { from: undefined }, { id: '3b241101-e2bb-4255-8caf-4136c566a963' }), create('a5', {}, { id: '3b241101-e2bb-4255-8caf-4136c566a964', ceiling: 'new' }),
     { commandId: 'c1', kind: 'call', args: { method: 'cloud.prepare', params: { logins: [] }, from: 'mac' }, createdAt: 2 },
     { commandId: 'c2', kind: 'call', args: { method: 'github.signIn', params: { action: 'start' }, from: 'mac' }, createdAt: 3 },
-    { commandId: 'c3', kind: 'call', args: { method: 'github.signIn', params: { action: 'start' } }, createdAt: 4 }]);
+    { commandId: 'c3', kind: 'call', args: { method: 'github.signIn', params: { action: 'start' } }, createdAt: 4 },
+    { commandId: 'c4', kind: 'call', args: { method: 'codex.signIn', params: { action: 'start', replaces: id, attempt: 'x' }, from: 'mac' }, createdAt: 5 },
+    { commandId: 'c5', kind: 'call', args: { method: 'codex.signIn', params: { action: 'check' } }, createdAt: 6 }]);
   await tick(10);
   assert.equal(cloud.h.runner.list().length, 1, "a phone can't choose an id, and nothing it can't read is run");
-  assert.deepEqual(cloud.applied.filter((a) => /^(prepare|github)/.test(a)), ['prepare {"logins":[]}', 'github start']);
+  assert.deepEqual(cloud.applied.filter((a) => /^(prepare|github|codex)/.test(a)), ['prepare {"logins":[]}', 'github start', `codex {"action":"start","replaces":"${id}"}`]);
 
   const plain = setupFull();
   plain.sync.start();
@@ -3413,7 +3424,7 @@ test('a row carries who started it, once the backend takes it', async () => {
 });
 
 // Reply pictures: for any thread, shared or not, once the backend takes them.
-function setupReplyImages(opts: { backend?: number; uploadFails?: () => Error | undefined; pastedPictures?: boolean; home?: string } = {}) {
+function setupReplyImages(opts: { backend?: number; uploadFails?: () => Error | undefined; pastedPictures?: boolean; home?: string; notice?: (level: string, message: string) => void } = {}) {
   const h = makeHarness();
   const dir = tmpDir();
   const png = path.join(dir, 'guide.png');
@@ -3437,6 +3448,7 @@ function setupReplyImages(opts: { backend?: number; uploadFails?: () => Error | 
       clock: h.clock,
       log: nullLogger,
       ...(opts.home ? { home: opts.home } : {}),
+      ...(opts.notice ? { notice: opts.notice } : {}),
       post: async (kind, fn, args) => {
         calls.push({ kind, fn, args });
         if (fn === 'sync:heartbeat') return { apiVersion: opts.backend ?? REPLY_IMAGES_API_VERSION };
@@ -3932,6 +3944,105 @@ test('a picture over the upload allowance waits and goes once the window has pas
   await sync.stop();
 });
 
+test("a picture waiting as this computer's storage in Convex is full says so once, until it goes", async () => {
+  const { convexUploader, retryLater } = await import('../../src/sync.ts');
+  const MB = 1024 * 1024;
+  const refusal = (body: string) => convexUploader((async () => new Response(body, { status: 429 })) as unknown as typeof fetch)('https://x', new Uint8Array(1), 'image/png').then(() => undefined, (e: unknown) => e as Error);
+  const full = await refusal(JSON.stringify({ error: 'full', full: { held: 149 * MB, limit: 150 * MB } }));
+  const hour = await refusal('{"error":"later"}');
+  assert.equal(retryLater(full), true, 'kept, as before');
+  // A backend that says something else there is only taken as "later".
+  for (const odd of ['{"full":true}', '{"full":{"held":"1","limit":2}}', '{"full":null}', 'null', 'nope']) assert.deepEqual((await refusal(odd) as unknown as { data: object }).data, (hour as unknown as { data: object }).data, odd);
+  let refused = full;
+  const notices: string[] = [];
+  const { h, fresh, added, png, thread, settle } = setupReplyImages({ uploadFails: () => refused, notice: (_l, m) => void notices.push(m) });
+  const { t } = thread(`Here: ![Back](${png})`);
+  await tick();
+  const sync = fresh();
+  sync.start();
+  await settle(sync);
+  assert.deepEqual(sync.status().storageFull, { held: 149 * MB, limit: 150 * MB });
+  assert.notEqual(sync.status().state, 'error', 'the rest goes on');
+  // Till then it isn't flushed over and over, its file read each time.
+  const flushes = () => (sync as unknown as { flushRuns: number }).flushRuns;
+  const before = flushes();
+  for (let i = 0; i < 30; i++) {
+    h.clock.advance(2_000);
+    await tick(5);
+  }
+  assert.ok(flushes() - before <= 2, `${flushes() - before} flushes in a minute with nothing to do`);
+  for (let i = 0; i < 3; i++) {
+    h.clock.advance(11 * 60_000);
+    await settle(sync);
+  }
+  assert.equal(notices.length, 1, 'once, not at each try');
+  assert.match(notices[0]!, /the 150 MB it may keep in your Convex is full.*tb runner pictures 500M on your main Mac/);
+  // The hour's allowance in the way too: it still hasn't had room.
+  refused = hour;
+  h.clock.advance(11 * 60_000);
+  await settle(sync);
+  assert.deepEqual(added(), []);
+  assert.ok(sync.status().storageFull);
+  refused = undefined;
+  h.clock.advance(11 * 60_000);
+  await settle(sync);
+  assert.deepEqual(added().map((a) => a.threadId), [t.id]);
+  assert.equal(sync.status().storageFull, undefined);
+  assert.equal(notices.length, 1);
+  await sync.stop();
+});
+
+test("this computer's storage being full is over once no picture waits, its thread deleted", async () => {
+  const full = Object.assign(new Error('full'), { data: { kind: 'retryLater', full: { held: 600 * 1024 * 1024, limit: 150 * 1024 * 1024 } } });
+  const notices: string[] = [];
+  const { h, fresh, png, thread, settle } = setupReplyImages({ uploadFails: () => full, notice: (_l, m) => void notices.push(m) });
+  const { t } = thread(`Here: ![Back](${png})`);
+  await tick();
+  const sync = fresh();
+  sync.start();
+  await settle(sync);
+  assert.match(notices[0]!, /tb runner pictures 1G/, 'over what it keeps, not only the limit');
+  h.runner.delete(t.id);
+  await settle(sync);
+  assert.ok(sync.status().storageFull, 'the pause goes on');
+  // Nothing else is waiting to go up, so only the pause's own timer can say so.
+  h.clock.advance(11 * 60_000);
+  assert.equal(sync.status().storageFull, undefined);
+  await sync.stop();
+});
+
+test('the main Mac says which other computers have no room for pictures, once each', async () => {
+  const MB = 1024 * 1024;
+  const notices: { level: string; message: string }[] = [];
+  let full: unknown = [{ runnerId: 'm', name: 'mac-mini\u001b[2J', held: 1024 * MB, limit: 1024 * MB }, { runnerId: 'n', name: 5, held: 1, limit: 1 }, { runnerId: 'c', name: 'cloud', held: 'x', limit: 1 }];
+  const { h, sync } = setup({ answer: (fn) => (fn === 'sync:heartbeat' ? { apiVersion: BACKEND_API_VERSION, storageFull: full } : null), extra: { notice: (level, message) => void notices.push({ level, message }) } });
+  const minute = async () => {
+    h.clock.advance(60_000);
+    await tick(10);
+  };
+  sync.start();
+  await tick(10);
+  await minute();
+  await minute();
+  assert.deepEqual(sync.status().othersFull, [{ runnerId: 'm', name: 'mac-mini [2J', held: 1024 * MB, limit: 1024 * MB }]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!.message, /New pictures from mac-mini.*the 1 GB it may keep.*tb runner pictures 2G here/);
+  // Renamed: the same computer.
+  full = [{ runnerId: 'm', name: 'studio', held: 1024 * MB, limit: 1024 * MB }];
+  await minute();
+  assert.equal(sync.status().othersFull?.[0]?.name, 'studio');
+  assert.equal(notices.length, 1);
+  // Gone and back the same day: in tb status, not said again.
+  full = undefined;
+  await minute();
+  assert.equal(sync.status().othersFull, undefined);
+  full = [{ runnerId: 'm', name: 'mac-mini\u001b[2J', held: 1024 * MB, limit: 1024 * MB }];
+  await minute();
+  assert.equal(sync.status().othersFull?.length, 1);
+  assert.equal(notices.length, 1);
+  await sync.stop();
+});
+
 test("messages the backend leaves out aren't counted as sent, so they go again", async () => {
   let refuse = true;
   const f = setup({ answer: () => null });
@@ -4323,8 +4434,7 @@ test("a call's answer is still JSON after scrubbing, whatever a file is called",
 // status, the app's notice, one error in the log), and once tb runner add
 // has put a new key in secrets/convex-key it restarts onto it by itself.
 test('a key the backend turns down is said once, plainly, and a new key on disk restarts the runner onto it', async () => {
-  const rejected = () => Object.assign(new Error('[Request ID: x] Server Error\nUncaught ConvexError: {"kind":"auth","message":"bad runner key"}'), { data: { kind: 'auth', message: 'bad runner key' } });
-  let bad = true;
+  const rejected = () => Object.assign(new Error('[Request ID: x] Server Error\nUncaught ConvexError: {"kind":"auth","message":"bad runner key"}'), { data: { kind: 'auth', message: 'bad runner key' } });  let bad = false;
   let onDisk = 'k';
   const notices: { level: string; message: string }[] = [];
   const restarts: string[] = [];
@@ -4334,9 +4444,10 @@ test('a key the backend turns down is said once, plainly, and a new key on disk 
     fail: () => (bad ? rejected() : undefined),
     answer: (fn) => (fn === 'sync:heartbeat' ? { apiVersion: BACKEND_API_VERSION } : null),
     extra: { log, notice: (level, message) => void notices.push({ level, message }), restart: (reason) => void restarts.push(reason), readKey: () => onDisk },
-  });
-  sync.start();
+  });  sync.start();
   await tick();
+  assert.equal(typeof sync.archiveText(), 'object');
+  bad = true;
   h.clock.advance(HEARTBEAT_MS);
   await tick();
   h.clock.advance(HEARTBEAT_MS);
@@ -4344,6 +4455,7 @@ test('a key the backend turns down is said once, plainly, and a new key on disk 
   const s = sync.status();
   assert.equal(s.state, 'error');
   assert.equal(s.keyRejected, true);
+  assert.equal(sync.archiveText(), undefined, "nothing more is asked of Convex for the archive with it");
   assert.match(s.lastError ?? '', /turned down this runner's key/);
   assert.match(s.lastError ?? '', /tb runner add/);
   assert.equal(notices.length, 1, 'said once, not every minute');
@@ -4360,9 +4472,27 @@ test('a key the backend turns down is said once, plainly, and a new key on disk 
   // The key working again clears it.
   bad = false;
   h.clock.advance(HEARTBEAT_MS);
-  await tick();
-  assert.equal(sync.status().keyRejected, undefined);
+  await tick();  assert.equal(sync.status().keyRejected, undefined);
+  assert.equal(typeof sync.archiveText(), 'object');
   await sync.stop();
+});
+
+test("on a key of its own the archive is told which key, never the key, and why Convex would take nothing: its user's to start, Convex too old, or about to", async () => {
+  for (const [key, byUser, apiVersion, want] of [
+    ['tbr_one', false, BACKEND_API_VERSION, 'notChosen'],
+    ['tbr_one', false, 194, 'notChosen'],
+    ['tbr_one', true, 194, 'tooOld'],
+    ['tbr_two', true, 195, 'soon'],
+    ['k', true, 195, undefined],
+  ] as const) {
+    const { sync } = setup({ answer: (fn) => (fn === 'sync:heartbeat' ? { apiVersion } : null), extra: { key, threadSearch: { here: () => 'shared', byUser: () => byUser } } });
+    sync.start();
+    await tick();
+    const b = sync.archiveText();
+    assert.ok(b && b !== 'tooOld');
+    assert.deepEqual([b.untaken, b.keyId], [want, key === 'k' ? undefined : crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)]);
+    await sync.stop();
+  }
 });
 
 // Moving a runner onto its own key while the main key still works (as
@@ -5913,11 +6043,13 @@ test('cloud idle waits for a take and its receipt, rechecks pending work and fen
   const take = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   let pending = true;
+  let changing = true;
+  let waiting: unknown[] = [];
   const { h, sync, calls, push, applied } = setupFull({
     cloudMachineId: 'fly-1',
     answer: fn => {
-      if (fn === 'sync:heartbeat') return { apiVersion: BACKEND_API_VERSION, cloudIdle: { machineId: 'fly-1', seconds: 15 } };
-      if (fn === 'sync:pendingCommands') return pending ? [{}] : [];
+      if (fn === 'sync:heartbeat') return { apiVersion: BACKEND_API_VERSION, cloudIdle: { machineId: 'fly-1', seconds: 15, ...(changing ? { changing } : {}) } };
+      if (fn === 'sync:pendingCommands') return calls.some(c => c.fn === 'sync:finishCommand') ? (pending ? [{}] : []) : waiting;
       return undefined;
     },
     hold: fn => fn === 'sync:takeCommand' ? take.promise : fn === 'sync:finishCommand' ? finish.promise : undefined,
@@ -5926,9 +6058,16 @@ test('cloud idle waits for a take and its receipt, rechecks pending work and fen
   await tick(5);
   const create = { commandId: 'one', kind: 'create', args: { text: 'one', cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }, createdAt: 1 };
   assert.equal(sync.cloudQuiet()?.delay, 15_000);
-  push([create]);
+  // Changing release, it's given an empty list, whatever is waiting.
+  push([]);
   await tick(5);
-  assert.equal(sync.cloudQuiet(), null);
+  assert.equal(sync.caughtUp(), false, "it hasn't been told what's waiting yet");
+  assert.equal(calls.filter(c => c.fn === 'sync:pendingCommands').length, 0);
+  changing = false;
+  waiting = [create];
+  h.clock.advance(HEARTBEAT_MS);
+  await tick(8);
+  assert.deepEqual([sync.cloudQuiet(), sync.caughtUp()], [null, false]);
   assert.equal(applied.length, 0);
   take.resolve();
   await tick(8);
@@ -5937,6 +6076,7 @@ test('cloud idle waits for a take and its receipt, rechecks pending work and fen
   finish.resolve();
   await tick(8);
   assert.equal(sync.cloudQuiet()?.generation, 1);
+  assert.equal(sync.caughtUp(), true);
   assert.equal(await sync.prepareCloudSleep(), false);
   pending = false;
   assert.equal(await sync.prepareCloudSleep(), true);
@@ -5945,6 +6085,170 @@ test('cloud idle waits for a take and its receipt, rechecks pending work and fen
   await closing;
   assert.equal(sync.cloudQuiet(), null);
   assert.equal(calls.filter(c => c.fn === 'sync:takeCommand').length, 1);
+});
+
+// The backend shows an update over Cloud's rows until Cloud says they have it
+// (docs/cloud-runner.md, "Tidying while it's asleep").
+test("on Cloud, both of a thread's rows as an update left it go up before it's said to be done, whatever was on its way", async () => {
+  let api = BACKEND_API_VERSION;
+  let offline = false;
+  let hold: { fn: string; gate: PromiseWithResolvers<void> } | undefined;
+  const { h, sync, calls, push, landed } = setupFull({
+    cloudMachineId: 'fly-1',
+    answer: (fn) => {
+      if (fn === 'sync:heartbeat') return { apiVersion: api, cloudIdle: { machineId: 'fly-1', seconds: 15 } };
+      if (fn === 'sync:pendingCommands') return [];
+      if (fn === 'sync:upsertThreads' && offline) throw new Error('offline');
+      return undefined;
+    },
+    hold: (fn) => {
+      if (hold?.fn !== fn) return undefined;
+      const { gate } = hold;
+      hold = undefined;
+      return gate.promise;
+    },
+  });
+  sync.start();
+  await tick(5);
+  const t = h.runner.create({ text: 'one', cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  const s = session(h, t.id);
+  s.init();
+  s.text('i1', 'Done');
+  s.result('completed');
+  h.clock.advance(SYNC_COALESCE_MS);
+  await tick(8);
+  let n = 0;
+  const ask = async (args: Record<string, unknown>) => {
+    landed.length = 0;
+    push([{ commandId: `u${++n}`, kind: 'update', threadId: t.id, args, createdAt: h.clock.now() + n }]);
+    await tick(12);
+  };
+  // What had gone up by the time it was said to be done.
+  const said = (commandId = `u${n}`) => {
+    const at = landed.findIndex((c) => c.fn === 'sync:finishCommand' && c.args.commandId === commandId);
+    const rows = (fn: string, key: string) => landed.slice(0, at).filter((c) => c.fn === fn).flatMap((c) => c.args[key] as Record<string, unknown>[]).filter((r) => r.threadId === t.id).at(-1);
+    return at < 0 ? undefined : { finish: landed[at]!.args, row: rows('sync:upsertThreads', 'threads'), index: rows('sync:setThreadIndex', 'rows') };
+  };
+
+  await ask({ title: 'Renamed' });
+  assert.deepEqual([said()?.finish.rowsSent, said()?.row?.title, said()?.index?.title], [true, 'Renamed', 'Renamed']);
+  assert.ok(!('rowsOf' in said()!.finish));
+  // One that changes only whether it's unread, which otherwise waits a while.
+  await ask({ markSeen: true });
+  assert.deepEqual([said()?.finish.rowsSent, said()?.row?.unread, said()?.index?.unread], [true, false, false]);
+
+  // An older write of either row still on its way.
+  for (const fn of ['sync:upsertThreads', 'sync:setThreadIndex']) {
+    const gate = Promise.withResolvers<void>();
+    hold = { fn, gate };
+    h.runner.update({ threadId: t.id, title: `Before ${fn}` });
+    h.clock.advance(SYNC_COALESCE_MS);
+    await tick(5);
+    assert.equal(hold, undefined, 'the older write is on its way');
+    await ask({ title: `After ${fn}` });
+    assert.equal(said(), undefined, 'not while it is');
+    gate.resolve();
+    await tick(12);
+    assert.deepEqual([said()?.finish.rowsSent, said()?.row?.title, said()?.index?.title], [true, `After ${fn}`, `After ${fn}`]);
+  }
+
+  // Its row not going up, or its record not on disk, it isn't said to be done
+  // until it has, and what's asked next waits: seconds, twice as long each time.
+  const save = h.runner.store.save.bind(h.runner.store);
+  for (const [why, change] of [['row', { star: true }], ['disk', { star: false }]] as const) {
+    if (why === 'row') offline = true;
+    else h.runner.store.save = () => { throw new Error('disk full'); };
+    await ask(change);
+    push([{ commandId: `after ${why}`, kind: 'update', threadId: t.id, args: { title: `after ${why}` }, createdAt: h.clock.now() + ++n }]);
+    await tick(12);
+    const next = () => calls.some((c) => c.fn === 'sync:takeCommand' && c.args.commandId === `after ${why}`);
+    const first = `u${n - 1}`;
+    for (const ms of [1_900, 100, 3_900]) {
+      h.clock.advance(ms);
+      await tick(12);
+      assert.deepEqual([said(first), next()], [undefined, false], why);
+    }
+    h.runner.store.save = save;
+    offline = false;
+    h.clock.advance(100);
+    await tick(20);
+    assert.deepEqual([said(first)?.finish.rowsSent, Boolean(said(first)?.row?.starredAt), next()], [true, why === 'row', true], why);
+  }
+
+  // Seen when it was asked, not when Cloud got to it.
+  const asked = h.clock.now();
+  h.clock.advance(1000);
+  h.runner.send(t.id, 'and?');
+  session(h, t.id).result('completed');
+  push([{ commandId: 'seen', kind: 'update', threadId: t.id, args: { markSeen: true }, createdAt: asked }]);
+  await tick(12);
+  assert.deepEqual([said('seen')?.finish.rowsSent, said('seen')?.row?.unread], [true, true]);
+  // Nor a note for its user since, whose time its row has for the backend.
+  h.runner.markSeen(t.id, h.runner.get(t.id).lastSeq);
+  h.runner.withhold(h.runner.threads.get(t.id)!, 'why', 'Read it.');
+  const noted = h.runner.newsAt(t.id);
+  h.clock.advance(1000);
+  push([{ commandId: 'seen before the note', kind: 'update', threadId: t.id, args: { markSeen: true }, createdAt: h.clock.now() - 1500 }]);
+  await tick(12);
+  assert.ok(noted);
+  assert.deepEqual([said('seen before the note')?.row?.needsYou, said('seen before the note')?.row?.newsAt], [true, noted]);
+  // Archived, its hibernation ran out, then it was brought back: that says nothing.
+  h.runner.markSeen(t.id, h.runner.get(t.id).lastSeq);
+  h.runner.holdSnoozes = true;
+  h.runner.update({ threadId: t.id, snoozedUntil: new Date(h.clock.now() + 1000).toISOString(), archived: true });
+  h.clock.advance(5000);
+  push([{ commandId: 'back', kind: 'update', threadId: t.id, args: { unarchive: true }, createdAt: h.clock.now() }]);
+  await tick(12);
+  h.runner.letSnoozesEnd();
+  const back = h.runner.get(t.id);
+  assert.deepEqual([back.archivedAt, back.snoozedUntil, back.woke, back.needsYou], [undefined, undefined, undefined, false]);
+
+  // An older backend isn't told.
+  api = TIDY_API_VERSION - 1;
+  h.clock.advance(HEARTBEAT_MS);
+  await tick(8);
+  await ask({ title: 'Last' });
+  assert.equal(said()?.finish.ok, true);
+  assert.equal(forBackend({ threadId: t.id, newsAt: noted } as ThreadDoc, api, h.clock.now()).newsAt, undefined);
+  assert.ok(!('rowsSent' in said()!.finish) && !('rowsOf' in said()!.finish));
+  await sync.stop();
+});
+
+test("another computer's runner says nothing of its rows, and Cloud says when one was left out, as too big, and sends it again", async () => {
+  for (const [cloudMachineId, table] of [[undefined, 'none'], ['fly-1', 'sync:upsertThreads'], ['fly-1', 'sync:setThreadIndex'], ['fly-1', 'gone']] as const) {
+    let refuse = false;
+    const { h, sync, calls, push } = setupFull({
+      cloudMachineId,
+      answer: (fn, args) => {
+        if (fn === 'sync:heartbeat') return { apiVersion: BACKEND_API_VERSION };
+        if (fn === table && refuse) return { skipped: ((args.threads ?? args.rows) as { threadId: string }[]).map((x) => x.threadId) };
+        return undefined;
+      },
+    });
+    sync.start();
+    await tick(5);
+    const t = h.runner.create({ text: 'one', cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+    session(h, t.id).init();
+    session(h, t.id).result('completed');
+    h.clock.advance(SYNC_COALESCE_MS);
+    await tick(8);
+    refuse = true;
+    if (table === 'gone') h.runner.onNotification((n) => { if (n.method === 'thread.updated' && n.params.thread.title === 'Renamed') queueMicrotask(() => void h.runner.delete(t.id)); });
+    push([{ commandId: 'u1', kind: 'update', threadId: t.id, args: { title: 'Renamed' }, createdAt: 1 }]);
+    await tick(12);
+    const finish = calls.find((c) => c.fn === 'sync:finishCommand')?.args;
+    assert.equal(finish?.ok, true, table);
+    assert.equal(finish!.rowsSent, cloudMachineId ? false : undefined, table);
+    refuse = false;
+    if (table === 'sync:setThreadIndex') {
+      calls.length = 0;
+      h.runner.update({ threadId: t.id, title: 'Renamed' });
+      h.clock.advance(SYNC_COALESCE_MS * 2);
+      await tick(12);
+      assert.equal((calls.find((c) => c.fn === table)?.args.rows as { title: string }[] | undefined)?.at(-1)?.title, 'Renamed', "it isn't taken to have gone");
+    }
+    await sync.stop();
+  }
 });
 
 test("the user's access change from the main Mac is applied; an agent's, the phone's, Plan first and Full access over an outside hold aren't", async () => {

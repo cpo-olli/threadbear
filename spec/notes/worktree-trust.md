@@ -3,7 +3,9 @@
 Model: `spec/worktree-trust.qnt`. Code read at HEAD 78cbf0b3e (4 Dec 2026),
 including the THREADBEAR-3P commits 954531208, 4125231fc, 7b5a098d5,
 0df183746, cad4d37e5, 98a6d7828 and 78cbf0b3e. Paths are `runner/src/`
-unless they say otherwise.
+unless they say otherwise. Patch files went on 29 Dec 2026, with
+`patch-imports.ts`: where this says a patch is imported, read it as history. A
+repo's setup is in its `.threadbear/worktree.json` now, read from the bytes hashed.
 
 ## 1. What is modelled
 

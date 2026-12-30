@@ -23,8 +23,8 @@ pane as well as the list.
 ## Measuring
 
 - `desktop/core/tests/sidebar_cost.rs`: the sorting and copying on 1,400
-  summaries shaped like Mike's (about 3.5 KB each: patches, panels, actions,
-  hooks). `cargo test --release -p threadbear-core --test sidebar_cost --
+  summaries shaped like Mike's (about 3.5 KB each: setup, panels,
+  actions). `cargo test --release -p threadbear-core --test sidebar_cost --
   --ignored --nocapture`.
 - `features/tools/hover-perf.ts`: real pointer moves and presses on Tinker
   Desk's screen (`pointer-probe.swift`) down the thread list and the Projects

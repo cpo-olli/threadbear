@@ -39,7 +39,7 @@ export function neutraliseCopied(rec: ThreadRecord, work: string): ThreadRecord 
   for (const k of [
     'nativeSessionId', 'sessionUsed', 'sessionCostTotal', 'contextUsage', 'turnId',
     'stoppedMidTurn', 'restartCarryOn', 'stoppedWork', 'stoppedWorkWakes',
-    'waitingForRoom', 'limitHitTurn', 'limitHitKind', 'autoCarryOn', 'waitingForNetwork', 'netCarryOn', 'cloudStart',
+    'waitingForRoom', 'roomUnknownSince', 'limitHitTurn', 'limitHitKind', 'autoCarryOn', 'waitingForNetwork', 'netCarryOn', 'cloudStart',
     'wakeWhen', 'keepWait', 'putBack', 'mailAgain', 'lateChecks', 'wakeNews', 'waitingOn', 'pendingReview', 'reviewHeldForMike', 'hibernatedForApp', 'waitingOnRuns', 'ciRuns', 'labReviewOwed', 'council', 'councilOf', 'councilNext', 'handoff', 'moved', 'moving', 'resumeAt',
     'worktree', 'worktreePending', 'schedule', 'share', 'sharePicturesOff', 'panelRequest', 'snoozedUntilRestart', 'untilRelease',
   ]) delete r[k];
@@ -59,7 +59,7 @@ function isUnder(p: string, dir: string): boolean {
 
 // What a copy brings: the threads (records, events, pictures) and the
 // projects they're in. Nothing else in the data dir: runner.json (accounts,
-// relay), secrets, schedules, backend keys, sync state, patch trust, the
+// relay), secrets, schedules, backend keys, sync state, Threadbear, the
 // restart file and releases all act on the real world.
 const COPIED = ['threads', 'projects.json', 'project-notes', 'project-icons'];
 

@@ -13,12 +13,18 @@
 # blame: this list caught 24, and the nearest 12 tests by import would have
 # added 3, for about ten times the test time. Adding fork-view, forking-doc,
 # mock-kit, needs-property and slot, all quick, makes it 33.
+#
+# Checked on 29 Dec: the 16 commits turned away since 22 Dec were all broken
+# (each fails its test again, and the main it was on passes). experiment-docs
+# had failed two landings by then and takes a second. The other files that
+# failed one since 24 Dec take 3 seconds or more.
 test/unit/cli-session.test.ts
 test/unit/command-lifecycle-backend.test.ts
 test/unit/context-budget.test.ts
 test/unit/contracts.test.ts
 test/unit/desktop-ci-paths.test.ts
 test/unit/draw-parity.test.ts
+test/unit/experiment-docs.test.ts
 test/unit/find-node.test.ts
 test/unit/fork-view.test.ts
 test/unit/forking-doc.test.ts

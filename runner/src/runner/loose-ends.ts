@@ -47,10 +47,14 @@ export const looseEndsPart = {
     const made = (hl?.items ?? []).filter((h) => h.kind === 'commit' && h.sha);
     const commits = made.filter((h) => !h.pushed).map((h) => h.sha!);
     const pushed = made.filter((h) => h.pushed).map((h) => h.sha!);
-    // A pushed branch's PR, asked as the thread's project's GitHub login.
-    const login = this.githubLoginOf(rec);
-    const prs = login ? githubPrAs(login, await this.ghEnvForThread(rec)) : undefined;
-    ends.push(...(await editedLooseEnds(hl?.edited ?? [], commits, own?.path, { pushed, dirs: [rec.cwd], ...(prs ? { prs } : {}) })));
+    // In a Sprite, asked of it: its paths are nothing here.
+    if (this.sprites?.holds(rec.cwd)) ends.push(...(await this.sprites.looseEnds(rec.cwd).catch(() => [])));
+    else {
+      // A pushed branch's PR, asked as the thread's project's GitHub login.
+      const login = this.githubLoginOf(rec);
+      const prs = login ? githubPrAs(login, await this.ghEnvForThread(rec)) : undefined;
+      ends.push(...(await editedLooseEnds(hl?.edited ?? [], commits, own?.path, { pushed, dirs: [rec.cwd], ...(prs ? { prs } : {}) })));
+    }
     ends.push(...runningLooseEnds(this.background(st)));
     ends.push(...this.childEnds(st));
     ends.push(...scheduleLooseEnds(rec.id, this.schedulesFor?.(rec.id) ?? []));

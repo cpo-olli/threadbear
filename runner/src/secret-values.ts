@@ -31,7 +31,7 @@ const MAX_CHILD_FOLDERS = 100;
 // the mask while the mirror carried on (Codex's review, 6 Nov 2026). Each
 // file is at most MAX_FILE_BYTES, parses in time linear in its length and
 // is read with an await between, so many of them take longer to read but
-// never hold the event loop for more than one file's parse.
+// never hold the event loop for more than a few files' parses.
 const SKIP_FOLDERS = new Set(['node_modules', 'dist', 'build', 'vendor', 'Pods', 'DerivedData']);
 
 // How much of a value has to be there for its cut-off start to be recognised,
@@ -39,6 +39,16 @@ const SKIP_FOLDERS = new Set(['node_modules', 'dist', 'build', 'vendor', 'Pods',
 const MIN_CUT_OFF = 12;
 // How long one folder gets before it's left for the next look.
 const FOLDER_MS = 5000;
+// Counted in this many parts: a part that ends late as the event loop was held
+// up counts as one, so that time is the runner's and not the folder's.
+const FOLDER_PARTS = 10;
+// But never more than this many times as long in all, held up or not, past the
+// second part (the loop has gone round since the first, so an answer that was in is seen).
+const FOLDER_MOST = 3;
+// Folders looked through at a time, and folders in each. One read at a time
+// takes a turn of the event loop each: some 3,500 for Mike's 300 folders, over
+// a minute at a start that kept it busy (THREADBEAR-4D).
+const AT_ONCE = 8;
 // A folder looked at only once (its threads archived) that didn't answer is
 // looked at again after this: until it has, its threads are in no index segment.
 const ONCE_AGAIN_MS = 60 * 60_000;
@@ -50,6 +60,16 @@ const ENV_EXAMPLE = /\.(example|sample|template|dist|defaults?)$/i;
 // Names that hold an address, a place or a label. Worth saying what they are,
 // as masking `CONVEX_URL` would blank a deployment's address out of every row.
 const PLAIN_NAME = /(?:^|_)(?:URL|URI|HOST|HOSTNAME|DOMAIN|ENDPOINT|DEPLOYMENT|REGION|PATH|DIR|FILE|PORT|MODE|ENV|VERSION|NAME|TEAM|PROJECT|ORG|BUCKET|ID|EMAIL|USER|USERNAME|SITE)$/i;
+
+// Each of them done, up to `most` at a time, begun in order.
+async function eachOf<T>(items: readonly T[], most: number, fn: (item: T) => Promise<unknown>): Promise<void> {
+  const left = items.values();
+  await Promise.all(
+    Array.from({ length: Math.min(most, items.length) }, async () => {
+      for (const item of left) await fn(item);
+    }),
+  );
+}
 
 function entropy(s: string): number {
   const counts = new Map<string, number>();
@@ -223,9 +243,8 @@ export class KnownValues {
   // Asked for during a look that may be past what changed (answerSoon): another follows it.
   private lookAgain = false;
   private lastRefresh = -Infinity;
-  // What the look in progress has found, and which root it's looking through.
+  // What the look in progress has found.
   private seen = new Set<string>();
-  private owner = '';
   private unreadFolders = new Set<string>();
   // Folders marked to be looked at (new, or lookSoon) whose look hasn't
   // answered yet: what's known of them isn't in.
@@ -423,31 +442,23 @@ export class KnownValues {
     // One it can't read isn't counted as looked through: what's known from it stays.
     let secretsRead = true;
     if (this.secretsDir) {
-      this.owner = this.secretsDir;
-      if (await this.lookInSecrets(this.secretsDir, 0)) lookedIn.add(this.owner);
+      if (await this.lookInSecrets(this.secretsDir, this.secretsDir, 0)) lookedIn.add(this.secretsDir);
       else secretsRead = false;
     }
     // Only a folder of this account's own (not a link to elsewhere), and only
     // its answer files: it sits beside the data folder, not in it.
     if (this.answersDir && ownFolder(this.answersDir, false)) {
-      this.owner = this.answersDir;
-      if (await this.lookInSecrets(this.answersDir, 3, true)) lookedIn.add(this.owner);
+      if (await this.lookInSecrets(this.answersDir, this.answersDir, 3, true)) lookedIn.add(this.answersDir);
       else secretsRead = false;
     }
     this.secretsRead = secretsRead;
     this.secretsLooked = true;
     this.tellWaiting();
     const due = [...this.folders.entries()].filter(([d, at]) => at === -Infinity || started - at >= (this.onceOnly.has(d) ? (this.unreadFolders.has(d) ? ONCE_AGAIN_MS : Infinity) : REFRESH_MS)).map(([d]) => d);
-    for (const dir of due) {
+    await eachOf(due, AT_ONCE, async (dir) => {
       // Set first: one marked due again during its look gets looked at again.
       this.folders.set(dir, started);
-      this.owner = dir;
-      let timer: NodeJS.Timeout | undefined;
-      const not = await Promise.race([
-        this.lookInFolder(dir),
-        new Promise<'unread'>((r) => (timer = setTimeout(() => r('unread'), this.folderMs))),
-      ]);
-      clearTimeout(timer);
+      const not = await this.inTime(this.lookInFolder(dir));
       // This look's answer is in (unread below when there was none), unless
       // it was marked due again meanwhile: the next look's answers that.
       if (this.folders.get(dir) !== -Infinity) this.unanswered.delete(dir);
@@ -458,7 +469,7 @@ export class KnownValues {
       if (not === 'unread') this.unreadFolders.add(dir);
       else this.unreadFolders.delete(dir);
       this.tellWaiting();
-    }
+    });
     // A file that's gone takes its values with it. An answer to ask_secret
     // doesn't, as those are kept in `sticky`.
     for (const [file, source] of this.sources) {
@@ -469,8 +480,30 @@ export class KnownValues {
     }
   }
 
+  // A folder's look, or 'unread' once it's had folderMs (FOLDER_PARTS, FOLDER_MOST).
+  private async inTime<T>(look: Promise<T>): Promise<T | 'unread'> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'unread'>((r) => {
+      const most = performance.now() + this.folderMs * FOLDER_MOST;
+      let parts = 0;
+      const next = () => {
+        timer = setTimeout(() => {
+          parts++;
+          if (parts >= FOLDER_PARTS || (parts > 1 && performance.now() >= most)) r('unread');
+          else next();
+        }, this.folderMs / FOLDER_PARTS);
+      };
+      next();
+    });
+    try {
+      return await Promise.race([look, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // False if it, or a folder in it, is there but can't be read.
-  private async lookInSecrets(dir: string, depth: number, answers = false): Promise<boolean> {
+  private async lookInSecrets(root: string, dir: string, depth: number, answers = false): Promise<boolean> {
     let entries;
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -484,11 +517,11 @@ export class KnownValues {
     for (const e of entries) {
       const file = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (depth < 3 && !(await this.lookInSecrets(file, depth + 1))) read = false;
+        if (depth < 3 && !(await this.lookInSecrets(root, file, depth + 1))) read = false;
       } else if (e.isFile() && (!answers || /^[0-9a-f]{32}$/.test(e.name)) && !e.name.endsWith('.host') && !e.name.endsWith('.askpass') && !e.name.endsWith('.pub')) {
         // Answers to ask_secret outlive their file.
         const sticky = answers || path.basename(dir) === 'asked';
-        await this.readSource(file, (text) => valuesOfSecretFile(file, text), sticky);
+        await this.readSource(root, file, (text) => valuesOfSecretFile(file, text), sticky);
       }
     }
     return read;
@@ -514,20 +547,15 @@ export class KnownValues {
         names.add(e.name);
         if ((e.isFile() || e.isSymbolicLink()) && ENV_FILE.test(e.name) && !ENV_EXAMPLE.test(e.name)) {
           const file = path.join(d, e.name);
-          await this.readSource(file, (text) => parseEnvFile(text).flatMap((v) => valuesOfVariable(v.name, v.value)), false);
+          await this.readSource(dir, file, (text) => parseEnvFile(text).flatMap((v) => valuesOfVariable(v.name, v.value)), false);
         }
       }
       return { entries, names };
     };
     const here = await lookFor(dir);
     if (here) {
-      let children = 0;
-      for (const e of here.entries) {
-        if (children >= MAX_CHILD_FOLDERS) break;
-        if (!e.isDirectory() || e.name.startsWith('.') || SKIP_FOLDERS.has(e.name)) continue;
-        children++;
-        await lookFor(path.join(dir, e.name));
-      }
+      const children = here.entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !SKIP_FOLDERS.has(e.name));
+      await eachOf(children.slice(0, MAX_CHILD_FOLDERS), AT_ONCE, (e) => lookFor(path.join(dir, e.name)));
     }
     let d = dir;
     for (let up = 0; up < 4; up++) {
@@ -541,19 +569,27 @@ export class KnownValues {
     return not;
   }
 
-  private async readSource(file: string, values: (text: string) => string[], sticky: boolean): Promise<void> {
+  // Two folders that lead to one file each read it, maybe at once, and a read
+  // whose folder was given up on can end long after: one that finds another has
+  // landed since it began checks the file again, so an older read never lands last.
+  private async readSource(owner: string, file: string, values: (text: string) => string[], sticky: boolean): Promise<void> {
     try {
-      const st = await fsp.stat(file);
-      if (!st.isFile() || st.size > MAX_FILE_BYTES) return;
-      // A link that leads to an external drive, which is never looked through.
-      if ((await fsp.realpath(file)).startsWith('/Volumes/')) return;
-      this.seen.add(file);
-      const stamp = `${st.size}:${st.mtimeMs}`;
-      if (this.sources.get(file)?.stamp === stamp) return;
-      const found = values(await fsp.readFile(file, 'utf8'));
-      if (sticky) for (const v of found) this.sticky.add(v);
-      this.sources.set(file, { stamp, values: found, owner: this.owner });
-      this.pattern = undefined;
+      for (;;) {
+        const was = this.sources.get(file);
+        const st = await fsp.stat(file);
+        if (!st.isFile() || st.size > MAX_FILE_BYTES) return;
+        // A link that leads to an external drive, which is never looked through.
+        if ((await fsp.realpath(file)).startsWith('/Volumes/')) return;
+        this.seen.add(file);
+        const stamp = `${st.size}:${st.mtimeMs}`;
+        if (was?.stamp === stamp) return;
+        const found = values(await fsp.readFile(file, 'utf8'));
+        if (sticky) for (const v of found) this.sticky.add(v);
+        if (this.sources.get(file) !== was) continue;
+        this.sources.set(file, { stamp, values: found, owner });
+        this.pattern = undefined;
+        return;
+      }
     } catch (e) {
       // Gone, or not ours to read. The code alone: nothing else to go on is
       // worth a chance of a value turning up in a log.

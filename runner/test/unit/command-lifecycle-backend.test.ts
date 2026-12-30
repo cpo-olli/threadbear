@@ -581,10 +581,10 @@ test('work taken during a wake or moved to another runner cannot start the old m
   assert.deepEqual(s.jobs('wake'), []);
 });
 
-test('a queued wake stops on grant expiry or replacement, and releases the waiting command', async () => {
+test('a queued wake stops once its runner is out of reach, and releases the waiting command', async () => {
   const s = await powerFixture();
   await s.ctx.db.patch(s.rows('runners')[0]!._id, { lastSeenAt: 0 });
-  for (const change of [{ expiresAt: Date.now() - 1 }, { machineId: 'aaaaaa12345678' }, null]) {
+  for (const change of [{ expiresAt: Date.now() - 1 }, null]) {
     await s.enroll({});
     const id = await s.send();
     await s.enroll(change);
@@ -594,6 +594,16 @@ test('a queued wake stops on grant expiry or replacement, and releases the waiti
     assert.equal(s.row(id).commandState.kind, 'failed');
   }
   assert.deepEqual(s.jobs('wake'), []);
+});
+
+test('a message for one that has moved to another machine wakes that one, never the old', async () => {
+  const s = await powerFixture();
+  const id = await s.send();
+  await s.enroll({ machineId: 'aaaaaa12345678' });
+  assert.equal(await call(s.ctx, s.power.pending, s.work(id)), false, 'the old one');
+  await call(s.ctx, s.power.dispatch, s.jobs('dispatch').at(-1)!);
+  assert.equal(s.row(id).state, 'pending');
+  assert.deepEqual(s.jobs('wake'), [{ ...s.work(id), machineId: 'aaaaaa12345678' }]);
 });
 
 test('a fresh heartbeat lets the running machine take a delayed command even if its power permission has expired', async () => {

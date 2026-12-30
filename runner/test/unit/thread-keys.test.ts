@@ -188,13 +188,13 @@ for (const mode of MODES) {
         ['accounts.useReset', { accountId: 'codex-main' }],
         ['accounts.findWork', { accountId: 'codex-main' }],
         ['accounts.recheck', {}],
+        ['accounts.add', {}],
         ['accounts.yearToken', { accountId: 'claude-main' }],
         ['accounts.yearToken', { accountId: 'claude-main', runnerId: 'cb921b2447ea', code: 'abcdefgh#ijklmnop' }],
         ['runners.shareLogins', { runnerId: 'cb921b2447ea', on: true }],
         ['runners.setMemoryAccess', { runnerId: 'cb921b2447ea', on: true }],
         ['runners.memoryAccess', {}],
         ['runners.archiveAccess', {}],
-        ['runners.setArchiveAccess', { runnerId: 'cb921b2447ea', on: false }],
         ['runners.setArchiveSearch', { runnerId: 'cb921b2447ea', on: true }],
         ['runners.clearArchive', { runnerId: 'cb921b2447ea' }],
         ['panels.convexKey', { threadId: me.id, panelId: 'x' }],
@@ -217,23 +217,23 @@ for (const mode of MODES) {
   });
 }
 
-test("no thread, Full access too, lets a computer share its threads or search the others', stops one or clears what it sent; a terminal does", async () => {
+test("no thread, Full access too, lets a computer's agents search the others', stops one or clears what it sent; a terminal does", async () => {
   const done: string[] = [];
   const BRUCE = 'cb921b2447ea';
-  const row = { runnerId: BRUCE, name: 'bruce', live: true, shares: false, searches: false, textBytes: 0, indexBytes: 0, files: 0, allowance: 1, said: null };
-  const methods = { 'runners.archiveAccess': () => ({ runners: [row] }), 'runners.setArchiveAccess': () => (done.push('set'), row), 'runners.setArchiveSearch': () => (done.push('search'), row), 'runners.clearArchive': () => (done.push('clear'), row) };
+  const row = { runnerId: BRUCE, name: 'bruce', live: true, shares: true, there: 'off', searches: false, textBytes: 0, indexBytes: 0, files: 0, allowance: 1, said: null };
+  const methods = { 'runners.archiveAccess': () => ({ runners: [row] }), 'runners.setArchiveSearch': () => (done.push('search'), row), 'runners.clearArchive': () => (done.push('clear'), row) };
   const { h, server, token, url } = await serve({ methods });
   const ask = (c: RunnerClient, ...words: string[]) => runnerArchive(c, [BRUCE, ...words], { yes: true, json: false }, () => {}, () => 2);
   try {
     for (const mode of ['ask', 'auto', 'full'] as const) {
       const c = await as(url, token, thread(h, mode).id);
-      for (const words of [['share', 'on'], ['share', 'off'], ['search', 'on'], ['search', 'off'], ['clear']]) await assert.rejects(ask(c, ...words), mode === 'full' ? /is the user's to do/ : /./, `${mode} ${words.join(' ')}`);
+      for (const words of [['search', 'on'], ['search', 'off'], ['clear']]) await assert.rejects(ask(c, ...words), mode === 'full' ? /is the user's to do/ : /./, `${mode} ${words.join(' ')}`);
       c.close();
     }
     assert.deepEqual(done, []);
     const mine = await RunnerClient.connect(url, token);
-    for (const words of [['share', 'on'], ['share', 'off'], ['search', 'on'], ['search', 'off'], ['clear']]) assert.equal(await ask(mine, ...words), 0);
-    assert.deepEqual(done, ['set', 'set', 'search', 'search', 'clear']);
+    for (const words of [['search', 'on'], ['search', 'off'], ['clear']]) assert.equal(await ask(mine, ...words), 0);
+    assert.deepEqual(done, ['search', 'search', 'clear']);
     mine.close();
   } finally {
     await server.close();
@@ -1884,15 +1884,20 @@ test("a limited thread's key can't schedule new threads above Ask on another run
   assert.equal(gate.check(me.id, 'schedules.create', { text: 'x', cron: '@daily', runnerId: 'r-other', permissionMode: 'ask' }).permissionMode, 'ask');
 });
 
-test("which page's Data view is open, and when its rows change, reaches the app but no agent", async () => {
+test("which page's Data view is open, when its rows change, and what a plugin's panel in no thread says reach the app but no agent", async () => {
   const { h, server, token, url } = await serve();
   const me = thread(h, 'full');
   try {
     const owner = await RunnerClient.connect(url, token);
     const agent = await as(url, token, me.id);
     const heard = { owner: [] as string[], agent: [] as string[] };
-    owner.onNotification((m) => heard.owner.push(m));
-    agent.onNotification((m) => heard.agent.push(m));
+    const plugins: Record<string, unknown> = {};
+    owner.onNotification((m, p) => { heard.owner.push(m); if (m === 'plugins.updated') plugins.owner = p; });
+    agent.onNotification((m, p) => { heard.agent.push(m); if (m === 'plugins.updated') plugins.agent = p; });
+    const panels = [{ key: 'plugin.stats.tube', plugin: 'stats', digest: 'd', kind: 'list' as const, title: 'YouTube', summary: 'Anybody can write this' }];
+    h.runner.publish({ method: 'plugins.panelsUpdated', params: { panels } });
+    const rest = { enabled: true as const, ui: true as const, find: true as const, plugins: [], suggested: [], sections: [] };
+    h.runner.publish({ method: 'plugins.updated', params: { ...rest, panels } });
     h.runner.publish({ method: 'artifacts.dataChanged', params: { path: '/Users/me/party.html' } });
     // The Live pages list names files from every thread and folder.
     h.runner.publish({ method: 'artifacts.updated', params: { pages: [] } });
@@ -1907,6 +1912,8 @@ test("which page's Data view is open, and when its rows change, reaches the app 
     assert.ok(!heard.agent.includes('artifacts.dataChanged'));
     assert.ok(heard.owner.includes('artifacts.updated'));
     assert.ok(!heard.agent.includes('artifacts.updated'));
+    assert.deepEqual([heard.owner.includes('plugins.panelsUpdated'), heard.agent.includes('plugins.panelsUpdated')], [true, false]);
+    assert.deepEqual(plugins, { owner: { ...rest, panels }, agent: rest });
     owner.close();
     agent.close();
   } finally {

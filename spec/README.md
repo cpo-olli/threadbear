@@ -208,7 +208,8 @@ Each fix has a unit test that reproduces the counterexample and fails without th
      with zero extra prompts.
    - F4 fix: `PatchTrust.check`/`checkAlways` return per-file SHA-256 `digests`, and
      `patch-imports.ts`'s `load` hook verifies every loaded module's raw bytes against
-     those digests before execution.
+     those digests before execution. Patch files, and the hook, went on 29 Dec 2026: a repo's
+     `.threadbear/worktree.json` is read from the very bytes hashed (`patches.ts`).
    - Tests: `worktrees-spares.test.ts` (F1a + F1b), `patch-trust-205-209-210.test.ts` (F4).
 7. **Thread moves owner takeover race, restart split-brain, unlisted moves, put-away retry**
    (moves F2 + F3 + F4 + F5 + F6).

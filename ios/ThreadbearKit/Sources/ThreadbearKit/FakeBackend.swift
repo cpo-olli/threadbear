@@ -34,6 +34,8 @@ public final class FakeBackend: Backend, @unchecked Sendable {
     /// them, so a filmed new thread gets a believable answer.
     public var newThreadReply = "On it. Here's what I found."
     public var newThreadTurn: Duration?
+    /// What a thread says to a message.
+    public var reply = "Done. I've made that change and the checks pass."
     /// How long an answer to a card waits for the "runner" to take it, to see
     /// the card waiting. Nothing changes until then, as on a real one.
     public var answerDelay: Duration = .zero
@@ -46,6 +48,12 @@ public final class FakeBackend: Backend, @unchecked Sendable {
     public var changesFail = false
     /// How long a change to a thread takes to send, before the "runner" hears of it.
     public var sendDelay: Duration = .zero
+    /// How long a message takes to send, and whether it then doesn't go, to see
+    /// what's become of its words by then.
+    public var messageDelay: Duration = .zero
+    public var messagesFail = false
+    /// The first message waits this long for the "runner", which then refuses it.
+    public var firstMessageRefused: Duration?
     /// The "runner" never takes changes, reply buttons or Stop, as with the
     /// Mac asleep, to see them time out.
     public var holdsCommands = false
@@ -1243,15 +1251,27 @@ public final class FakeBackend: Backend, @unchecked Sendable {
     }
 
     public func send(threadId: String, text: String, answers: [AskAnswer], images: [String], videos: [PhoneVideoUpload]) async throws -> String {
+        if messageDelay > .zero { try await Task.sleep(for: messageDelay) }
+        if messagesFail { throw TransportError.server("Couldn't send that.") }
         // The runner's offline: it waits, as it would in Convex.
         let runnerId = lock.withLock { threadsById[threadId]?.runnerId }
-        if let runnerId, WaitingSends.offlineRunner(runnerId, in: lock.withLock { runnerList }, at: .now) != nil {
+        let refused = lock.withLock { defer { firstMessageRefused = nil }; return firstMessageRefused }
+        if let runnerId, refused != nil || WaitingSends.offlineRunner(runnerId, in: lock.withLock { runnerList }, at: .now) != nil {
             let id = "cmd_" + UUID().uuidString.prefix(8)
             mutate { s in
                 s.commands[id] = CommandStatus(state: .pending)
                 s.waitingByThread[threadId, default: []].append(WaitingSend(commandId: id, state: .pending, text: text, photos: images.count,
                                                                             videos: videos.isEmpty ? nil : videos.count,
                                                                             createdAt: Date.now.timeIntervalSince1970 * 1000))
+            }
+            if let refused {
+                Task {
+                    try? await Task.sleep(for: refused)
+                    mutate { s in
+                        s.commands[id] = CommandStatus(state: .failed, note: "The photo couldn't be read")
+                        s.waitingByThread[threadId]?.removeAll { $0.commandId == id }
+                    }
+                }
             }
             return id
         }
@@ -1270,7 +1290,7 @@ public final class FakeBackend: Backend, @unchecked Sendable {
                 s.threadsById[threadId]?.unread = false
                 s.threadsById[threadId]?.lastActivityAt = .now
             }
-            fake.runTurn(threadId, reply: "Done. I've made that change and the checks pass.")
+            fake.runTurn(threadId, reply: fake.reply)
         }
         // Slow, it waits faded in the transcript as a real one does.
         if answerDelay > .zero, !answersFail {

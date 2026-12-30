@@ -430,7 +430,7 @@ export class ClaudeNormalizer {
           out.push({ kind: 'event', event: { type: 'edit.diff', itemId: id, path: d.path, hunks: d.hunks } });
         }
       }
-      // What a successful Edit or Write left, for patch trust: never from
+      // What a successful Edit or Write left, for Threadbear: never from
       // beforeApproval's preview, which a denied edit also gets.
       if (call && EDIT_TOOLS.has(call.name) && !block.is_error) {
         const w = wroteFromResult(call.name, call.input, tur);
@@ -764,10 +764,10 @@ export function cutUtf8(text: string, max: number): string {
 // The file a successful Edit, MultiEdit or Write left and the hash of the
 // bytes it wrote, rebuilt from what the result says it did: a Write's
 // content, an edit applied to the result's originalFile as the CLI applies
-// it. So patch trust takes only what the edit produced, not whatever is in
+// it. So Threadbear takes only what the edit produced, not whatever is in
 // the file by the time the runner looks (a command run straight after may
 // have changed it). Undefined when it can't be rebuilt (no originalFile,
-// text that has moved): then nothing is trusted, and a patch waits for
+// text that has moved): then nothing is trusted, and a script waits for
 // Mike as one written any other way does. `base`: an edit's originalFile's
 // hash, as the rest of the file is that and not the agent's (F21); null
 // for a Write, or an edit of a file that was missing or empty.

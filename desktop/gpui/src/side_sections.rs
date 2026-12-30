@@ -1,5 +1,5 @@
 // One view per section of the pane beside the thread (Highlights, Files,
-// Patches, a patch's panels), as the Swift app's DockPane is one view per
+// Setup and hooks, a plugin's panels), as the Swift app's DockPane is one view per
 // section. They all draw from the one SidePane, which keeps what's fetched,
 // the previews and the folders, but each draws its own section wherever the
 // dock puts it: Highlights beside Files shows both, not one of them twice.

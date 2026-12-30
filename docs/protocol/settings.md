@@ -810,6 +810,27 @@ thread to another login when the one it's on runs out of room.
   `false` turns it off. It says which logins a thread's turns run on and no
   more: its messages still sync, other threads can still read it, and small
   jobs run on their own pool unless the folder is private too.
+- **Being added.** Add a Claude account in the app's Usage, and Add on its
+  setup cards, ask for a folder with `accounts.add`: `accounts/claude-N` in
+  the data folder, its N after every login folder's, hidden login's and
+  note's, and from 101, as the Token Stats app gives its own logins the first
+  free number to 99 without looking here, whenever it's installed
+  (`runner/src/new-logins.ts`). It has a `.threadbear-adding` file
+  from before it gets that name until somebody has signed in there, and a
+  folder with one isn't a login: `discoverAccounts` leaves it out, so it's
+  in no list, pool or thread, isn't asked for its models or usage, and
+  neither the phone, the website nor another runner hears of it. The runner
+  takes the file off when `claude auth status --json`, run in that folder,
+  says it's signed in, with or without an email. The answer has to be about
+  the folder's own sign-in: one from a key, a token, a cloud provider or a
+  helper of the person's own, about another folder, or that names no folder
+  while this one's `.claude.json` has no email, doesn't count. It
+  asks when it starts, every 10 minutes, on `accounts.recheck`, and within
+  10 seconds of the folder's `.claude.json` changing, so a sign-in finished
+  after the app stopped waiting, or while it was closed, turns up by itself.
+  From then on it's a login like any other, signed out or not. Nothing
+  takes a folder away: one given up stays, and the next `accounts.add` answers
+  with it again, so there's one at most.
 - **Year-long tokens.** A Claude sign-in lasts about 28 days and can't be
   renewed; `claude setup-token` makes a token that lasts a year. Mike opts
   a login in with Year-long token… on its Usage row: the app opens
@@ -1052,6 +1073,9 @@ thread to another login when the one it's on runs out of room.
   joined the pool set a wait though that login had 81% left). Any
   message that starts a turn ends the wait (and goes through the before-a-
   turn check). The wait is kept in `thread.json`, so it survives a restart.
+  With no reset known the half hours end a day after the first
+  (`roomUnknownSince`, kept over the turns they start): the thread says it
+  won't carry on by itself any more, and a message starts it over.
 - **A pinned thread at its limit** (since 10 Nov 2026). A thread with no
   pool never moves, but a turn of its that ends `failed` with `errorKind:
   "usageLimit"` waits the same way for its own login: `waitingForRoom: {
@@ -1185,8 +1209,21 @@ thread to another login when the one it's on runs out of room.
   of a carry-on, saved unread messages stay for the user's next message,
   and any turn ends the wait. The thread's summary has
   `waitingForNetwork: { since }` while it waits, kept in `thread.json`
-  so it survives a restart. Other failures never
-  retry by themselves.
+  so it survives a restart. On Cloud the machine may sleep after half an hour of that, and
+  is started every hour to try again ([Waking](../cloud-runner.md#waking)). Other failures never
+  retry by themselves. A thread in a
+  [Sprite](../cloud-runner.md#a-sprite-for-each-thread) waits the same way when that
+  can't be reached, with a note of its own, until both answer. The next Claude there is
+  given any message the last one is not known to have started on, ahead of what's sent now
+  (`unheard` in `thread.json`).
+- **In a Sprite** what the thread's Claude says of its login isn't believed: a limit
+  or a sign-in failure marks no login, and moves the thread only once the runner has found
+  it out for itself, to a Claude login with a year-long token
+  (`runner/src/runner/sprite-logins.ts`): by reading the login's usage, or by a few words
+  sent on its year-long token (`tryLogin`), at most once in 10 minutes for each login and
+  model. If those are answered the turn carries on on the same login, once; said again, or
+  with no telling, it stops with a note. `threads.update`
+  refuses a login, pool or model a Sprite can't use, and a `cwd` outside the Sprite.
 - **Moves in the transcript.** Each move and wait is a `system.note`:
   "Moved to mike@example.org: mike@example.net hit its 5-hour limit,
   back at 6:10 pm." or "Every login in Claude is out of room. Carrying on

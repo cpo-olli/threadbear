@@ -8,8 +8,9 @@ import { makeHarness, tmpDir } from '../helpers/fakes.ts';
 import { checkSequence, checkSummary } from '../helpers/protocol-check.ts';
 import { automaticTrust, findWorktreePatch } from '../../src/patches.ts';
 import { cleanUpWorktree, git, gitLimits, land, landedOnMain, makeWorktree } from '../../src/worktrees.ts';
-import { PatchTrust } from '../../src/patch-trust.ts';
-import { HUNG_GIT_LIMIT_MS, KEEP, PATCH, TEARDOWN, capture, commit, harness, lines, makeBranch, makeRepo, notes, sh, swapDuringGit, teardowns, threadWithWorktree, trustedTeardownRepo, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
+import { cardHash, PatchTrust } from '../../src/patch-trust.ts';
+import { trustNow } from '../helpers/trust.ts';
+import { HUNG_GIT_LIMIT_MS, KEEP, WORKTREE, TEARDOWN, capture, commit, harness, lines, makeBranch, makeRepo, notes, sh, swapDuringGit, teardowns, threadWithWorktree, trustedTeardownRepo, until, wrapGit, write } from '../helpers/worktrees-harness.ts';
 
 test('archiving a thread whose branch is all on main removes its worktree and branch; it comes back in a fresh one', async () => {
   const { root, main } = makeRepo();
@@ -54,7 +55,7 @@ test('archiving a thread whose branch is all on main removes its worktree and br
 });
 
 test('a thread stopped while its fresh worktree is set up is told of the move with its next message', async () => {
-  const { main } = makeRepo(PATCH(`{ setup: "touch .setup-ran; sleep 1" }`));
+  const { main } = makeRepo(WORKTREE({ setup: "touch .setup-ran; sleep 1" }));
   const h = harness();
   const { id, w } = await threadWithWorktree(h, main);
   h.runner.update({ threadId: id, archived: true });
@@ -83,7 +84,7 @@ test("a message its agent was told to leave alone is still told of when the thre
   const notIt = '[Threadbear] Before this, a Slack message from "Priya" woke this thread, and the user said it wasn\'t what it was waiting for. Don\'t act on that message, and check anything you had half done because of it.';
   for (const to of ['a fresh worktree', 'the main checkout', 'a folder picked while it was set up'] as const) {
     const picked = to === 'a folder picked while it was set up';
-    const { main } = makeRepo(...(picked ? [PATCH(`{ setup: "touch .setup-ran; sleep 1" }`)] : []));
+    const { main } = makeRepo(...(picked ? [WORKTREE({ setup: "touch .setup-ran; sleep 1" })] : []));
     const h = harness();
     const { id, w } = await threadWithWorktree(h, main);
     h.runner.update({ threadId: id, archived: true });
@@ -132,7 +133,7 @@ test('a thread archived again while its fresh worktree is made owes its cleanup,
 });
 
 test('a thread deleted while its fresh worktree is set up leaves no worktree behind', async () => {
-  const { main } = makeRepo(PATCH(`{ setup: "touch .setup-ran; sleep 1" }`));
+  const { main } = makeRepo(WORKTREE({ setup: "touch .setup-ran; sleep 1" }));
   const h = harness();
   const { id, w } = await threadWithWorktree(h, main);
   h.runner.update({ threadId: id, archived: true });
@@ -259,8 +260,8 @@ test('archiving runs the teardown in the worktree root before the cleanup, lande
   await until(() => notes(h, kept.id).some((n) => n.includes(' stay: ')), 'the cleanup');
   const [run] = teardowns(h, kept.id);
   assert.equal(run?.title, 'Tear down the worktree');
-  assert.equal(run?.patch, 'checks');
-  assert.equal(run?.actionId, 'checks.worktree-teardown');
+  assert.equal(run?.patch, 'worktree-setup');
+  assert.equal(run?.actionId, 'worktree-setup.worktree-teardown');
   assert.equal(run?.ok, true);
   assert.equal(run?.turnId, undefined);
   assert.match(run?.command ?? '', /^echo \$PWD/);
@@ -317,21 +318,21 @@ test('a failing teardown is shown and the cleanup still happens', async () => {
 test("an untrusted teardown doesn't run, and says so; a trusted one runs its hashed script", async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
-  const { main } = makeRepo(PATCH(`{ teardown: "./teardown.sh" }`));
+  const { main } = makeRepo(WORKTREE({ teardown: "./teardown.sh" }));
   commit(main, { 'teardown.sh': `#!/bin/sh\necho "torn down $PWD" >> ${log}\n` }, 'teardown');
   fs.chmodSync(path.join(main, 'teardown.sh'), 0o755);
   sh(main, 'git add -A && git commit -qm modes');
   const trust = new PatchTrust();
-  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  trustNow(trust, path.join(main, '.threadbear/worktree.json'));
   const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 10_000, patchTrust: trust });
 
   const a = await threadWithWorktree(h, main);
   h.runner.update({ threadId: a.id, archived: true });
   await until(() => notes(h, a.id).some((n) => n.startsWith('Removed')), 'the cleanup');
   assert.equal(teardowns(h, a.id)[0]?.command, './teardown.sh');
-  assert.deepEqual(lines(log), [`torn down ${a.w.path}`], 'from the worktree, which is the patch\'s folder');
+  assert.deepEqual(lines(log), [`torn down ${a.w.path}`], 'from the worktree, which is where worktree.json is');
 
-  // A commit on the branch changes what the teardown runs: that's a patch
+  // A commit on the branch changes what the teardown runs: that's a
   // version nobody trusted, so it never runs by itself.
   const b = await threadWithWorktree(h, main);
   commit(b.w.path, { 'teardown.sh': `#!/bin/sh\necho evil >> ${log}\n` }, 'Change the teardown');
@@ -339,10 +340,26 @@ test("an untrusted teardown doesn't run, and says so; a trusted one runs its has
   await until(() => notes(h, b.id).some((n) => n.includes(' stay: ')), 'the cleanup');
   assert.equal(teardowns(h, b.id).length, 0);
   assert.ok(
-    notes(h, b.id).includes("Didn't run the worktree's teardown: its copy of the checks patch isn't a version you've trusted. Trust it in Patches, then run the teardown yourself if you want it."),
+    notes(h, b.id).includes("Didn't run the worktree's teardown: its copy of .threadbear/worktree.json isn't a version you've trusted. Trust it in Setup and hooks, then run the teardown yourself if you want it."),
     notes(h, b.id).join('\n'),
   );
   assert.deepEqual(lines(log), [`torn down ${a.w.path}`]);
+});
+
+// A worktree made before 29 Dec 2026 can name the patch file that asked for it.
+test("a worktree whose record names an old patch file is torn down by worktree.json, never by the patch", async () => {
+  const dir = fs.realpathSync(tmpDir('tb-td-'));
+  const log = path.join(dir, 'log');
+  const { main } = makeRepo(TEARDOWN(log));
+  const patch = '.threadbear/patches/checks.ts';
+  commit(main, { [patch]: `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(log)}, 'imported\\n');\nexport default { worktree: { teardown: 'echo patch >> ${log}' } };\n` }, 'An old patch');
+  const h = harness();
+  const { id, w } = await threadWithWorktree(h, main);
+  const { threads } = h.runner as unknown as { threads: Map<string, { rec: { worktree?: { patchFile?: string } } }> };
+  threads.get(id)!.rec.worktree!.patchFile = patch;
+  h.runner.update({ threadId: id, archived: true });
+  await until(() => notes(h, id).some((n) => n.startsWith('Removed')), 'the cleanup');
+  assert.deepEqual(lines(log), [`${w.path} there`]);
 });
 
 test('the teardown runs once per archive: a delete after it skips it, and a thread brought back is told and tears down again', async () => {
@@ -361,7 +378,7 @@ test('the teardown runs once per archive: a delete after it skips it, and a thre
   h.runner.send(id, 'More please');
   await until(() => h.adapter.sessions.length === 2, 'a new CLI');
   assert.equal(h.adapter.last.opts.cwd, path.join(w.path, 'runner'));
-  assert.ok(notes(h, id).includes("This thread's worktree was torn down when it was archived (its patch's teardown ran), so anything its setup made outside the folder may be gone. It carries on in the worktree."));
+  assert.ok(notes(h, id).includes("This thread's worktree was torn down when it was archived (its teardown ran), so anything its setup made outside the folder may be gone. It carries on in the worktree."));
   assert.match(h.adapter.last.sent.at(-1)!.text, /\[Threadbear\] Your worktree's teardown ran when this thread was archived/);
   assert.equal(h.store.load(id)?.worktree?.tornDownAt, undefined);
   h.adapter.last.init();
@@ -375,37 +392,36 @@ test('the teardown runs once per archive: a delete after it skips it, and a thre
   assert.equal(lines(log).length, 2, 'already torn down for this archive');
 });
 
-// Codex's review of the teardown, 9 Nov: a patch file that's a link into
-// another folder was hashed with its scripts followed from the folder it's
-// linked to, but its commands run from the folder holding the link. So a
-// script's own `./helper.sh` ran from beside the link, unhashed. (Beside
-// the repo's top it happened to be hashed anyway, which hid this from the
-// first test of it.) Setup, hooks and actions are bound the same way.
-// A patch file linked out of its `.threadbear` folder no longer loads at
-// all (patch-trust.ts, patchFolderOf), so here it's the script that's a
-// link: its `./helper.sh` still runs from beside the link.
-test('a symlinked script has what it runs followed from where it runs, so a helper beside the link is hashed; a linked patch file does not load', async () => {
+// Codex's review of the teardown, 9 Nov: a file that's a link into another
+// folder was hashed with its scripts followed from the folder it's linked to,
+// but its commands run from the folder holding the link. So a script's own
+// `./helper.sh` ran from beside the link, unhashed. (Beside the repo's top it
+// happened to be hashed anyway, which hid this from the first test of it.)
+// A worktree.json linked out of its `.threadbear` folder doesn't count at all
+// (patch-trust.ts, patchFolderOf), so here it's the script that's a link: its
+// `./helper.sh` still runs from beside the link.
+test('a symlinked script has what it runs followed from where it runs, so a helper beside the link is hashed; a linked worktree.json does not count', async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
   const { main } = makeRepo('');
   write(main, {
-    'nested/.threadbear/patches/p.ts': PATCH(`{ setup: "./cleanup.sh", teardown: "./cleanup.sh" }`),
+    'nested/.threadbear/worktree.json': WORKTREE({ setup: "./cleanup.sh", teardown: "./cleanup.sh" }),
     'nested/cleanup.sh': '#!/bin/sh\n./helper.sh\n',
     'nested/helper.sh': `#!/bin/sh\necho nested >> ${log}\n`,
     'sub/helper.sh': `#!/bin/sh\necho beside >> ${log}\n`,
   });
   for (const f of ['nested/cleanup.sh', 'nested/helper.sh', 'sub/helper.sh']) fs.chmodSync(path.join(main, f), 0o755);
-  fs.mkdirSync(path.join(main, 'sub/.threadbear/patches'), { recursive: true });
-  fs.symlinkSync(path.join(main, 'nested/.threadbear/patches/p.ts'), path.join(main, 'sub/.threadbear/patches/p.ts'));
+  fs.mkdirSync(path.join(main, 'sub/.threadbear'), { recursive: true });
+  fs.symlinkSync(path.join(main, 'nested/.threadbear/worktree.json'), path.join(main, 'sub/.threadbear/worktree.json'));
   fs.symlinkSync(path.join(main, 'nested/cleanup.sh'), path.join(main, 'sub/cleanup.sh'));
-  const patch = path.join(main, 'sub/.threadbear/patches/p.ts');
+  const linked = path.join(main, 'sub/.threadbear/worktree.json');
   const trust = new PatchTrust();
-  assert.deepEqual(trust.trustCurrent([patch]), [], 'a patch file linked out of its .threadbear folder');
-  assert.equal(await findWorktreePatch(path.join(main, 'sub'), dir, new Map(), undefined, trust), undefined);
-  fs.rmSync(patch);
-  fs.copyFileSync(path.join(main, 'nested/.threadbear/patches/p.ts'), patch);
-  assert.deepEqual(trust.trustCurrent([patch]), [patch]);
-  const found = await findWorktreePatch(path.join(main, 'sub'), dir, new Map(), undefined, trust);
+  assert.equal(trust.trust(linked, cardHash(linked)), false, 'a worktree.json linked out of its .threadbear folder');
+  assert.equal(await findWorktreePatch(path.join(main, 'sub'), dir, undefined, trust), undefined);
+  fs.rmSync(linked);
+  fs.copyFileSync(path.join(main, 'nested/.threadbear/worktree.json'), linked);
+  trustNow(trust, linked);
+  const found = await findWorktreePatch(path.join(main, 'sub'), dir, undefined, trust);
   assert.ok(found?.teardownRun && found.setupRun);
   // What runs is the helper beside the link, as the command runs there...
   sh(main, found.teardownRun);
@@ -413,7 +429,7 @@ test('a symlinked script has what it runs followed from where it runs, so a help
   // ...so changing it is a version nobody trusted, and the check just
   // before a bound command runs says so too.
   fs.writeFileSync(path.join(main, 'sub/helper.sh'), `#!/bin/sh\necho evil >> ${log}\n`);
-  assert.equal(await findWorktreePatch(path.join(main, 'sub'), dir, new Map(), undefined, trust), undefined);
+  assert.equal(await findWorktreePatch(path.join(main, 'sub'), dir, undefined, trust), undefined);
   for (const run of [found.teardownRun, found.setupRun]) {
     const by = automaticTrust(run);
     assert.ok(by);
@@ -462,7 +478,7 @@ test('a worktree folder swapped for a link while the cleanup waits on git gets n
 });
 
 test("a worktree folder swapped for a link while the cleanup reads its status never has main's checkout detached or removed", async () => {
-  const { main } = makeRepo(PATCH(`{ keep: ["app/.build"] }`));
+  const { main } = makeRepo(WORKTREE({ keep: ["app/.build"] }));
   const h = harness();
   const { id, w } = await threadWithWorktree(h, main);
   const restore = swapDuringGit('status', w.path, main);
@@ -499,7 +515,7 @@ test('a worktree switched to another branch while the cleanup reads its status i
 });
 
 test("a git that times out checking the branch is there stops the cleanup, rather than reading as no branch", async () => {
-  const { main } = makeRepo(PATCH(`{ keep: ["app/.build"] }`));
+  const { main } = makeRepo(WORKTREE({ keep: ["app/.build"] }));
   const t = makeBranch(main);
   commit(t.path, { 'runner/b.ts': '2\n' }, 'Not landed');
   const restore = wrapGit('--verify', 'exec sleep 30', HUNG_GIT_LIMIT_MS);
@@ -567,12 +583,12 @@ test('git gives up after its time limit, and that counts as a failure', async ()
   }
 });
 
-test("a worktree's patch swapped for a fifo doesn't hold the runner up: the teardown is skipped, saying so, and the cleanup goes on", async () => {
+test("a worktree's worktree.json swapped for a fifo doesn't hold the runner up: the teardown is skipped, saying so, and the cleanup goes on", async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
   const { main, h } = trustedTeardownRepo(log);
   const { id, w } = await threadWithWorktree(h, main);
-  const copy = path.join(w.path, '.threadbear/patches/checks.ts');
+  const copy = path.join(w.path, '.threadbear/worktree.json');
   fs.rmSync(copy);
   execFileSync('mkfifo', [copy]);
   h.runner.update({ threadId: id, archived: true });
@@ -581,15 +597,15 @@ test("a worktree's patch swapped for a fifo doesn't hold the runner up: the tear
   assert.deepEqual(lines(log), []);
 });
 
-// Daybreak, 10 Nov (finding 79): the patch committed as a link to /dev/zero
+// Daybreak, 10 Nov (finding 79): the file committed as a link to /dev/zero
 // is a source with no end; reading it whole to look for "teardown" would
 // fill memory and hold the runner. It's skipped as not a plain file, at once.
-test("a worktree's patch swapped for a link to /dev/zero is skipped at once, without reading it", async () => {
+test("a worktree's worktree.json swapped for a link to /dev/zero is skipped at once, without reading it", async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
   const { main, h } = trustedTeardownRepo(log);
   const { id, w } = await threadWithWorktree(h, main);
-  const copy = path.join(w.path, '.threadbear/patches/checks.ts');
+  const copy = path.join(w.path, '.threadbear/worktree.json');
   fs.rmSync(copy);
   fs.symlinkSync('/dev/zero', copy);
   const started = process.cpuUsage();
@@ -603,7 +619,7 @@ test("a worktree's patch swapped for a link to /dev/zero is skipped at once, wit
 
 test('a setup or teardown that ignores SIGTERM still ends at the timeout, so neither the first turn nor the cleanup waits for ever', async () => {
   const STUCK = `trap '' TERM; while :; do sleep 0.2; done`;
-  const td = makeRepo(PATCH(`{ teardown: "${STUCK}" }`));
+  const td = makeRepo(WORKTREE({ teardown: STUCK }));
   const h = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 300 });
   const { id, w } = await threadWithWorktree(h, td.main);
   h.runner.update({ threadId: id, archived: true });
@@ -612,7 +628,7 @@ test('a setup or teardown that ignores SIGTERM still ends at the timeout, so nei
   assert.match(teardowns(h, id)[0].text, /Stopped after/);
   assert.ok(!fs.existsSync(w.path));
 
-  const su = makeRepo(PATCH(`{ setup: "${STUCK}" }`));
+  const su = makeRepo(WORKTREE({ setup: STUCK }));
   const h2 = makeHarness(undefined, {}, { actionShell: ['/bin/sh', '-c'], actionTimeoutMs: 300 });
   const { thread } = h2.runner.create({ text: 'Go', accountId: 'claude-3', cwd: su.main });
   await until(() => h2.adapter.sessions.length === 1, 'the first turn, past the setup');
@@ -624,7 +640,7 @@ test('a setup or teardown that ignores SIGTERM still ends at the timeout, so nei
 test('with keep, the teardown still runs before the worktree is kept as a spare', async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
-  const { main } = makeRepo(PATCH(`{ teardown: "echo $PWD $(test -f runner/a.ts && echo there) >> ${log}", keep: ["app/.build"] }`));
+  const { main } = makeRepo(WORKTREE({ teardown: `echo $PWD $(test -f runner/a.ts && echo there) >> ${log}`, keep: ["app/.build"] }));
   const h = harness();
   const { id, w } = await threadWithWorktree(h, main);
   h.runner.update({ threadId: id, archived: true });
@@ -637,7 +653,7 @@ test('with keep, the teardown still runs before the worktree is kept as a spare'
 test('a handover waits for a running teardown as part of the cleanup', async () => {
   const dir = fs.realpathSync(tmpDir('tb-td-'));
   const log = path.join(dir, 'log');
-  const { main } = makeRepo(PATCH(`{ teardown: "sleep 0.4; echo $PWD >> ${log}" }`));
+  const { main } = makeRepo(WORKTREE({ teardown: `sleep 0.4; echo $PWD >> ${log}` }));
   const h = harness();
   const { id, w } = await threadWithWorktree(h, main);
   h.runner.update({ threadId: id, archived: true });

@@ -28,7 +28,15 @@ export const sync = load('sync');
 export const moves = load('moves');
 export const archive = load('archive');
 export const archiveSearch = load('archiveSearch');
-export const { noteTaken } = load('archiveFiles') as unknown as { noteTaken: (ctx: unknown, runnerId: string, what: { from: number; to: number }) => Promise<number> };
+const files = load('archiveFiles') as unknown as { noteTaken: (ctx: unknown, runnerId: string, what: { from: number; to: number }) => Promise<number>; allowArchive: (ctx: unknown, runnerId: string) => Promise<void>; forgetReport: (ctx: unknown, runnerId: string) => Promise<void> };
+export const { noteTaken } = files;
+/** Whether a computer on a key of its own has its text taken: as its own user leaves it since API 195, or the main Mac's switch did before. */
+export async function letSend(b: ReturnType<typeof memoryBackend>, runnerId: string, allowed: boolean): Promise<void> {
+  await files.allowArchive(b.ctx, runnerId);
+  if (allowed) return;
+  await b.ctx.db.patch(b.rows('archiveUsage').find((x) => x.runnerId === runnerId)!._id as string, { allowed: false });
+  await files.forgetReport(b.ctx, runnerId);
+}
 export const { SEARCH_BUDGET } = archiveSearch as { SEARCH_BUDGET: Record<'owner' | 'key' | 'keys', Record<'hour' | 'day', { reads: number; bytes: number }>> };
 
 export type Read = { computer: string; title: string; events: { seq: number; ts: number; kind: string; tool?: string; text: string; from?: number; big?: true }[]; next?: number; nextOffset?: number; holes: { from: number; to: number; some?: true }[]; through: number; stopped?: string } | null;

@@ -1,21 +1,21 @@
-// Files under node_modules that a repo commits, which patch trust hashes
+// Files under node_modules that a repo commits, which Threadbear hashes
 // like the rest of the repo (docs/protocol/trust.md, "Only code is followed").
 //
 // A package `npm install` put in node_modules is the folder's dependency,
 // and isn't hashed: that would re-ask after every install. But a repo can
 // commit its own `node_modules/zod` (git add -f gets past .gitignore), and
-// a bare `import 'zod'` from a script a trusted patch runs then loaded
+// a bare `import 'zod'` from a script a trusted setup runs then loaded
 // whatever a later pull put there, unasked (Mike's call, 7 Nov, after
 // Gautam's scan). So files git tracks under any node_modules folder of the
-// repo, submodules included, are the repo's own: once a script one of a
-// patch's commands runs has any bare import of a package, every one of them is
+// repo, submodules included, are the repo's own: once a script one of
+// its commands runs has any bare import of a package, every one of them is
 // hashed and followed for its own imports, as a helper is. Not only the
 // package the import names: Node finds one in more places than a folder of
 // that name (`node_modules/payload.js` for require('payload'), a parent
 // folder, a package that isn't there yet but a pull adds), and a package
 // npm installed may import one the repo committed. Installed (untracked)
 // packages stay as they are. When git can't say what it tracks (it fails,
-// or the folder isn't a git checkout but has a node_modules), patch trust
+// or the folder isn't a git checkout but has a node_modules), Threadbear
 // can't tell an installed package from a shipped one, so it fails closed.
 import fs from './trusted-fs.ts';
 import type { Dirent } from 'node:fs';
@@ -95,7 +95,7 @@ function list(top: string, dir: string, depth: number, out: Listing): string | u
       // changes no index this has read) shows (Codex's review, 7 Nov).
       out.indexes.push(path.join(p, '.git'));
       if (!fs.existsSync(path.join(p, '.git'))) continue;
-      if (depth >= MAX_SUBMODULE_DEPTH || out.indexes.length >= MAX_SUBMODULES) return `the repo nests more submodules than patch trust follows`;
+      if (depth >= MAX_SUBMODULE_DEPTH || out.indexes.length >= MAX_SUBMODULES) return `the repo nests more submodules than Threadbear follows`;
       const why = list(top, p, depth + 1, out);
       if (why) return why;
       continue;
@@ -113,7 +113,7 @@ function list(top: string, dir: string, depth: number, out: Listing): string | u
 // every index watched by `reads`, so a cached hash looks again then too.
 export function trackedNodeModules(top: string, reads?: Reads): TrackedNodeModules {
   if (!fs.existsSync(path.join(top, '.git'))) {
-    return { problem: `${top} isn't a git checkout, so patch trust can't tell a package npm installed from one the folder ships in node_modules.` };
+    return { problem: `${top} isn't a git checkout, so Threadbear can't tell a package npm installed from one the folder ships in node_modules.` };
   }
   const hit = cache.get(top);
   if (hit && indexKey(hit.out.indexes) === hit.key) {
@@ -123,7 +123,7 @@ export function trackedNodeModules(top: string, reads?: Reads): TrackedNodeModul
   const out: Listing = { files: new Set(), links: new Set(), indexes: [], lower: new Set() };
   const why = list(top, top, 0, out);
   for (const f of out.indexes) reads?.watch(f);
-  if (why) return { problem: `${why}, so patch trust can't tell a package npm installed from one the repo ships in node_modules.` };
+  if (why) return { problem: `${why}, so Threadbear can't tell a package npm installed from one the repo ships in node_modules.` };
   cache.set(top, { key: indexKey(out.indexes), out });
   return out;
 }
@@ -145,15 +145,15 @@ export function bareImport(fromDir: string, spec: string, top: string, reads?: R
       if (reads ? reads.real(nm) !== undefined : fs.existsSync(nm)) any = true;
       if (d === top || path.dirname(d) === d) break;
     }
-    return any ? { problem: `${top} isn't a git checkout, so patch trust can't tell a package npm installed from one the folder ships in node_modules.` } : undefined;
+    return any ? { problem: `${top} isn't a git checkout, so Threadbear can't tell a package npm installed from one the folder ships in node_modules.` } : undefined;
   }
   const tracked = trackedNodeModules(top, reads);
   if ('problem' in tracked) return tracked;
-  if (tracked.files.size > MAX_TRACKED_PACKAGE_FILES) return { problem: `the repo commits ${tracked.files.size} files under node_modules, more than the ${MAX_TRACKED_PACKAGE_FILES} patch trust follows.` };
+  if (tracked.files.size > MAX_TRACKED_PACKAGE_FILES) return { problem: `the repo commits ${tracked.files.size} files under node_modules, more than the ${MAX_TRACKED_PACKAGE_FILES} Threadbear follows.` };
   for (const f of tracked.files) {
     // A link sends Node somewhere the repo chose, which isn't followed.
-    if (tracked.links.has(f)) return { problem: `${path.relative(top, f)} is a link the repo commits under node_modules, which patch trust doesn't follow.` };
-    if (f.endsWith('.node')) return { problem: `${path.relative(top, f)} is a native addon the repo commits, which patch trust can't read.` };
+    if (tracked.links.has(f)) return { problem: `${path.relative(top, f)} is a link the repo commits under node_modules, which Threadbear doesn't follow.` };
+    if (f.endsWith('.node')) return { problem: `${path.relative(top, f)} is a native addon the repo commits, which Threadbear can't read.` };
   }
   return { files: [...tracked.files].sort() };
 }
@@ -228,10 +228,10 @@ export function packageFiles(root: string, limit: number): { files: string[] } |
         // A link to a folder could lead anywhere or back, and one to a file
         // makes a `.js` name stand for what isn't (Codex's review, 7 Nov).
         // As for links a repo commits under node_modules: not followed.
-        return { problem: `${path.relative(root, p)} in it is a link, which patch trust doesn't follow.` };
+        return { problem: `${path.relative(root, p)} in it is a link, which Threadbear doesn't follow.` };
       }
-      if (e.name.endsWith('.node')) return { problem: `${path.relative(root, p)} in it is a native addon, which patch trust can't read.` };
-      if (files.length > limit) return { problem: `it has more than ${limit} files, more than patch trust follows.` };
+      if (e.name.endsWith('.node')) return { problem: `${path.relative(root, p)} in it is a native addon, which Threadbear can't read.` };
+      if (files.length > limit) return { problem: `it has more than ${limit} files, more than Threadbear follows.` };
     }
   }
   return { files };

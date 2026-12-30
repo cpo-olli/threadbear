@@ -69,7 +69,7 @@ draw it ourselves with no OS code, **web** needs the embedded web engine,
 | Highlights | kit + build | Native list, folds. | M |
 | Options review window | build + shim | Pan and zoom, video and HTML shots use the shared players. | L |
 | File previews and Quick Look | build + web | [In-app viewer](#quick-look). | L |
-| Web panels, patches panels, Convex | web | [Web view choice](#choice-1-the-web-view). | L |
+| Web panels, list panels, Convex | web | [Web view choice](#choice-1-the-web-view). | L |
 | Rich blocks (mermaid, HTML) | web | Sealed page in the web engine. Falls back to showing the source until it's installed. | M |
 | Terminal | kit + build | `alacritty_terminal` drawn in GPUI, with ConPTY on Windows. | L |
 | Folder browser, text editor | kit | `Tree`, `DataTable`, gpui-kit's editor. | L |
@@ -348,7 +348,7 @@ agent time than Ghostex's seven minutes.
 |---|---|---|
 | 0 | Split the crates, spec runner and the driver on both apps, first 20 specs. Three short risk spikes: 5,000-row transcript speed and selection, the web engine in a panel with a menu over it, accessibility and Voice Type | 15 |
 | 1 | The daily driver: the transcript, composer, sidebar, cards and BearDock, the most used things first, until Mike can use it all day | 60 |
-| 2 | Panels and content: web panels, patches, previews, rich blocks, options window, terminal, folders, editor | 45 |
+| 2 | Panels and content: web panels, buttons, previews, rich blocks, options window, terminal, folders, editor | 45 |
 | 3 | Pages: projects, schedules, usage, runners, connectors, updates, settings, tour | 35 |
 | 4 | Feel: flights, bears, swipes | 15 |
 | 5 | Self-update, releases, the cutover | 15 |
@@ -483,7 +483,7 @@ option, published the same way with a signature checked before it's unpacked.
 
 Decided: **A, CEF downloaded on first use.**
 
-Threadbear shows web pages in patch panels, the Convex dashboard, sealed HTML
+Threadbear shows web pages in plugins' panels, the Convex dashboard, sealed HTML
 and mermaid blocks and the options window. Whichever we pick, GPUI's own
 floating elements (menus, tooltips) can't draw over a page, so those are
 either separate small windows, as Ghostex does, or hidden while a menu is open.

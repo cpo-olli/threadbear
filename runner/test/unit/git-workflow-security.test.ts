@@ -73,7 +73,7 @@ test('worktree creation refuses repository conditionals that only activate in th
 
 test('the documented standalone format replay loads from its release modules', () => {
   const dir = tmpDir();
-  for (const file of ['format-replay.ts', 'safe-git.ts', 'platform.ts', 'trusted-fs.ts', 'startup-env.ts']) fs.copyFileSync(path.resolve(import.meta.dirname, '../../src', file), path.join(dir, file));
+  for (const file of ['format-replay.ts', 'safe-git.ts', 'platform.ts', 'trusted-fs.ts']) fs.copyFileSync(path.resolve(import.meta.dirname, '../../src', file), path.join(dir, file));
   const text = execFileSync(process.execPath, [path.join(dir, 'format-replay.ts'), '--help'], { encoding: 'utf8' });
   assert.match(text, /replay-over-format/);
 });

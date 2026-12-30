@@ -22,7 +22,7 @@ import {
 } from '../../src/land-machine.ts';
 import { CHECK_HOSTS_OFFLINE, land, landLimits } from '../../src/worktrees.ts';
 import { joinQueue, queueDir, readEntry, setRunning, waiting, waitingLine, writeEntry } from '../../src/land-queue.ts';
-import { capture, commit, makeBranch, makeRepo, sh } from '../helpers/worktrees-git.ts';
+import { capture, commit, makeBranch, makeRepo, sh, WHOLE_LANDINGS } from '../helpers/worktrees-git.ts';
 
 function sampleEntry(extra: Partial<QueueEntry> = {}): QueueEntry {
   return {
@@ -283,7 +283,7 @@ test('a dead carried entry that already failed is dropped when its branch commit
   assert.equal(readEntry(common, old.id), undefined, 'stale failed carried entry was dropped');
 });
 
-test('a failure on main does not increment carriedFails or evict a carried entry across halved retries', async () => {
+test('a failure on main does not increment carriedFails or evict a carried entry across halved retries', WHOLE_LANDINGS, async () => {
   const { main } = makeRepo();
   const common = path.join(main, '.git');
   const a = makeBranch(main, 'a0000000');
@@ -351,7 +351,7 @@ test('a timed-out check whose wrapper exits early still kills its reparented bac
   }
 });
 
-test('a halved retry does not evict a carried entry already cleared by isolation', async () => {
+test('a halved retry does not evict a carried entry already cleared by isolation', WHOLE_LANDINGS, async () => {
   const { main } = makeRepo();
   const common = path.join(main, '.git');
   const a = makeBranch(main, 'a0000000');

@@ -113,9 +113,11 @@ pub(crate) struct PrPanes {
     /// Each PR link's state, for its colour in Highlights' Links, and the
     /// links already asked about (`github.prStates`).
     states: HashMap<String, PrState>,
-    /// Each PR link's title, from the same answer, for its pill in a reply.
+    /// Each PR link's title, from the same answer, for its pill in a reply
+    /// and a link with no title of its own (`pr_link_title`).
     titles: HashMap<String, String>,
-    asked: std::collections::HashSet<String>,
+    /// When each was last asked about.
+    asked: HashMap<String, i64>,
     /// Each PR's status for Highlights' Pull requests, with when it came, and
     /// the PRs being asked about.
     status: HashMap<String, (rules::PrStatus, i64)>,
@@ -227,6 +229,23 @@ impl SidePane {
             Some(PrLoad::Ready(pr)) => Some(pr.title.clone()),
             _ => self.prs.titles.get(url).cloned(),
         }
+    }
+
+    /// What GitHub calls the PR a link goes to, for a link whose own `title`
+    /// only says which PR it is (`rules::only_names_pr`). None for any other
+    /// link, and until GitHub has said (`ask_pr_states`): the link shows as
+    /// it is then. Only ever drawn: it's somebody else's words, so it's never
+    /// saved as the link's title, where agents and the librarian read it.
+    pub(crate) fn pr_link_title(&self, title: &str, url: &str) -> Option<String> {
+        if !rules::only_names_pr(title, url) {
+            return None;
+        }
+        let url = pr_url(url)?;
+        let status = self.prs.status.get(&url).map(|(s, _)| s.title.clone());
+        status
+            .filter(|t| !t.is_empty())
+            .or_else(|| self.pr_title(&url))
+            .filter(|t| !t.is_empty())
     }
 
     pub(crate) fn pr_refreshing(&self, url: &str) -> bool {
@@ -466,15 +485,22 @@ impl SidePane {
         self.prs.states.get(&url).copied()
     }
 
-    /// Asks the runner once for the states of the links in `urls` it hasn't
-    /// been asked about, in one `github.prStates`. The answer redraws every
-    /// window, as the marks in replies are drawn from it too.
+    /// Asks the runner for the states of the links in `urls` it doesn't know,
+    /// in one `github.prStates`. One GitHub didn't give (offline, `gh`
+    /// signed out, someone else's private repo) is asked about again only
+    /// after `rules::PR_ASK_AGAIN_MS`. The answer redraws every window, as the
+    /// marks in replies are drawn from it too.
     pub(crate) fn ask_pr_states(&mut self, urls: &[String], cx: &mut Context<Self>) {
-        let new: Vec<String> = urls
-            .iter()
-            .filter_map(|u| pr_url(u))
-            .filter(|u| !self.prs.states.contains_key(u) && self.prs.asked.insert(u.clone()))
-            .collect();
+        let now = now_ms();
+        let mut new: Vec<String> = Vec::new();
+        for url in urls.iter().filter_map(|u| pr_url(u)) {
+            let lately = |at: &i64| now - at < rules::PR_ASK_AGAIN_MS;
+            if self.prs.states.contains_key(&url) || self.prs.asked.get(&url).is_some_and(lately) {
+                continue;
+            }
+            self.prs.asked.insert(url.clone(), now);
+            new.push(url);
+        }
         if new.is_empty() {
             return;
         }

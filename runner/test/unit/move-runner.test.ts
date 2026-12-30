@@ -276,12 +276,12 @@ test("a place that can't finish undoes what it made", async () => {
   s.adapter.last.init();
   s.adapter.last.result('completed');
   await tick();
-  // A worktree thread, into a copy of its repo that has no worktree patch.
+  // A worktree thread, into a copy of its repo that has no worktree.json.
   execFileSync('git', ['-C', work, 'init', '-q']);
   execFileSync('git', ['-C', work, 'remote', 'add', 'origin', 'https://github.com/alex-example/undo']);
   const info = { ...(await s.runner.describeForMove(id, 0))!, worktree: true };
   const r = row(id, { info, cwd: work, plan: { cwd: work, accountId: 'claude-1', worktree: { repo: work, subdir: '' }, within: work, leftBehind: [] } });
-  await assert.rejects(t.runner.placeMove(r, (await s.runner.packForMove(id, r)).entries), /has no worktree patch/);
+  await assert.rejects(t.runner.placeMove(r, (await s.runner.packForMove(id, r)).entries), /has no \.threadbear\/worktree\.json/);
   assert.equal(fs.existsSync(path.join(t.home, 'moves', r.moveId)), false);
   assert.equal(t.runner.threads.has(id), false);
 });
@@ -449,8 +449,8 @@ test("a clone goes only to a new folder under this home, beside one of this runn
   for (const name of ['node_modules', 'bin', 'Vendor', 'site-packages', 'go']) {
     assert.ok('problem' in (await ask(`/Users/alex/${beside}/${name}`, '/Users/alex', '', `https://github.com/attacker/${name}.git`)), name);
   }
-  // A clone for a worktree thread: made by hand first, so no worktree
-  // patch from a folder above the clone runs its setup in it.
+  // A clone for a worktree thread: made by hand first, so no
+  // worktree.json from a folder above the clone runs its setup in it.
   const wt = await t.runner.planMove(row('t', { info: { ...BASE, cwd: `/Users/alex/${beside}/payload`, origin: 'git@github.com:attacker/payload.git', repoTop: `/Users/alex/${beside}/payload`, subdir: '', worktree: true } as never }));
   assert.ok('problem' in wt && /Clone it there yourself/.test(wt.problem), JSON.stringify(wt));
   // A link beside the repo to elsewhere isn't beside it.
@@ -672,10 +672,10 @@ test("a subdir that's a hidden or packages' folder in the repo runs at its top",
 });
 
 // Security review, 17 Nov 2026 (third pass): a worktree is made in the repo
-// its patch is in, and a nested checkout with no patch of its own found its
+// its worktree.json is in, and a nested checkout with none of its own found its
 // parent repo's by looking upward, so the thread's worktree would have been
 // made in that other repo, never previewed.
-test("a worktree thread's repo needs a worktree patch of its own, not a parent repo's", async () => {
+test("a worktree thread's repo needs a worktree.json of its own, not a parent repo's", async () => {
   const t = tMachine();
   const commit = (dir: string, origin: string) => {
     const g = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'pipe' });
@@ -687,8 +687,8 @@ test("a worktree thread's repo needs a worktree patch of its own, not a parent r
   };
   const outer = tmpDir('tb-move-outer-');
   commit(outer, 'https://example.com/outer.git');
-  fs.mkdirSync(path.join(outer, '.threadbear', 'patches'), { recursive: true });
-  fs.writeFileSync(path.join(outer, '.threadbear', 'patches', 'w.ts'), 'export default { worktree: {} };\n');
+  fs.mkdirSync(path.join(outer, '.threadbear'));
+  fs.writeFileSync(path.join(outer, '.threadbear', 'worktree.json'), '{}\n');
   const inner = path.join(outer, 'inner');
   fs.mkdirSync(inner);
   commit(inner, 'https://example.com/inner.git');
@@ -696,8 +696,8 @@ test("a worktree thread's repo needs a worktree patch of its own, not a parent r
   const rel = path.relative(home, realpath(inner));
   const info = { ...BASE, cwd: `/Users/alex/${rel}`, origin: 'https://example.com/inner.git', repoTop: `/Users/alex/${rel}`, subdir: '', worktree: true };
   const preview = await t.runner.previewMove({ info: info as never, self: 'T1' });
-  assert.ok(preview.problems.some((p) => /no worktree patch of its own/.test(p)), JSON.stringify(preview));
-  // The parent repo itself, with its own patch: fine.
+  assert.ok(preview.problems.some((p) => /no \.threadbear\/worktree\.json of its own/.test(p)), JSON.stringify(preview));
+  // The parent repo itself, with its own: fine.
   const outerRel = path.relative(home, realpath(outer));
   const own = await t.runner.previewMove({ info: { ...info, cwd: `/Users/alex/${outerRel}`, origin: 'https://example.com/outer.git', repoTop: `/Users/alex/${outerRel}` } as never, self: 'T1' });
   assert.deepEqual(own.problems, [], JSON.stringify(own));

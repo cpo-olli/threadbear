@@ -1,15 +1,16 @@
 // Files an agent's Edit or Write turns into code that runs by itself
 // (docs/protocol/trust.md, "Agent writes that run as code").
 //
-// A patch file is imported into the runner, and its hooks and setup run
-// unasked; a folder's Claude Code settings start hooks and MCP servers. So
+// A repo's worktree setup runs unasked once it's trusted, and so does what
+// its .threadbear folder's plugins do once they're on; a folder's Claude
+// Code settings start hooks and MCP servers. So
 // in a thread that isn't on Full access, writing one is running code, and
 // the permission to edit a file mustn't stand in for permission to run it
 // (Gautam's scan, 6 Nov: F1, F4). In Ask and Auto, an edit of one of these
 // always asks, with no "Always allow", whatever the thread's rules or the
 // auto classifier would say, and what it writes isn't trusted: Mike trusts
-// it in Patches. On Full access nothing changes, as the agent could run
-// anything there already.
+// it in Setup and hooks. On Full access nothing changes, as the agent could
+// run anything there already.
 import fs from './trusted-fs.ts';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,9 +19,9 @@ import { IS_WINDOWS } from './platform.ts';
 // Said on the approval card, after the edit's own title.
 export const RUNS_AS_CODE = 'Threadbear runs this file as code';
 
-// Said instead when this file isn't known to run, but a patch that loads
-// without a hash does something Threadbear can't follow, so any edit might be
-// what it runs. The card asks the same; it just doesn't claim more than that.
+// Said instead when this file isn't known to run, but a teardown or a
+// schedule's check does something Threadbear can't follow, so any edit might
+// be what it runs. The card asks the same; it just doesn't claim more than that.
 export const MAYBE_RUNS_AS_CODE = "Threadbear can't tell whether this file runs as code";
 
 // Whether a write runs as code, or might: 'unsure' is the catch-all above.
@@ -32,21 +33,19 @@ export const codeWriteNote = (kind: CodeWrite): string => (kind === 'unsure' ? M
 // What a PreToolUse hook tells the CLI when it makes such an edit ask.
 export const codeWriteReason = (kind: CodeWrite): string => `${codeWriteNote(kind)}, so it always asks outside Full access.`;
 
-// By name alone, wherever it is: a patch file (a project's or
-// ~/.threadbear/patches, which is trusted whatever it holds), anything else
-// under ~/.threadbear (what home patches import), Claude Code settings
+// By name alone, wherever it is: anything in a `.threadbear` folder (a
+// repo's worktree.json and plugins, home's), Claude Code settings
 // (`.claude/settings.json`, `settings.local.json` and the like, home's
-// included) and an `.mcp.json`. The runner adds the files a patch it has
-// hashed covers, and the scripts the thread folder's Claude settings name.
+// included) and an `.mcp.json`. The runner adds the scripts a worktree.json
+// and the thread folder's Claude settings name (writeRunsAsCode).
 export function runsAsCodeByName(file: string, home: string = os.homedir()): boolean {
   // By the name as written and as the disk has it, without case: on macOS
-  // `.Threadbear/Patches/x.ts` is the same file as `.threadbear/patches/x.ts`;
-  // a symlink to a patch writes the patch, and a patch that is a symlink
-  // (`~/.threadbear/patches/x.ts` to `~/src/x.ts`) runs what its name says.
-  // The runner adds what such a link points at (writeRunsAsCode).
+  // `.Threadbear/Worktree.json` is the same file as `.threadbear/worktree.json`;
+  // a symlink to one writes it, and one that is a symlink runs what its name
+  // says. The runner adds what such a link points at (writeRunsAsCode).
   const homeDir = path.join(path.resolve(home), '.threadbear');
   const homes = [homeDir.toLowerCase(), canonicalPath(homeDir).toLowerCase()];
-  // A named stream (x.dat:task.js) on Windows: a patch can run one, and the
+  // A named stream (x.dat:task.js) on Windows: a setup can run one, and the
   // name it's checked by below drops the stream, so a write to one asks
   // whatever it's called (Codex's review, 18 Nov 2026). The default stream
   // (x.ts::$DATA) is the file itself, and is checked as that.
@@ -56,21 +55,20 @@ export function runsAsCodeByName(file: string, home: string = os.homedir()): boo
   return asked.flatMap((f) => [path.resolve(f), canonicalPath(f)]).some((p) => {
     const abs = p.toLowerCase();
     const dir = path.dirname(abs);
-    if (path.basename(dir) === 'patches' && path.basename(path.dirname(dir)) === '.threadbear' && ['.ts', '.js', '.mjs'].includes(path.extname(abs))) return true;
-    if (homes.some((h) => isInside(abs, h))) return true;
+    if (abs.split(/[\\/]/).includes('.threadbear') || homes.some((h) => isInside(abs, h))) return true;
     const name = path.basename(abs);
     if (name === '.mcp.json') return true;
     return path.basename(dir) === '.claude' && /^settings(\..*)?\.json$/.test(name);
   });
 }
 
-// Whether a write lands in a patch folder: any `.threadbear` folder, a
-// repo's or home's, by the path as written and as the disk has it, without
-// case (macOS and Windows name it either way). A repo's trusted patches
-// load whatever they hold, later versions too, so below Full access an
-// agent can't write there at all (docs/protocol/trust.md, "Who can change
-// a trusted repo's patches"): its edit tools are refused, and in Auto
-// Claude's classifier is told not to write one (auto-mode-rules.ts). Its
+// Whether a write lands in one of Threadbear's own folders: any
+// `.threadbear`, a repo's or home's, by the path as written and as the disk
+// has it, without case (macOS and Windows name it either way). A trusted
+// repo's worktree.json counts whatever it holds, later versions too, so
+// below Full access an agent can't write there at all (docs/protocol/trust.md,
+// "Who can change a trusted repo's setup"): its edit tools are refused, and in
+// Auto Claude's classifier is told not to write one (auto-mode-rules.ts). Its
 // shell isn't confined (Mike, 17 Dec 2026): patch-exposure.ts says what
 // covers that. On Windows also by the name
 // NTFS reads (`.threadbear.` and `.threadbear:x` are the folder).
@@ -121,7 +119,7 @@ export function agentPaths(cwd: string, p: string, home: string = os.homedir()):
 
 // What an agent below Full access is told when it tries.
 export const PATCH_FOLDER_REFUSED =
-  "Threadbear patch folders (.threadbear) can only be changed on Full access: a trusted repo's patches run as they are, so an agent that asks first can't write them. Ask the user to switch this thread to Full access, or to make the change themselves.";
+  "Threadbear's own folders (.threadbear) can only be changed on Full access: a trusted repo's worktree setup runs as it is, so an agent that asks first can't write it. Ask the user to switch this thread to Full access, or to make the change themselves.";
 
 // A path as NTFS reads each name in it, for the names a write can be spelt
 // in that the disk doesn't keep. `evil.ts::$DATA` is evil.ts (the default
@@ -154,10 +152,10 @@ export function hasNamedStream(file: string): boolean {
 // `file` with the symlinks on its way resolved and each name as the disk
 // spells it, as far as it exists; the rest as given. A link to something
 // not there yet is followed too: a Write through it makes its target, so
-// `notes.txt -> ~/.threadbear/patches/p.ts` is a patch (Codex review).
+// `notes.txt -> .threadbear/worktree.json` writes that (Codex review).
 export function canonicalPath(file: string, depth = 0): string {
   // On Windows by the names NTFS reads (windowsFileName), also for a file not
-  // there yet: `new.sh::$DATA` is the new.sh a patch names.
+  // there yet: `new.sh::$DATA` is the new.sh a setup names.
   const abs = path.resolve(IS_WINDOWS ? windowsFileName(file) : file);
   try {
     return fs.realpathSync.native(abs);

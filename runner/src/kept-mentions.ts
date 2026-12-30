@@ -21,6 +21,7 @@ import { constants } from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathNamedIn } from './platform.ts';
 
 type KeptFolder = { poolId: string; folder: string };
 
@@ -397,9 +398,11 @@ async function checkoutAt(dir: string): Promise<Checkout | undefined> {
   const line = (await readIfThere(dotGit))?.split('\n').find((l) => l.startsWith('gitdir:'));
   const to = line?.slice('gitdir:'.length).trim();
   if (!to) return undefined;
-  const gitDir = path.resolve(dir, to);
+  const gitDir = pathNamedIn(dir, to);
+  if (!gitDir) return undefined;
   const common = (await readIfThere(path.join(gitDir, 'commondir')))?.trim();
-  return { top: dir, common: await realPath(common ? path.resolve(gitDir, common) : gitDir) };
+  const at = common ? pathNamedIn(gitDir, common) : gitDir;
+  return at ? { top: dir, common: await realPath(at) } : undefined;
 }
 
 // The checkout `file` is in, looking up from it. `pastShut`: a folder that

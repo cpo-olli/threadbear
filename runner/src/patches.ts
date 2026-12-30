@@ -1,96 +1,52 @@
-// Patches: what a thread's folder gives the app beyond the transcript
-// (docs/threadbear-design/README.md): panels beside it and actions above
-// the composer. Two kinds:
+// What a thread's folder gives it by itself: the built-in panels (a `convex/`
+// folder gives the dashboard, an Xcode project the Simulator) and the repo's
+// own `.threadbear/worktree.json` (docs/protocol/patches.md). What plugins add
+// is plugin-panels.ts's. Named for the patch files Threadbear used to run,
+// which plugins replaced (docs/plugins-plan.md).
 //
-// - Built in, worked out from the folder alone: a `convex/` folder gives
-//   the dashboard, an Xcode project the Simulator.
-// - Patch files, `.threadbear/patches/*.ts` (or .js, .mjs) in the project
-//   and in `~/.threadbear/patches/` for every project. Each is a module
-//   whose default export says what it adds:
+// Both are found by walking up from the thread's folder to the home folder,
+// so a thread started in a package of a monorepo still gets the project's. A
+// thread in projects (projects.ts) gets the built-in panels of every folder of
+// those projects too, tagged with the folder and project: a thread in
+// ~/dev/me/misc that's about Poddle gets Poddle's dashboard.
 //
-//     export default {
-//       actions: [
-//         { title: "Reseed dev DB", run: "npx convex run seed:reset" },
-//         { title: "Explain the schema", prompt: "Read convex/schema.ts and explain it." },
-//       ],
-//       panels: [{ title: "Storybook", url: "http://localhost:6006" }],
-//       hooks: [{ title: "Typecheck", on: "turn.end", run: "npx tsc --noEmit", edited: "**/*.ts" }],
-//     }
-//
-//   The runner imports the file (Node runs TypeScript as it is) and reads
-//   that object; a file that can't be loaded is listed with its error and
-//   gives nothing. A project's file is only imported once its repo is
-//   trusted (patch-trust.ts): until then it's listed as `untrusted` and
-//   gives nothing, so opening a thread in someone else's repo runs none of
-//   it.
-//
-// Patches are found by walking up from the thread's folder to the home
-// folder, so a thread started in a package of a monorepo still gets the
-// project's; a parent folder's patches apply to every project under it.
-//
-// A thread in projects (projects.ts) also gets the patches of every folder
-// of those projects, found the same way from each. Those are tagged with
-// the folder and project, and their commands run in that folder rather
-// than the thread's: a thread in ~/dev/me/misc that's about Poddle gets
-// Poddle's dashboard and chips, and Poddle's Reseed runs in Poddle.
-//
-// Tool patches: a patch with `appliesTo` (globs of names, like
-// "*.tandem") belongs to a tool rather than a place. It applies to a
-// thread wherever a folder from the thread's own up holds a matching
-// name, and only there, and runs in that folder. They're found in every
-// project's folders, not just the thread's projects', so Tandem's patch
-// lives in Tandem's repo and a video folder with a .tandem file gets it
-// without being in the Tandem project.
-//
-// Live state: an action or panel can have `when` (hide it unless this
-// says true) and `badge` (a count drawn on its chip or rail button),
-// functions given the same context as a list panel's `items`. The runner
-// calls them when it reads the patches (applyLive) and every little while
-// for a thread that has any, so "Your turn" turns up once Mike has left
-// comments, without a turn.
+// A worktree.json is only listed as `untrusted`, and says nothing, until you
+// trust it (patch-trust.ts), so opening a thread in someone else's repo runs
+// none of it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { loginShell } from './system-tools.ts';
 import { isDirectory } from './fsutil.ts';
 import { looksRunnable } from './script-trust.ts';
 import { CLICKS_ONLY_NOTE, clicksOnly, IS_WINDOWS, realPath, realPathSync } from './platform.ts';
-import type { Action, Hook, ImageRef, Panel, PanelItem, PatchInfo } from './protocol.ts';
+import type { Action, ImageRef, Panel, PanelItem, PatchInfo } from './protocol.ts';
 import { LIMITS } from './protocol.ts';
 import { imageRefFor } from './media.ts';
 import { FolderCache } from './folder-cache.ts';
 import { hasLineBreak, stripEnvComment } from './linear-text.ts';
-import { automaticCommand, liveCommandProblem, patchFolderOf, TRUST_ALL, worktreeOf, type PatchGate } from './patch-trust.ts';
-import { folderHolding, isWorktreeJson, parseWorktreeJson, readWorktreeJsonBytes, WORKTREE_JSON_ID, worktreeJsonIn } from './worktree-json.ts';
-import { realpath, repoTop, isFile } from './module-scan.ts';
+import { automaticCommand, patchFolderOf, TRUST_ALL, worktreeOf, type PatchGate, type TrustVerdict } from './patch-trust.ts';
+import { folderHolding, parseWorktreeJson, readWorktreeJsonBytes, WORKTREE_JSON_ID, worktreeJsonIn } from './worktree-json.ts';
+import { realpath, isFile } from './module-scan.ts';
 import { digestOf } from './trusted-fs.ts';
-import { patchUrl } from './patch-imports.ts';
-import { sealStartupEnv } from './startup-env.ts';
 import { inBackground } from './background.ts';
-import { CUT_LOOKAHEAD, safeEnd, safeEndOfPartial } from './safe-cut.ts';
+import { CUT_LOOKAHEAD, cutWhole, safeEnd, safeEndOfPartial } from './safe-cut.ts';
 import { groupAlive, killGroup } from './proc.ts';
+import type { PluginSignIn } from './plugin-sign-ins.ts';
 
 export const CONVEX_DASHBOARD = 'https://dashboard.convex.dev';
 // `npx convex dev` on an anonymous (no account) deployment serves the
 // dashboard itself, from this port unless it's taken.
 export const CONVEX_LOCAL_DASHBOARD = 'http://127.0.0.1:6790';
-const PATCH_DIR = path.join('.threadbear', 'patches');
-export const PATCH_EXTENSIONS = ['.ts', '.js', '.mjs'];
 
-// Everything the folder's patches give a thread.
-export type PatchSet = { panels: Panel[]; actions: Action[]; hooks: Hook[]; patches: PatchInfo[] };
-export const EMPTY_PATCH_SET: PatchSet = { panels: [], actions: [], hooks: [], patches: [] };
+// Everything a thread's folder and its plugins give it.
+export type PatchSet = { panels: Panel[]; actions: Action[]; patches: PatchInfo[] };
+export const EMPTY_PATCH_SET: PatchSet = { panels: [], actions: [], patches: [] };
 
-// Loaded patch files by path, so a summary refresh doesn't import a file
-// whose mtime hasn't moved. One per runner.
-// `key`: the trust hash a project patch was loaded at (its mtime for one
-// trusted whatever it holds), so a new version loads again.
-export type PatchCache = Map<string, { key: string; loaded: LoadedPatch }>;
-type LoadedPatch = { info: PatchInfo; panels: Panel[]; actions: Action[]; hooks: Hook[]; worktree?: WorktreeConfig; appliesTo?: string[] };
+type Builtin = { info: PatchInfo; panels: Panel[] };
 
-// A patch's `worktree`: the repo gives each new thread a git worktree of
+// What a worktree.json says: the repo gives each new thread a git worktree of
 // its own (docs/thread-worktrees.md, worktrees.ts). Not part of PatchSet:
 // only the thread's own folder chain counts, which findWorktreePatch reads.
 // `keep` lists build caches (folders inside the repo) that make a
@@ -103,7 +59,7 @@ type LoadedPatch = { info: PatchInfo; panels: Panel[]; actions: Action[]; hooks:
 // the folder (a Convex deployment per worktree, elie-h's fork, 6 Nov), as a
 // branch landed by a squashed PR never counts as merged here.
 // `setupRun` and `teardownRun` are `setup` and `teardown` as they run, for
-// a patch trusted by its hash (bindAutomatic); absent, they run as written.
+// one trusted by its hash (bindAutomatic); absent, they run as written.
 // `heldSetup` is a setup the runner doesn't run (platform.ts, clicksOnly): the
 // thread's agent is asked to, unless `heldProblem` says why not.
 type WorktreeConfig = { setup?: string; check?: string; teardown?: string; keep?: string[]; setupRun?: string; teardownRun?: string; heldSetup?: string; heldProblem?: string };
@@ -111,68 +67,34 @@ type WorktreeConfig = { setup?: string; check?: string; teardown?: string; keep?
 // A folder of one of the thread's projects.
 export type ProjectFolder = { folder: string; projectId: string };
 
-// `toolFolders` are the folders of every project, where tool patches are
-// looked for (see the top of the file).
 export async function loadPatchSet(
   cwd: string,
   home: string = os.homedir(),
-  cache: PatchCache = new Map(),
   projectFolders: ProjectFolder[] = [],
-  toolFolders: string[] = [],
   dirs: FolderCache = new FolderCache(),
   gate: PatchGate = TRUST_ALL,
 ): Promise<PatchSet> {
-  const set: PatchSet = { panels: [], actions: [], hooks: [], patches: [] };
   const roots = projectRoots(cwd, projectFolders);
   // Everything below reads the disk through dirs, synchronously; this
   // reads it first without blocking, so those reads are all hits.
-  await warmPatchReads(dirs, cwd, home, roots, toolFolders);
-  // Built in first, so their panels come first: the thread's own, then
-  // its projects'.
-  for (const b of builtins(cwd, home, roots, dirs)) addPatch(set, b);
-  // Then the files: the thread's own chain (home's folder first), then
-  // each project folder's chain, then the other projects' tool patches,
-  // each patch folder once. A tool patch goes wherever its name is found,
-  // whichever folder it came from.
-  const seen = new Set<string>();
-  const add = (loaded: LoadedPatch, root?: ProjectFolder) => {
-    if (!loaded.appliesTo) return addPatch(set, inFolder(loaded, root));
-    const placed = placeTool(loaded, cwd, home, roots, dirs);
-    if (placed) addPatch(set, placed);
-  };
-  for (const { dir, source } of patchDirs(cwd, home, dirs)) {
-    seen.add(dir);
-    for (const file of patchFiles(dir, dirs)) add(await loadPatchFile(file, source, cache, dirs, gate));
-  }
-  for (const file of worktreeJsons(cwd, home, dirs)) add(await loadPatchFile(file, 'project', cache, dirs, gate));
-  for (const root of roots) {
-    for (const { dir, source } of patchDirs(root.folder, home, dirs)) {
-      if (seen.has(dir) || source === 'home') continue;
-      seen.add(dir);
-      for (const file of patchFiles(dir, dirs)) add(await loadPatchFile(file, source, cache, dirs, gate), root);
-    }
-  }
-  for (const folder of toolFolders) {
-    const dir = path.join(path.resolve(folder), PATCH_DIR);
-    if (seen.has(dir) || !dirs.isDir(dir)) continue;
-    seen.add(dir);
-    for (const file of patchFiles(dir, dirs)) {
-      const loaded = await loadPatchFile(file, 'project', cache, dirs, gate);
-      // Only the tools: the rest of another project's patches are for
-      // threads in that project. One not trusted yet can't say whether
-      // it's a tool, so it's asked about in that project's threads only.
-      if (loaded.appliesTo) add(loaded);
-    }
-  }
+  await warmReads(dirs, cwd, home, roots);
+  // The thread's own panels come first, then its projects'.
+  const set = builtinSet(cwd, home, roots, dirs);
+  for (const file of worktreeJsons(cwd, home, dirs)) set.patches.push({ ...(await loadWorktreeJson(file, dirs, gate)).info, id: freeId(set, WORKTREE_JSON_ID, folderHolding(file)) });
+  return set;
+}
+
+function builtinSet(cwd: string, home: string, roots: ProjectFolder[], dirs: FolderCache): PatchSet {
+  const set: PatchSet = { panels: [], actions: [], patches: [] };
+  for (const b of builtins(cwd, home, roots, dirs)) addBuiltin(set, b);
   nameClashingPanels(set, cwd);
   return set;
 }
 
 // Reads, off the event loop, what loadPatchSet's walk will ask dirs for:
-// each folder from the thread's own (and its projects') up to home, the
-// tool patches' project folders, their .threadbear/patches, the patch
-// files' times and the Convex projects' .env files.
-async function warmPatchReads(dirs: FolderCache, cwd: string, home: string, roots: ProjectFolder[], toolFolders: string[]): Promise<void> {
+// each folder from the thread's own (and its projects') up to home, their
+// worktree.json's times and the Convex projects' .env files.
+async function warmReads(dirs: FolderCache, cwd: string, home: string, roots: ProjectFolder[]): Promise<void> {
   const chain = new Set<string>([path.resolve(home)]);
   for (const start of [cwd, ...roots.map((r) => r.folder)]) {
     findUp(start, home, (d) => {
@@ -180,48 +102,12 @@ async function warmPatchReads(dirs: FolderCache, cwd: string, home: string, root
       return false;
     });
   }
-  const folders = [...chain, ...toolFolders.map((f) => path.resolve(f))];
-  await dirs.warmFolders(folders);
-  const dotDirs = folders.map((d) => path.join(d, path.dirname(PATCH_DIR))).filter((d) => dirs.isDir(d));
-  await dirs.warmFolders(dotDirs);
-  const patchFolders = dotDirs.map((d) => path.join(d, path.basename(PATCH_DIR))).filter((d) => dirs.isDir(d));
-  await dirs.warmFolders(patchFolders);
+  await dirs.warmFolders(chain);
+  await dirs.warmFolders([...chain].map((d) => path.dirname(worktreeJsonIn(d))).filter((d) => dirs.isDir(d)));
   await Promise.all([
-    dirs.warmMtimes([...patchFolders.flatMap((d) => patchFiles(d, dirs)), ...worktreeJsons(cwd, home, dirs)]),
+    dirs.warmMtimes(worktreeJsons(cwd, home, dirs)),
     dirs.warmTexts([...chain].filter((d) => isConvexProject(d, dirs)).flatMap((d) => ENV_FILES.map((f) => path.join(d, f)))),
   ]);
-}
-
-// Where a tool patch applies for a thread: the first folder from the
-// thread's own up to (not including) home holding a name its globs match,
-// else the same from each of its projects' folders. Home itself is skipped:
-// tools keep user-level settings there (like ~/.storybook), which would
-// otherwise match every thread under ~ and shadow a project folder's own.
-// Undefined when there's none, and the patch isn't the thread's at all.
-function placeTool(loaded: LoadedPatch, cwd: string, home: string, roots: ProjectFolder[], dirs: FolderCache): LoadedPatch | undefined {
-  const globs = loaded.appliesTo!;
-  const homeDir = path.resolve(home);
-  const matching = (dir: string): string[] => {
-    // A hidden name (.git, .storybook) only for a glob that starts with a
-    // dot itself, so "*" isn't every folder's .git but ".storybook" works.
-    return dirs
-      .names(dir)
-      .filter((n) => globs.some((g) => (!n.startsWith('.') || g.startsWith('.')) && path.matchesGlob(n, g)))
-      .sort();
-  };
-  for (const start of [{ folder: cwd } as { folder: string; projectId?: string }, ...roots]) {
-    let names: string[] = [];
-    const dir = findUp(start.folder, home, (d) => d !== homeDir && (names = matching(d)).length > 0);
-    if (!dir) continue;
-    const tag = start.projectId ? { projectId: start.projectId } : {};
-    return {
-      info: { ...loaded.info, folder: dir, matched: names.map((n) => path.join(dir, n)), ...tag },
-      panels: loaded.panels.map((p) => ({ ...p, ...tag })),
-      actions: loaded.actions.map((a) => ({ ...a, folder: dir, ...tag })),
-      hooks: loaded.hooks.map((h) => ({ ...h, folder: dir, ...tag })),
-    };
-  }
-  return undefined;
 }
 
 // The project folders that add anything: not the thread's own folder or
@@ -264,21 +150,21 @@ function inWorktree(folder: string, worktree: { top: string; main: string }, own
   return fs.existsSync(twin) ? twin : folder;
 }
 
-// The built-in patches: the thread's folder's, then each project folder's
+// The built-in panels: the thread's folder's, then each project folder's
 // that isn't the same project as one already found.
-function builtins(cwd: string, home: string, roots: ProjectFolder[], dirs: FolderCache): LoadedPatch[] {
-  const out: LoadedPatch[] = [];
+function builtins(cwd: string, home: string, roots: ProjectFolder[], dirs: FolderCache): Builtin[] {
+  const out: Builtin[] = [];
   const found = new Set<string>();
   const add = (start: string, root?: ProjectFolder) => {
     const convexDir = findUp(start, home, (d) => isConvexProject(d, dirs));
     if (convexDir && !found.has('convex@' + convexDir)) {
       found.add('convex@' + convexDir);
-      out.push(inFolder({ info: { id: 'convex', source: 'builtin' }, panels: [convexPanel(convexDir, dirs)], actions: [], hooks: [] }, root, convexDir));
+      out.push(inFolder({ info: { id: 'convex', source: 'builtin' }, panels: [convexPanel(convexDir, dirs)] }, root, convexDir));
     }
     const xcodeDir = findUp(start, home, (d) => hasXcodeProject(d, dirs));
     if (xcodeDir && !found.has('xcode@' + xcodeDir)) {
       found.add('xcode@' + xcodeDir);
-      out.push(inFolder({ info: { id: 'xcode', source: 'builtin' }, panels: [simulatorPanel(xcodeDir)], actions: [], hooks: [] }, root, xcodeDir));
+      out.push(inFolder({ info: { id: 'xcode', source: 'builtin' }, panels: [simulatorPanel(xcodeDir)] }, root, xcodeDir));
     }
   };
   add(cwd);
@@ -286,45 +172,37 @@ function builtins(cwd: string, home: string, roots: ProjectFolder[], dirs: Folde
   return out;
 }
 
-// Tags a patch from a project folder with where it came from and where
-// its commands run. The thread's own patches are left as they were.
-function inFolder(loaded: LoadedPatch, root: ProjectFolder | undefined, infoFolder?: string): LoadedPatch {
-  if (!root) return loaded;
+// Tags what a project folder gives with where it came from. The thread's own
+// is left as it was.
+function inFolder(b: Builtin, root: ProjectFolder | undefined, folder: string): Builtin {
+  if (!root) return b;
   const tag = { projectId: root.projectId };
-  return {
-    info: { ...loaded.info, folder: infoFolder ?? root.folder, ...tag },
-    panels: loaded.panels.map((p) => ({ ...p, ...tag })),
-    actions: loaded.actions.map((a) => ({ ...a, folder: a.folder ?? root.folder, ...tag })),
-    hooks: loaded.hooks.map((h) => ({ ...h, folder: root.folder, ...tag })),
-  };
+  return { info: { ...b.info, folder, ...tag }, panels: b.panels.map((p) => ({ ...p, ...tag })) };
 }
 
-// Adds a patch to the set; one whose name is already taken gets its
-// folder's name in front ("web:convex"), and so do its items' ids.
-function addPatch(set: PatchSet, loaded: LoadedPatch): void {
-  let patch = loaded;
-  if (set.patches.some((p) => p.id === loaded.info.id)) {
-    const folder = loaded.info.folder ?? (loaded.info.file ? folderHolding(loaded.info.file) : undefined);
-    const prefix = folder ? path.basename(folder) : 'other';
-    let id = `${prefix}:${loaded.info.id}`;
-    for (let n = 2; set.patches.some((p) => p.id === id); n++) id = `${prefix}:${loaded.info.id}-${n}`;
-    patch = renamePatch(loaded, id);
-  }
-  set.patches.push(patch.info);
-  set.panels.push(...patch.panels);
-  set.actions.push(...patch.actions);
-  set.hooks.push(...patch.hooks);
+// Adds one to the set; one whose name is already taken gets its folder's
+// name in front ("web:convex"), and so do its panels' ids.
+function addBuiltin(set: PatchSet, { info, panels }: Builtin): void {
+  const id = freeId(set, info.id, info.folder);
+  set.patches.push({ ...info, id });
+  set.panels.push(...panels.map((p) => ({ ...p, id: id + p.id.slice(info.id.length), patch: id })));
+}
+
+function freeId(set: PatchSet, id: string, folder: string | undefined): string {
+  const taken = (x: string) => set.patches.some((p) => p.id === x);
+  if (!taken(id)) return id;
+  const named = `${folder ? path.basename(folder) : 'other'}:${id}`;
+  let free = named;
+  for (let n = 2; taken(free); n++) free = `${named}-${n}`;
+  return free;
 }
 
 // Panels that would share a title, like the Convex dashboards of two of a
 // project's folders, get their folder's name after it ("Convex · web"), so
-// the tabs and rail buttons say which is which. A thread's own built-in
-// patches have no folder of their own and count as the thread's.
+// the tabs and rail buttons say which is which. A thread's own have no
+// folder of their own and count as the thread's.
 function nameClashingPanels(set: PatchSet, cwd: string): void {
-  const folderOf = (panel: Panel): string => {
-    const info = set.patches.find((p) => p.id === panel.patch);
-    return info?.folder ?? (info?.file ? folderHolding(info.file) : cwd);
-  };
+  const folderOf = (panel: Panel): string => set.patches.find((p) => p.id === panel.patch)?.folder ?? cwd;
   const byTitle = new Map<string, Panel[]>();
   for (const panel of set.panels) byTitle.set(panel.title, [...(byTitle.get(panel.title) ?? []), panel]);
   for (const [title, panels] of byTitle) {
@@ -335,22 +213,10 @@ function nameClashingPanels(set: PatchSet, cwd: string): void {
     const names = folders.map((f) => path.basename(f));
     const label = (f: string, i: number) =>
       names.filter((n) => n === names[i]).length > 1 ? `${path.basename(path.dirname(f))}/${names[i]}` : names[i];
-    // New objects: a patch file's panels are the cached module's own.
     panels.forEach((panel, i) => {
       set.panels[set.panels.indexOf(panel)] = { ...panel, title: `${title} · ${label(folders[i], i)}` };
     });
   }
-}
-
-function renamePatch(loaded: LoadedPatch, id: string): LoadedPatch {
-  const from = loaded.info.id;
-  const item = <T extends { id: string; patch: string }>(x: T): T => ({ ...x, id: id + x.id.slice(from.length), patch: id });
-  return {
-    info: { ...loaded.info, id },
-    panels: loaded.panels.map(item),
-    actions: loaded.actions.map(item),
-    hooks: loaded.hooks.map(item),
-  };
 }
 
 // Whether `dir` is `parent` or somewhere under it.
@@ -360,37 +226,8 @@ export function isInside(dir: string, parent: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-// The patch folders that apply to `cwd`: the home one, then each folder
-// from the top down to `cwd` itself (a deeper file wins a clash of ids, as
-// the later one in the list).
-export function patchDirs(cwd: string, home: string, dirs: FolderCache = new FolderCache()): { dir: string; source: 'home' | 'project' }[] {
-  const out: { dir: string; source: 'home' | 'project' }[] = [];
-  const homeDir = path.join(path.resolve(home), PATCH_DIR);
-  if (dirs.isDir(homeDir)) out.push({ dir: homeDir, source: 'home' });
-  const chain: string[] = [];
-  findUp(cwd, home, (dir) => {
-    chain.unshift(dir);
-    return false;
-  });
-  for (const dir of chain) {
-    const patchDir = path.join(dir, PATCH_DIR);
-    if (patchDir !== homeDir && dirs.isDir(patchDir)) out.push({ dir: patchDir, source: 'project' });
-  }
-  return out;
-}
-
-// Every project patch file a thread in `cwd` would read from its own
-// folder chain (not home's): what a first start trusts as already running.
-// Not a worktree.json, which no runner from before trust ever read.
-export function projectPatchFiles(cwd: string, home: string = os.homedir()): string[] {
-  const dirs = new FolderCache();
-  return patchDirs(cwd, home, dirs)
-    .filter((d) => d.source === 'project')
-    .flatMap((d) => patchFiles(d.dir, dirs));
-}
-
 // The `.threadbear/worktree.json` of each folder from `cwd` up, the nearest
-// last as patchDirs has it. Not home's: worktrees are a repo's own choice.
+// last. Not home's: worktrees are a repo's own choice.
 function worktreeJsons(cwd: string, home: string, dirs: FolderCache): string[] {
   const out: string[] = [];
   findUp(cwd, home, (dir) => {
@@ -401,182 +238,101 @@ function worktreeJsons(cwd: string, home: string, dirs: FolderCache): string[] {
   return out;
 }
 
-function patchFiles(dir: string, dirs: FolderCache): string[] {
-  return dirs
-    .names(dir)
-    .filter((n) => PATCH_EXTENSIONS.includes(path.extname(n)) && !n.endsWith('.d.ts') && !n.startsWith('.'))
-    .sort()
-    .map((n) => path.join(dir, n));
-}
+// One worktree.json as the thread's list has it, and what it says once it's
+// trusted.
+type Loaded = { info: PatchInfo; worktree?: WorktreeConfig };
 
-async function loadPatchFile(file: string, source: 'home' | 'project', cache: PatchCache, dirs: FolderCache = new FolderCache(), gate: PatchGate = TRUST_ALL): Promise<LoadedPatch> {
-  const json = isWorktreeJson(file);
-  const id = json ? WORKTREE_JSON_ID : path.basename(file, path.extname(file));
-  const mtimeMs = dirs.mtimeMs(file);
-  if (mtimeMs === undefined) return { info: { id, source, file, error: `can't read ${file}` }, panels: [], actions: [], hooks: [] };
-  // Before the cache: a file imported once whose repo isn't trusted now
-  // (or whose folder waits again) gives nothing, whatever's cached for it.
-  let files: string[] | undefined;
-  let blocked: Record<string, string> | undefined;
-  let guarded: { dir: string; hash: string; digests?: Record<string, string> } | undefined;
-  // Home's patches load as they are, unless their folder waits for you
-  // (patch-trust.ts, checkAlways).
-  if (source === 'home') {
-    let verdict;
-    try {
-      verdict = gate.checkHome?.(file);
-    } catch (e) {
-      return { info: { id, source, file, error: firstLine(e) }, panels: [], actions: [], hooks: [] };
-    }
-    if (verdict && !verdict.trusted && verdict.reason === 'unchecked') return { info: { id, source, file, error: `Not run: ${verdict.problem}` }, panels: [], actions: [], hooks: [] };
-    if (verdict && !verdict.trusted) return { info: { id, source, file, untrusted: verdict.reason, hash: verdict.hash, ...(verdict.changes ? { changes: verdict.changes } : {}) }, panels: [], actions: [], hooks: [] };
-    if (verdict?.trusted && verdict.guard) guarded = { dir: verdict.guard.dir, hash: verdict.guard.version, ...(verdict.digests ? { digests: verdict.digests } : {}) };
-  }
-  if (source === 'project') {
-    let verdict;
-    try {
-      verdict = await gate.check(file, mtimeMs);
-    } catch (e) {
-      return { info: { id, source, file, error: firstLine(e) }, panels: [], actions: [], hooks: [] };
-    }
+async function loadWorktreeJson(file: string, dirs: FolderCache, gate: PatchGate): Promise<Loaded> {
+  const info: PatchInfo = { id: WORKTREE_JSON_ID, source: 'project', file };
+  const failed = (error: string): Loaded => ({ info: { ...info, error } });
+  if (dirs.mtimeMs(file) === undefined) return failed(`can't read ${file}`);
+  try {
+    const verdict = await gate.check(file);
     // One trust can't check is an error, not a question: there's no
     // version of it to say yes to (patch-trust.ts).
-    if (!verdict.trusted && verdict.reason === 'unchecked') return { info: { id, source, file, error: `Not run: ${verdict.problem}` }, panels: [], actions: [], hooks: [] };
-    if (!verdict.trusted) return { info: { id, source, file, untrusted: verdict.reason, hash: verdict.hash, ...(verdict.helpers ? { helpers: verdict.helpers } : {}), ...(verdict.changes ? { changes: verdict.changes } : {}) }, panels: [], actions: [], hooks: [] };
-    files = verdict.files ? [...verdict.files] : undefined;
-    blocked = verdict.blocked;
-    if (verdict.guard) guarded = { dir: verdict.guard.dir, hash: verdict.guard.version, ...(verdict.digests ? { digests: verdict.digests } : {}) };
+    if (!verdict.trusted && verdict.reason === 'unchecked') return failed(`Not run: ${verdict.problem}`);
+    if (!verdict.trusted) return { info: { ...info, untrusted: verdict.reason, hash: verdict.hash, ...(verdict.changes ? { changes: verdict.changes } : {}) } };
     if (verdict.hash) {
-      // Its imports held to its `.threadbear` folder (patch-imports.ts).
       const placed = patchFolderOf(file);
-      if ('problem' in placed) return { info: { id, source, file, error: `Not run: ${placed.problem}` }, panels: [], actions: [], hooks: [] };
-      guarded = { dir: placed.dir, hash: verdict.hash, ...(verdict.digests ? { digests: verdict.digests } : {}) };
-    } else if (files) return { info: { id, source, file, error: "Not run: patch trust didn't say which version it checked." }, panels: [], actions: [], hooks: [] };
-  }
-  const key = guarded ? `t:${guarded.hash}` : `m:${mtimeMs}`;
-  const hit = cache.get(file);
-  if (!files) liveBindings.delete(file);
-  if (hit && hit.key === key) return files ? bindAutomatic(hit.loaded, file, files, blocked, guarded?.hash) : hit.loaded;
-  let loaded: LoadedPatch;
-  try {
-    // The query makes Node load the file again after an edit: a module URL
-    // is loaded once per process.
-    if (json) loaded = readWorktreeJson(id, source, file, guarded?.digests);
-    else {
-      const url = guarded ? patchUrl(file, guarded.dir, guarded.hash, guarded.digests) : `${pathToFileURL(file).href}?mtime=${mtimeMs}`;
-      // What automatic commands start from is the environment as it was
-      // before any patch's code ran here (startup-env.ts).
-      sealStartupEnv();
-      const mod = (await import(url)) as { default?: unknown };
-      loaded = readPatchModule(id, source, file, mod.default);
-    }
+      if ('problem' in placed) return failed(`Not run: ${placed.problem}`);
+    } else if (verdict.files) return failed("Not run: Threadbear didn't say which version it checked.");
+    const read = readWorktreeJson(file, verdict.digests);
+    if ('problem' in read) return failed(read.problem);
+    const bound = bindAutomatic(read.worktree, file, verdict);
+    if ('problem' in bound) return failed(bound.problem);
+    return { info: { ...info, ...(bound.skipped ? { liveError: CLICKS_ONLY_NOTE } : {}) }, worktree: bound.worktree };
   } catch (e) {
-    loaded = { info: { id, source, file, error: firstLine(e) }, panels: [], actions: [], hooks: [] };
+    return failed(firstLine(e));
   }
-  cache.set(file, { key, loaded });
-  return files ? bindAutomatic(loaded, file, files, blocked, guarded?.hash) : loaded;
 }
 
-// A repo's worktree.json as a patch with only a `worktree`: read, never run,
-// and as the bytes trust looked at.
-function readWorktreeJson(id: string, source: 'home' | 'project', file: string, digests?: Record<string, string>): LoadedPatch {
-  const failed = (error: string): LoadedPatch => ({ info: { id, source, file, error }, panels: [], actions: [], hooks: [] });
+// What it says, read as the bytes trust looked at. Anything malformed is an
+// error for the whole file: a half-read one would be confusing.
+function readWorktreeJson(file: string, digests?: Record<string, string>): { worktree: WorktreeConfig } | { problem: string } {
   const bytes = readWorktreeJsonBytes(file);
-  if (digests && digests[realPathSync(file)] !== digestOf('sha256', bytes)) return failed('Not run: it changed as it was being read.');
+  if (digests && digests[realPathSync(file)] !== digestOf('sha256', bytes)) return { problem: 'Not run: it changed as it was being read.' };
   const parsed = parseWorktreeJson(bytes);
-  return 'problem' in parsed ? failed(parsed.problem) : readPatchModule(id, source, file, { worktree: parsed.value });
+  if ('problem' in parsed) return parsed;
+  const worktree: WorktreeConfig = {};
+  for (const key of ['setup', 'check', 'teardown'] as const) {
+    const raw = Object.hasOwn(parsed.value, key) ? parsed.value[key] : undefined;
+    if (raw === undefined) continue;
+    if (typeof raw !== 'string' || !raw.trim()) return { problem: `worktree.${key} should be a command.` };
+    worktree[key] = raw;
+  }
+  const keep = Object.hasOwn(parsed.value, 'keep') ? parsed.value.keep : undefined;
+  if (keep !== undefined) {
+    const relative = (p: unknown) => typeof p === 'string' && p.trim() !== '' && !path.isAbsolute(p) && !p.split('/').includes('..');
+    if (!Array.isArray(keep) || !keep.length || !keep.every(relative)) return { problem: 'worktree.keep should be a list of folders inside the repo, like "desktop/target".' };
+    worktree.keep = keep as string[];
+  }
+  return { worktree };
 }
 
-// The patch version each bound automatic command (a hook's `exec`, a
-// setup's `setupRun`, a teardown's `teardownRun`) was approved by, so the runner can check the patch
-// still hashes to it just before running it: a script runs from the
-// folder, not from the bytes that were hashed.
+// The version each bound automatic command (a setup's `setupRun`, a teardown's
+// `teardownRun`) was approved by, so the runner can check the file still
+// hashes to it just before running it: a script runs from the folder, not
+// from the bytes that were hashed.
 const boundBy = new Map<string, { file: string; hash: string }>();
 export function automaticTrust(run: string): { file: string; hash: string } | undefined {
   return boundBy.get(run);
 }
 
-// What a trusted repo's patch's live functions' `sh` commands are held to
-// (liveCommandProblem), by patch file: the folder holding `.threadbear/`
-// (where its commands were followed from for the hash, and where they
-// run, except a tool patch's, which runs in the folder it applies in),
-// the files the hash covered, the scripts it can't follow, and the hash,
-// checked again before they run. A patch trusted whatever it holds (home's,
-// Threadbear's own) has none.
-type LiveBinding = { folder: string; files: string[]; blocked?: Record<string, string>; hash: string; tool: boolean };
-const liveBindings = new Map<string, LiveBinding>();
-
-// A trusted repo's patch's commands that run by themselves (its hooks and
-// worktree setup and teardown) as they'll run: each must be one hashed
-// script and plain words (automaticCommand), or the whole patch is refused
-// with why, as a patch whose code can't all be checked is. Those scripts
-// are outside `.threadbear/`, where an agent that asks first may write, so
-// they're held to the bytes you approved, checked again just before each
-// runs (automaticTrust, PatchTrustStore.verify). A copy, as `loaded` is
-// cached. Actions aren't held to it: one runs only when you press it, as
-// you, as written (runner/patches.ts, runAction).
-function bindAutomatic(loaded: LoadedPatch, file: string, files: string[], blocked?: Record<string, string>, hash?: string): LoadedPatch {
-  liveBindings.delete(file);
-  if (loaded.info.error) return loaded;
-  const note = (run: string) => {
-    if (hash) boundBy.set(run, { file, hash });
-    return run;
-  };
+// The setup and teardown as they'll run: each must be one hashed script and
+// plain words (automaticCommand), or the whole file is refused with why. Those
+// scripts are outside `.threadbear/`, where an agent that asks first may
+// write, so they're held to the bytes you approved, checked again just before
+// each runs (automaticTrust, PatchTrustStore.verify). One that's trusted
+// whatever it holds (no `files`) runs as written.
+function bindAutomatic(worktree: WorktreeConfig, file: string, { files, blocked, hash }: Extract<TrustVerdict, { trusted: true }>): { worktree: WorktreeConfig; skipped?: boolean } | { problem: string } {
+  if (!files) return { worktree };
   const folder = folderHolding(file);
-  const refuse = (what: string, problem: string): LoadedPatch => ({ info: { ...loaded.info, error: `Not run: its ${what} ${problem}` }, panels: [], actions: [], hooks: [] });
   // Windows, for now (platform.ts, clicksOnly): nothing of a trusted repo's
-  // patch runs by itself. Its hooks, setup and teardown go, not just their
-  // bound form: one without it runs as written (runner/patches.ts).
-  const quiet = Boolean(hash) && clicksOnly();
-  const skipped = quiet && (loaded.hooks.length > 0 || Boolean(loaded.worktree?.teardown));
-  const hooks: Hook[] = [];
-  for (const hook of quiet ? [] : loaded.hooks) {
-    const bound = automaticCommand(hook.command, folder, files, blocked);
-    if ('problem' in bound) return refuse(`hook "${hook.title}"`, bound.problem);
-    const boundHook: Hook = { ...hook, exec: note(bound.run) };
-    if (Object.hasOwn(hook, 'folder') && typeof hook.folder === 'string') setOwnData(boundHook, 'folder', hook.folder);
-    hooks.push(boundHook);
-  }
-  // Actions run from the folder holding .threadbear/, unless a project's
-  // folder or a tool's says otherwise.
-  const actions = loaded.actions.map((action) => {
-    if (action.kind !== 'command' || (Object.hasOwn(action, 'folder') && typeof action.folder === 'string')) return action;
-    const out = { ...action };
-    setOwnData(out, 'folder', realPathSync(folder));
-    return out;
-  });
-  let worktree = loaded.worktree;
-  if (quiet && worktree) {
+  // runs by itself. Its setup and teardown go, not just their bound form: one
+  // without it runs as written (runner/worktrees.ts).
+  if (hash && clicksOnly()) {
     // Kept aside for the thread's agent to run (setUpWorktree). Not held to
     // automaticCommand's rule, which is for what runs with nobody there: on
     // Windows that refuses any script that runs npm. But a file it names has
     // to be one that was approved: the look at what it runs stops at npm
     // (Codex's review, 25 Dec 2026).
-    const { setup, teardown: _teardown, ...rest } = worktree;
+    const { setup, teardown, ...rest } = worktree;
     const unseen = setup ? uncoveredFile(setup, folder, files) : undefined;
-    worktree = { ...rest, ...(setup ? { heldSetup: setup } : {}), ...(unseen ? { heldProblem: `trusting its patch doesn't cover ${unseen}. Write it as ./${unseen}, or put the steps in one script.` } : {}) };
+    return {
+      worktree: { ...rest, ...(setup ? { heldSetup: setup } : {}), ...(unseen ? { heldProblem: `trusting it doesn't cover ${unseen}. Write it as ./${unseen}, or put the steps in one script.` } : {}) },
+      skipped: Boolean(teardown),
+    };
   }
-  if (worktree?.setup) {
-    const bound = automaticCommand(worktree.setup, folder, files, blocked);
-    if ('problem' in bound) return refuse('worktree setup', bound.problem);
-    worktree = { ...worktree, setupRun: note(bound.run) };
+  const out = { ...worktree };
+  for (const part of ['setup', 'teardown'] as const) {
+    const command = worktree[part];
+    if (!command) continue;
+    const bound = automaticCommand(command, folder, files, blocked);
+    if ('problem' in bound) return { problem: `Not run: its worktree ${part} ${bound.problem}` };
+    if (hash) boundBy.set(bound.run, { file, hash });
+    out[`${part}Run`] = bound.run;
   }
-  // Held to the same: it runs by itself too, as the thread is archived.
-  if (worktree?.teardown) {
-    const bound = automaticCommand(worktree.teardown, folder, files, blocked);
-    if ('problem' in bound) return refuse('worktree teardown', bound.problem);
-    worktree = { ...worktree, teardownRun: note(bound.run) };
-  }
-  // Without a hash there's nothing to check a command against, so a live
-  // function's sh refuses everything (liveSh).
-  liveBindings.set(file, {
-    folder: realPathSync(folder),
-    files: [file, realPathSync(file), ...files],
-    ...(blocked ? { blocked } : {}),
-    hash: hash ?? '',
-    tool: loaded.appliesTo !== undefined,
-  });
-  return { ...loaded, ...(skipped ? { info: { ...loaded.info, liveError: CLICKS_ONLY_NOTE } } : {}), actions, hooks, ...(worktree ? { worktree } : {}) };
+  return { worktree: out };
 }
 
 // A script inside the repo that a command names and `files` (what was hashed)
@@ -603,331 +359,54 @@ function uncoveredFile(command: string, folder: string, files: string[]): string
   return undefined;
 }
 
-// Whether `key` is defined as an accessor (getter/setter) on `obj` or ANY
-// object in its prototype chain, including `Object.prototype` (verify-fix R3).
-function hasAccessor(obj: object, key: string): boolean {
-  let cur: object | null = obj;
-  while (cur) {
-    const desc = Object.getOwnPropertyDescriptor(cur, key);
-    if (desc) return Boolean(desc.get || desc.set);
-    cur = Object.getPrototypeOf(cur) as object | null;
-  }
-  return false;
-}
-
-// Defines `key` as an own enumerable data property so an inherited
-// `Object.prototype` setter/getter (e.g. `Object.prototype.command`) is never
-// invoked instead of storing the exact verified value.
-function setOwnData<T extends object, K extends keyof T>(obj: T, key: K, value: T[K]): void {
-  Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true });
-}
-
-// Turns a patch module's default export into actions and panels, with ids
-// from the patch's name and each title. Anything malformed is an error
-// for the whole file: a half-loaded patch would be confusing.
-export function readPatchModule(id: string, source: 'home' | 'project', file: string, value: unknown): LoadedPatch {
-  const info: PatchInfo = { id, source, file };
-  const problem = (text: string): LoadedPatch => ({ info: { ...info, error: text }, panels: [], actions: [], hooks: [] });
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return problem('The default export should be an object with actions and/or panels.');
-  }
-  for (const key of ['actions', 'hooks', 'worktree'] as const) {
-    if (hasAccessor(value, key)) return problem(`${key} cannot be a getter.`);
-  }
-  const v = value as { actions?: unknown; panels?: unknown; hooks?: unknown; worktree?: unknown; appliesTo?: unknown; icon?: unknown };
-  // The patch's own icon goes on each of its chips, so a row of chips from
-  // several patches says which one each came from (an action can have its own).
-  // It can also be a picture: the tool's own icon, so its chips and rail
-  // button are recognisable at a glance (see readIcon).
-  const patchIcon = readIcon(v.icon, file);
-  if (typeof patchIcon === 'string') return problem(`icon ${patchIcon}`);
-  if (patchIcon) Object.assign(info, patchIcon);
-  let appliesTo: string[] | undefined;
-  if (v.appliesTo !== undefined) {
-    const list = typeof v.appliesTo === 'string' ? [v.appliesTo] : v.appliesTo;
-    if (!Array.isArray(list) || !list.length || list.some((g) => typeof g !== 'string' || !g.trim() || g.includes('/'))) {
-      return problem('appliesTo should be a name glob like "*.tandem", or a list of them (names in a folder, no slashes).');
-    }
-    appliesTo = list.map((g: string) => g.trim());
-  }
-  // The when, badge, label and summary functions of the file's actions and
-  // panels, kept aside (see liveFunctions) once the whole file has passed.
-  // Only actions have a label and only panels a summary.
-  const live: [string, LiveFunctions][] = [];
-  const toggles = new Map<string, ToggleFunction>();
-  const liveOf = (kind: string, i: number, title: string, raw: { when?: unknown; badge?: unknown; label?: unknown; summary?: unknown; url?: unknown }, itemId: string): string | undefined => {
-    const fns: LiveFunctions = {};
-    for (const key of kind === 'panels' ? (['when', 'badge', 'summary'] as const) : (['when', 'badge', 'label'] as const)) {
-      if (raw[key] === undefined) continue;
-      if (typeof raw[key] !== 'function') return `${kind}[${i}] ("${title}") has a ${key} that isn't a function.`;
-      fns[key] = raw[key] as LiveFunction;
-    }
-    // A panel's url worked out for each thread (a port per worktree, say).
-    if (kind === 'panels' && typeof raw.url === 'function') fns.url = raw.url as LiveFunction;
-    if (fns.when || fns.badge || fns.label || fns.summary || fns.url) live.push([itemId.slice(id.length), fns]);
-    return undefined;
-  };
-  let worktree: WorktreeConfig | undefined;
-  if (v.worktree !== undefined) {
-    const w = v.worktree as { setup?: unknown; check?: unknown; teardown?: unknown; keep?: unknown };
-    if (!w || typeof w !== 'object' || Array.isArray(w)) return problem('worktree should be an object with setup and/or check.');
-    worktree = {};
-    for (const key of ['setup', 'check', 'teardown'] as const) {
-      if (hasAccessor(w, key)) return problem(`worktree.${key} cannot be a getter.`);
-      const raw = Object.hasOwn(w, key) ? w[key] : undefined;
-      if (raw === undefined) continue;
-      if (typeof raw !== 'string' || !raw.trim()) return problem(`worktree.${key} should be a command.`);
-      setOwnData(worktree, key, raw);
-    }
-    if (w.keep !== undefined) {
-      const keep = w.keep;
-      const relative = (p: unknown) => typeof p === 'string' && p.trim() !== '' && !path.isAbsolute(p) && !p.split('/').includes('..');
-      if (!Array.isArray(keep) || !keep.length || !keep.every(relative)) {
-        return problem('worktree.keep should be a list of folders inside the repo, like "desktop/target".');
-      }
-      worktree.keep = keep as string[];
-    }
-  }
-  const actions: Action[] = [];
-  const panels: Panel[] = [];
-  const hooks: Hook[] = [];
-  if (v.actions !== undefined) {
-    if (!Array.isArray(v.actions)) return problem('actions should be an array.');
-    for (const [i, raw] of v.actions.entries()) {
-      const a = raw as { title?: unknown; run?: unknown; prompt?: unknown; url?: unknown; note?: unknown; icon?: unknown; when?: unknown; badge?: unknown; label?: unknown };
-      if (!a || typeof a !== 'object') return problem(`actions[${i}] needs a title.`);
-      if (hasAccessor(a, 'run') || hasAccessor(a, 'title')) return problem(`actions[${i}] cannot use a getter.`);
-      // Read `run` before other fields so no side-effecting property can alter it.
-      const rawRun = Object.hasOwn(a, 'run') ? a.run : undefined;
-      if (typeof a.title !== 'string' || !a.title.trim()) return problem(`actions[${i}] needs a title.`);
-      const run = typeof rawRun === 'string' && rawRun.trim() ? rawRun : undefined;
-      const prompt = typeof a.prompt === 'string' && a.prompt.trim() ? a.prompt : undefined;
-      const url = a.url === undefined ? undefined : webPage(a.url);
-      if (url === null) return problem(`actions[${i}] ("${a.title}") has a url that isn't an http or https page.`);
-      const given = [run, prompt, url].filter(Boolean).length;
-      if (!given) return problem(`actions[${i}] ("${a.title}") needs run (a command), prompt (a message) or url (a page to open).`);
-      if (given > 1) return problem(`actions[${i}] ("${a.title}") should have one of run, prompt or url, not more.`);
-      const action: Action = { id: `${id}.${slug(a.title)}`, title: a.title.trim(), kind: run ? 'command' : prompt ? 'prompt' : 'url', patch: id };
-      if (run) setOwnData(action, 'command', run);
-      if (prompt) setOwnData(action, 'prompt', prompt);
-      if (url) setOwnData(action, 'url', url);
-      if (typeof a.note === 'string' && a.note.trim()) action.note = a.note.trim();
-      const own = readIcon(a.icon, file);
-      if (typeof own === 'string') return problem(`actions[${i}] ("${a.title}"): icon ${own}`);
-      Object.assign(action, own ?? patchIcon);
-      const liveProblem = liveOf('actions', i, action.title, a, action.id);
-      if (liveProblem) return problem(liveProblem);
-      actions.push(action);
-    }
-  }
-  if (v.panels !== undefined) {
-    if (!Array.isArray(v.panels)) return problem('panels should be an array.');
-    for (const [i, raw] of v.panels.entries()) {
-      const p = raw as { title?: unknown; url?: unknown; note?: unknown; icon?: unknown; items?: unknown; toggle?: unknown; when?: unknown; badge?: unknown; summary?: unknown };
-      if (!p || typeof p !== 'object' || typeof p.title !== 'string' || !p.title.trim()) return problem(`panels[${i}] needs a title.`);
-      const ownIcon = readIcon(p.icon, file);
-      if (typeof ownIcon === 'string') return problem(`panels[${i}] ("${p.title}"): icon ${ownIcon}`);
-      const panelId = `${id}.${slug(p.title)}`;
-      let panel: Panel;
-      if (typeof p.items === 'function') {
-        // A list panel: rows drawn by the app, from the function, called
-        // when the app asks (panels.render).
-        if (p.url !== undefined) return problem(`panels[${i}] ("${p.title}") should have url or items, not both.`);
-        panel = { id: panelId, title: p.title.trim(), kind: 'list', patch: id };
-        listFunctions.set(listKey(file, panelId.slice(id.length)), p.items as ItemsFunction);
-        // What a row's switch calls (panels.toggle, "Row toggles").
-        if (p.toggle !== undefined && typeof p.toggle !== 'function') return problem(`panels[${i}] ("${p.title}") has a toggle that isn't a function.`);
-        if (typeof p.toggle === 'function') toggles.set(panelId.slice(id.length), p.toggle as ToggleFunction);
-      } else if (typeof p.url === 'function') {
-        // Its url comes from the function, for each thread (applyLive):
-        // none until then, and a url panel without one isn't sent.
-        panel = { id: panelId, title: p.title.trim(), kind: 'url', patch: id };
-      } else {
-        // A page the web view can open: a scheme with //, or a data: page.
-        if (typeof p.url !== 'string' || !panelPage(p.url)) return problem(`panels[${i}] ("${p.title}") needs a url, or an items function.`);
-        panel = { id: panelId, title: p.title.trim(), kind: 'url', url: p.url.trim(), patch: id };
-      }
-      // Its own icon, else the patch's: a tool's picture on its rail button.
-      Object.assign(panel, ownIcon ?? patchIcon);
-      if (typeof p.note === 'string' && p.note.trim()) panel.note = p.note.trim();
-      const liveProblem = liveOf('panels', i, panel.title, p, panel.id);
-      if (liveProblem) return problem(liveProblem);
-      panels.push(panel);
-    }
-  }
-  if (v.hooks !== undefined) {
-    if (!Array.isArray(v.hooks)) return problem('hooks should be an array.');
-    for (const [i, raw] of v.hooks.entries()) {
-      const h = raw as { title?: unknown; on?: unknown; run?: unknown; edited?: unknown; tell?: unknown; note?: unknown };
-      if (!h || typeof h !== 'object' || typeof h.title !== 'string' || !h.title.trim()) return problem(`hooks[${i}] needs a title.`);
-      if (h.on !== 'turn.end') return problem(`hooks[${i}] ("${h.title}") needs on: "turn.end" (the one trigger so far).`);
-      if (hasAccessor(h, 'run')) return problem(`hooks[${i}] ("${h.title}") cannot use a getter for run.`);
-      const rawRun = Object.hasOwn(h, 'run') ? h.run : undefined;
-      if (typeof rawRun !== 'string' || !rawRun.trim()) return problem(`hooks[${i}] ("${h.title}") needs run (a command).`);
-      if (h.tell !== undefined && h.tell !== 'failures' && h.tell !== 'always' && h.tell !== 'never') {
-        return problem(`hooks[${i}] ("${h.title}") has tell "${String(h.tell)}"; it's "failures" (the default), "always" or "never".`);
-      }
-      if (h.edited !== undefined && (typeof h.edited !== 'string' || !h.edited.trim())) return problem(`hooks[${i}] ("${h.title}") has an edited that isn't a glob.`);
-      const hook: Hook = { id: `${id}.${slug(h.title)}`, title: h.title.trim(), on: 'turn.end', command: rawRun, tell: (h.tell as Hook['tell']) ?? 'failures', patch: id };
-      setOwnData(hook, 'command', rawRun);
-      if (typeof h.edited === 'string') hook.edited = h.edited.trim();
-      if (typeof h.note === 'string' && h.note.trim()) hook.note = h.note.trim();
-      hooks.push(hook);
-    }
-  }
-  const ids = new Set<string>();
-  for (const x of [...actions, ...panels, ...hooks]) {
-    if (ids.has(x.id)) return problem(`Two entries would both be called ${x.id}; give them different titles.`);
-    ids.add(x.id);
-  }
-  for (const key of [...liveFunctions.keys()]) if (key.startsWith(file + '\u0000')) liveFunctions.delete(key);
-  for (const [suffix, fns] of live) liveFunctions.set(listKey(file, suffix), fns);
-  for (const key of [...toggleFunctions.keys()]) if (key.startsWith(file + '\u0000')) toggleFunctions.delete(key);
-  for (const [suffix, fn] of toggles) toggleFunctions.set(listKey(file, suffix), fn);
-  const loaded: LoadedPatch = { info, panels, actions, hooks };
-  if (worktree) loaded.worktree = worktree;
-  if (appliesTo) loaded.appliesTo = appliesTo;
-  return loaded;
-}
-
-// A url panel's `{threadId}` filled in with the thread it's beside, so a
-// patch's page can tell which thread it's in (its "Ask in this thread",
-// say). Done as the summary is made, as the set is shared by every
-// thread in the folder. A url panel whose url function hasn't answered
-// yet has no page to show, so it isn't sent.
-export function withThreadId(panels: Panel[], threadId: string): Panel[] {
-  if (!panels.some((p) => p.url?.includes('{threadId}') || (p.kind === 'url' && !p.url))) return panels;
-  return panels.filter((p) => p.kind !== 'url' || p.url).map((p) => (p.url?.includes('{threadId}') ? { ...p, url: p.url.replaceAll('{threadId}', encodeURIComponent(threadId)) } : p));
-}
-
-// A url panel's page as the web view can open it: a scheme with //, or a
-// data: page. Undefined if it isn't one.
-function panelPage(v: unknown): string | undefined {
-  const s = typeof v === 'string' ? v.trim() : '';
-  return /^([a-z][a-z0-9+.-]*:\/\/\S|data:)/i.test(s) ? s : undefined;
-}
-
-// An action's url, normalised, if it's an http or https page; null if not.
-// Only web pages: a url chip opens in the browser of whatever device it was
-// pressed on, and the runner hands it to `open` for older apps, so a file:
-// or app scheme here would be a way to run things.
-export function webPage(value: unknown): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const u = new URL(value.trim());
-    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname ? u.href : null;
-  } catch {
-    return null;
-  }
-}
-
 // What gives a thread in `cwd` its own worktree: the first
-// `.threadbear/worktree.json`, or patch file with a `worktree`, from `cwd` up
-// (the nearest folder first, and in one its worktree.json). Home's
-// ~/.threadbear/patches never counts, and nor do project folders:
-// worktrees are a repo's own choice. `folder` holds the `.threadbear/`.
+// `.threadbear/worktree.json` from `cwd` up that can be used. Project folders
+// never count: worktrees are a repo's own choice. `folder` holds the
+// `.threadbear/`.
 export type WorktreePatch = WorktreeConfig & { patch: string; file: string; folder: string };
 
 export async function findWorktreePatch(
   cwd: string,
   home: string = os.homedir(),
-  cache: PatchCache = new Map(),
   dirs: FolderCache = new FolderCache(),
   gate: PatchGate = TRUST_ALL,
   strict = false,
 ): Promise<WorktreePatch | undefined> {
   for (const file of worktreePatchFiles(cwd, home, dirs)) {
-    const found = await readWorktreePatch(file, cache, dirs, gate);
-    if (strict && found && 'error' in found) throw new Error(`${file}: ${found.error}`);
-    if (found && !('error' in found)) return found;
+    const found = await readWorktreePatch(file, dirs, gate);
+    if (!('error' in found)) return found;
+    if (strict) throw new Error(`${file}: ${found.error}`);
   }
   return undefined;
 }
 
-// One patch file's `worktree`, if it loads and has one; `error` when it
-// doesn't load (untrusted, or refused), for saying why setup didn't run.
-export async function readWorktreePatch(
-  file: string,
-  cache: PatchCache = new Map(),
-  dirs: FolderCache = new FolderCache(),
-  gate: PatchGate = TRUST_ALL,
-): Promise<WorktreePatch | { error: string } | undefined> {
-  const loaded = await loadPatchFile(file, 'project', cache, dirs, gate);
-  if (loaded.info.error) return { error: loaded.info.error };
-  if (loaded.info.untrusted) return { error: "it isn't a version you've trusted." };
-  if (!loaded.worktree) return undefined;
-  return { ...loaded.worktree, patch: loaded.info.id, file, folder: folderHolding(file) };
+// What one says, or `error` when it can't be used (untrusted, or refused), for
+// saying why setup didn't run.
+export async function readWorktreePatch(file: string, dirs: FolderCache = new FolderCache(), gate: PatchGate = TRUST_ALL): Promise<WorktreePatch | { error: string }> {
+  const { info, worktree } = await loadWorktreeJson(file, dirs, gate);
+  if (info.error) return { error: info.error };
+  if (!worktree) return { error: "it isn't a version you've trusted." };
+  return { ...worktree, patch: info.id, file, folder: folderHolding(file) };
 }
 
-// The patch files findWorktreePatch would read, nearest folder first.
+// The files findWorktreePatch would read, nearest folder first.
 // Synchronous, so a thread with none can start without waiting.
 export function worktreePatchFiles(cwd: string, home: string = os.homedir(), dirs: FolderCache = new FolderCache()): string[] {
-  const jsons = worktreeJsons(cwd, home, dirs);
-  const patches = patchDirs(cwd, home, dirs)
-    .filter((d) => d.source === 'project')
-    .flatMap((d) => patchFiles(d.dir, dirs));
-  const depth = (file: string) => folderHolding(file).length;
-  // Folders up one path, so the longer is the nearer. Sorting keeps the rest in order.
-  return [...jsons, ...patches].sort((a, b) => depth(b) - depth(a));
+  return worktreeJsons(cwd, home, dirs).reverse();
 }
 
-// Whether a turn's edits make a hook run: no filter, or one of the edited
-// paths (relative to the thread's folder) matches its glob. A hook from a
-// project folder only sees edits inside that folder, and needs one.
-export function hookApplies(hook: Hook, editedPaths: Iterable<string>, cwd: string): boolean {
-  const hookFolder = Object.hasOwn(hook, 'folder') && typeof hook.folder === 'string' ? hook.folder : undefined;
-  if (!hook.edited && !hookFolder) return true;
-  const base = hookFolder ?? cwd;
-  for (const p of editedPaths) {
-    const rel = path.relative(base, path.resolve(cwd, p));
-    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
-    if (!hook.edited || path.matchesGlob(rel, hook.edited)) return true;
-  }
-  return false;
-}
-
-// An `icon` in a patch file: an SF Symbol name ("film"), or a picture,
-// which is a path (relative to the patch file, or from ~) to an image the
-// app can open (png, svg, icns, pdf, jpg) or to a .app, whose icon it
-// shows. Gives { icon } or { iconFile } (the absolute path), undefined for
-// none, or a string saying what's wrong (after "icon ").
-const ICON_EXTENSIONS = ['.png', '.svg', '.icns', '.pdf', '.jpg', '.jpeg', '.app'];
-function readIcon(raw: unknown, patchFile: string): { icon: string } | { iconFile: string } | undefined | string {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== 'string' || !raw.trim()) return 'should be an SF Symbol name like "film", or a path to a picture or an app.';
-  const value = raw.trim();
-  const isPath = /^(\.{1,2}\/|\/|~\/)/.test(value) || ICON_EXTENSIONS.includes(path.extname(value).toLowerCase());
-  if (!isPath) return { icon: value };
-  if (!ICON_EXTENSIONS.includes(path.extname(value).toLowerCase())) return `"${value}" should be a ${ICON_EXTENSIONS.join(', ')} file.`;
-  const full = value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : path.resolve(path.dirname(patchFile), value);
-  if (!fs.existsSync(full)) return `"${value}" isn't there (looked for ${full}).`;
-  return { iconFile: full };
-}
-
-export function slug(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'untitled';
-}
-
-// At most ERROR_LINE_CHARS: it goes to clients as a panel's note or a
-// patch's liveError, and a function can throw anything (a command's 12 MB
-// last line, Codex's review of the 16 MB sh cap, 13 Nov).
+// At most ERROR_LINE_CHARS: it goes to clients.
 const ERROR_LINE_CHARS = 500;
 function firstLine(e: unknown): string {
   const text = String((e as Error)?.message ?? e);
   const line = text.split('\n').find((l) => l.trim()) ?? 'Unknown error';
-  return line.length > ERROR_LINE_CHARS ? `${line.slice(0, ERROR_LINE_CHARS)}…` : line;
+  return line.length > ERROR_LINE_CHARS ? `${cutWhole(line, ERROR_LINE_CHARS)}…` : line;
 }
 
-// The built-in set alone, synchronous: what the first summary of a thread
-// shows before its patch files have been read.
+// The built-in panels alone, synchronous: what the first summary of a thread
+// shows before its folder has been read.
 export function projectPanels(cwd: string, home: string = os.homedir(), projectFolders: ProjectFolder[] = [], dirs: FolderCache = new FolderCache()): Panel[] {
-  const set: PatchSet = { panels: [], actions: [], hooks: [], patches: [] };
-  for (const b of builtins(cwd, home, projectRoots(cwd, projectFolders), dirs)) addPatch(set, b);
-  nameClashingPanels(set, cwd);
-  return set.panels;
+  return builtinSet(cwd, home, projectRoots(cwd, projectFolders), dirs).panels;
 }
 
 // The Convex dashboard for the project's deployment. `.env.local` (what
@@ -1131,361 +610,21 @@ function parseEnvWhere(text: string, test: (name: string) => boolean): string | 
 
 // ------------------------------------------------------------- rendering
 
-export type PanelRender = { image?: ImageRef; items?: PanelItem[]; note?: string };
+export type PanelRender = { image?: ImageRef; items?: PanelItem[]; note?: string; signIn?: PluginSignIn[] };
 
-// ------------------------------------------------------------ list panels
-
-// What list panels and live state run their functions' commands with.
-// `verify` hashes a trusted-by-hash patch afresh (PatchTrust.verify): its
-// sh commands run only while it's still the version that was trusted.
-export type LiveRunOptions = { sanitizePath?: boolean; top?: string };
-
-export type LiveContext = {
-  cwd: string;
-  threadId: string;
-  thread?: PatchThread;
-  run: (command: string, cwd: string, opts?: LiveRunOptions) => Promise<CommandOutcome>;
-  verify?: (file: string, hash: string) => boolean;
-  // Why a command can't run for a script it runs outside the repo it runs
-  // in (PatchTrust.outsideProblem), for any patch's; `all`, for one
-  // trusted whatever it holds, for the repo's own scripts too.
-  outside?: (command: string, dir: string, all?: boolean) => string | undefined;
-  timeoutMs?: number;
-};
-
-// `key`: what a command's output is shared under in one read; a bound
-// patch's checks are its own, so its refusals don't reach another's.
-// `close`: the function's call is over (it returned, threw or timed
-// out); a command it starts after that isn't run.
-// How much of a command's output a patch function's sh gets
-// (runPatchCommand). Was the 64 KB a message keeps, cut silently, so
-// `tandem waiting --json` on a folder of 32 projects (310 KB) reached the
-// Tandem patch as half a JSON document and its JSON.parse threw (13 Nov).
-export const PATCH_SH_MAX_BYTES = 16 * 1024 * 1024;
-
-// What sh resolves to: the command's whole output, or an error. Never
-// part of it: a function parsing it would fail somewhere far from the
-// cause, as Tandem's did.
-function shText(command: string, out: CommandOutcome): string {
-  // Only the start of its last line: the output can be megabytes now.
-  if (!out.ok) throw new Error(`${command} failed${out.exitCode !== undefined ? ` (exit ${out.exitCode})` : ''}: ${(out.text.trim().split('\n').pop() ?? '').slice(0, 1000)}`);
-  if (out.truncated) throw new Error(`${command} printed more than the ${Math.round(PATCH_SH_MAX_BYTES / 1024 / 1024)} MB a patch's sh reads`);
-  return out.text;
-}
-
-type LiveSh = { dir: string; key: string; run: (command: string) => Promise<CommandOutcome>; close: () => void };
-
-// How a patch's live function runs a command. A trusted-by-hash patch's
-// (liveBindings) run from the folder holding its `.threadbear/` (a tool
-// patch's from the folder it applies in), only while the patch still
-// hashes to the trusted version, checked afresh before each command (a
-// function can wait between two), only what liveCommandProblem allows,
-// and only while the function's call is still going; anything else is
-// refused as a failed command, never run. Others run in `cwd`, as written.
-function liveSh(file: string | undefined, cwd: string, ctx: LiveContext): LiveSh {
-  const bound = file ? liveBindings.get(file) : undefined;
-  let closed = false;
-  const refuse = (why: string): CommandOutcome => ({ ok: false, text: `Not run: ${why}`, truncated: false, durationMs: 0 });
-  const close = () => {
-    closed = true;
-  };
-  if (!bound) {
-    return {
-      dir: cwd,
-      key: cwd,
-      close,
-      run: async (command) => {
-        if (!file || !ctx.outside) return ctx.run(command, cwd);
-        const why = ctx.outside(command, cwd, true);
-        // With the PATH the check followed, not a login shell's.
-        return why ? refuse(why) : ctx.run(command, cwd, { sanitizePath: true, top: repoTop(realPathSync(cwd)) });
-      },
-    };
-  }
-  const dir = bound.tool ? cwd : bound.folder;
-  return {
-    dir,
-    key: `${dir}\u0000${file}`,
-    close,
-    run: async (command) => {
-      if (closed) return refuse('its function had already finished or timed out.');
-      if (bound.hash && clicksOnly()) return refuse(CLICKS_ONLY_NOTE);
-      if (!bound.hash || !(ctx.verify?.(file!, bound.hash) ?? false)) return refuse('its patch, or a file it runs, changed since it was trusted.');
-      // A tool patch runs in the folder it applies in, but its own repo's
-      // files are bound by the hash too: checked from both, so an absolute
-      // path to a script of the tool's that the hash didn't cover is refused.
-      const problem = liveCommandProblem(command, dir, bound.files, bound.blocked) ?? (bound.tool ? liveCommandProblem(command, bound.folder, bound.files, bound.blocked) : undefined);
-      if (problem) return refuse(problem);
-      const why = ctx.outside?.(command, dir);
-      if (why) return refuse(why);
-      return ctx.run(command, dir, { sanitizePath: true, top: repoTop(bound.folder) });
-    },
-  };
-}
-
-// Calls a live function, closing its sh the moment it returns: at once
-// for a plain value, so a microtask it queued can't start a command after
-// it (Codex's review, 6 Nov), and when its promise settles for an async
-// one. Every command is still checked and verified as it starts.
-function callThenClose(call: () => unknown, shIn: LiveSh): unknown {
-  let out: unknown;
-  try {
-    out = call();
-  } catch (e) {
-    shIn.close();
-    throw e;
-  }
-  if (out && typeof (out as Promise<unknown>).then === 'function') return Promise.resolve(out).finally(() => shIn.close());
-  shIn.close();
-  return out;
-}
-
-// What a list panel's `items` gets: where it applies, and `sh` to run a
-// command there (resolves with what it printed, rejects on failure); for
-// a patch trusted by its hash, from the folder holding its `.threadbear/`
-// and only what trusting it covers (liveSh).
-// `matched` is what made a tool patch apply: the paths its appliesTo
-// found (two .tandem files in a folder are two), and empty otherwise.
-// `thread` is the thread it's for: its title and its projects, so a patch
-// in a folder many threads share can show in only some of them
-// (`when: ({ thread }) => thread.projects.some(...)`).
-export type PatchThread = { title: string; projects: { id: string; title: string }[] };
-type ItemsContext = { cwd: string; threadId: string; thread: PatchThread; matched: string[]; sh: (command: string) => Promise<string> };
-const NO_THREAD: PatchThread = { title: '', projects: [] };
-type ItemsFunction = (ctx: ItemsContext) => unknown;
-
-// The `items` functions of loaded patch files, by file and the panel's id
-// without the patch's name (".worktrees"), which stays the same when
-// addPatch puts a folder's name in front of the patch's. Kept out of the
-// Panel itself, which goes over the wire. A file that loads again
-// replaces its entries.
-const listFunctions = new Map<string, ItemsFunction>();
-const listKey = (file: string, suffix: string) => `${file}\u0000${suffix}`;
-
-// The `toggle` functions of list panels, keyed like listFunctions: what a
-// row's switch calls (panels.toggle), with the row's `id` and the new `on`.
-type ToggleFunction = (ctx: ItemsContext & { id: string; on: boolean }) => unknown;
-const toggleFunctions = new Map<string, ToggleFunction>();
-
-const LIST_ITEMS_KEPT = 200;
-const LIST_TIMEOUT_MS = 20_000;
-
-// Fills a list panel by calling its patch's function. A throw, a timeout
-// or something that isn't a list of rows is a note instead.
-export async function renderListPanel(
-  panel: Panel,
-  set: PatchSet,
-  ctx: LiveContext,
-): Promise<PanelRender> {
-  const info = set.patches.find((p) => p.id === panel.patch);
-  const fn = info?.file ? listFunctions.get(listKey(info.file, panel.id.slice(panel.patch.length))) : undefined;
-  if (!fn) return { note: 'This panel has nothing to show.' };
-  // A row's switch only means something when the panel can answer a press.
-  const switches = info?.file ? toggleFunctions.has(listKey(info.file, panel.id.slice(panel.patch.length))) : false;
-  // A project folder's patch runs in that folder, as its actions do.
-  const cwd = info?.folder ?? ctx.cwd;
-  const shIn = liveSh(info?.file, cwd, ctx);
-  const sh = async (command: string) => shText(command, await shIn.run(command));
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const value = await Promise.race([
-      Promise.resolve().then(() => callThenClose(() => fn({ cwd, threadId: ctx.threadId, thread: ctx.thread ?? NO_THREAD, matched: info?.matched ?? [], sh }), shIn)),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`took over ${Math.round((ctx.timeoutMs ?? LIST_TIMEOUT_MS) / 1000)} seconds`)), ctx.timeoutMs ?? LIST_TIMEOUT_MS);
-      }),
-    ]);
-    if (!Array.isArray(value)) return { note: "The panel's items function didn't return a list." };
-    const items = value.slice(0, LIST_ITEMS_KEPT).map(panelItem).filter((x): x is PanelItem => x !== undefined);
-    return { items: switches ? items : items.map(({ toggle: _, ...rest }) => rest) };
-  } catch (e) {
-    return { note: `Couldn't fill this panel: ${firstLine(e)}` };
-  } finally {
-    clearTimeout(timer);
-    shIn.close();
-  }
-}
-
-// A row's switch pressed (panels.toggle): calls the list panel's toggle
-// function with the row's id and the new state, then fills the panel again
-// so the row shows what the patch now says. A throw or a timeout rejects
-// with its first line; a panel with no toggle function rejects at once.
-export async function toggleListPanel(panel: Panel, set: PatchSet, ctx: LiveContext, id: string, on: boolean): Promise<PanelRender> {
-  const info = set.patches.find((p) => p.id === panel.patch);
-  const fn = info?.file ? toggleFunctions.get(listKey(info.file, panel.id.slice(panel.patch.length))) : undefined;
-  if (!fn) throw new NoSwitches();
-  const cwd = info?.folder ?? ctx.cwd;
-  const shIn = liveSh(info?.file, cwd, ctx);
-  const sh = async (command: string) => shText(command, await shIn.run(command));
-  const timeoutMs = ctx.timeoutMs ?? LIST_TIMEOUT_MS;
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      Promise.resolve().then(() => callThenClose(() => fn({ cwd, threadId: ctx.threadId, thread: ctx.thread ?? NO_THREAD, matched: info?.matched ?? [], sh, id, on }), shIn)),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`took over ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
-      }),
-    ]);
-  } catch (e) {
-    throw new Error(`Couldn't switch it: ${firstLine(e)}`);
-  } finally {
-    clearTimeout(timer);
-    shIn.close();
-  }
-  return renderListPanel(panel, set, ctx);
-}
-
-// toggleListPanel's refusal for a panel with no toggle function: the
-// caller's mistake (-32602), not the patch's.
-export class NoSwitches extends Error {
-  constructor() {
-    super('This panel has no switches.');
-  }
-}
-
-// ------------------------------------------------------------ live state
-
-type LiveFunction = (ctx: ItemsContext) => unknown;
-type LiveFunctions = { when?: LiveFunction; badge?: LiveFunction; label?: LiveFunction; summary?: LiveFunction; url?: LiveFunction };
-
-// The when and badge functions of loaded patch files' actions and panels,
-// keyed like listFunctions. Kept off the items, which go over the wire.
-const liveFunctions = new Map<string, LiveFunctions>();
-
-const LIVE_TIMEOUT_MS = 10_000;
-
-function liveFor(set: PatchSet, item: { id: string; patch: string }): LiveFunctions | undefined {
-  const file = set.patches.find((p) => p.id === item.patch)?.file;
-  return file ? liveFunctions.get(listKey(file, item.id.slice(item.patch.length))) : undefined;
-}
-
-// Whether anything in the set has a when or badge, so is worth reading
-// again every little while.
-export function hasLive(set: PatchSet): boolean {
-  return [...set.actions, ...set.panels].some((x) => liveFor(set, x) !== undefined);
-}
-
-// The set as it stands now: each action and panel whose `when` isn't
-// true left out, and `badge` set from its function (a whole number above
-// zero, else none). All at once, each in its patch's folder; a command
-// two of them run (both asking `tandem status`) runs once. A function
-// that throws or takes too long hides its item (a when) or gives no badge,
-// and the patch shows the first such problem as `liveError`.
-export async function applyLive(set: PatchSet, ctx: LiveContext): Promise<PatchSet> {
-  if (!hasLive(set)) return set;
-  const timeoutMs = ctx.timeoutMs ?? LIVE_TIMEOUT_MS;
-  const ran = new Map<string, Promise<string>>();
-  const errors = new Map<string, string>();
-  const call = async (patch: string, fn: LiveFunction): Promise<unknown> => {
-    const info = set.patches.find((p) => p.id === patch);
-    const cwd = info?.folder ?? ctx.cwd;
-    const shIn = liveSh(info?.file, cwd, ctx);
-    const sh = (command: string) => {
-      const key = `${shIn.key}\u0000${command}`;
-      let out = ran.get(key);
-      if (!out) {
-        out = shIn.run(command).then((o) => shText(command, o));
-        ran.set(key, out);
-      }
-      return out;
-    };
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        Promise.resolve().then(() => callThenClose(() => fn({ cwd, threadId: ctx.threadId, thread: ctx.thread ?? NO_THREAD, matched: info?.matched ?? [], sh }), shIn)),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`took over ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-      shIn.close();
-    }
-  };
-  const settle = async <T extends { id: string; patch: string; title: string; badge?: number; summary?: string; url?: string }>(item: T): Promise<T | undefined> => {
-    const fns = liveFor(set, item);
-    if (!fns) return item;
-    // A badge, label or summary is worked out beside the `when`, not after
-    // it, so one failing on a Mac where the `when` hides the item isn't a
-    // problem: the app-store patch's badge, asking Apple through a script
-    // only Mike has, showed as "won't load" in every fork's check-up
-    // (discussions/85, 21 Nov). A failing `when` always is.
-    let whenFailed: string | undefined;
-    const otherFailed: string[] = [];
-    const other = <T>(fn: LiveFunction | undefined, read: (v: unknown) => T | undefined): Promise<T | undefined> | undefined =>
-      fn
-        ? call(item.patch, fn).then(read, (e: unknown) => {
-            otherFailed.push(firstLine(e));
-            return undefined;
-          })
-        : undefined;
-    // A url function is as a `when`: a panel with no page isn't shown.
-    let urlFailed: string | undefined;
-    const pageNow = fns.url
-      ? call(item.patch, fns.url).then(
-          (v) => panelPage(v) ?? ((urlFailed = `its url function gave ${JSON.stringify(v)?.slice(0, 80) ?? 'nothing'}, not a page`), undefined),
-          (e: unknown) => {
-            urlFailed = firstLine(e);
-            return undefined;
-          },
-        )
-      : undefined;
-    const [shown, badge, label, summary, page] = await Promise.all([
-      fns.when
-        ? call(item.patch, fns.when).then(
-            (v) => Boolean(v),
-            (e: unknown) => {
-              whenFailed = firstLine(e);
-              return false;
-            },
-          )
-        : true,
-      other(fns.badge, badgeCount),
-      other(fns.label, labelText),
-      other(fns.summary, summaryText),
-      pageNow,
-    ]);
-    const problem = whenFailed ?? (shown ? (urlFailed ?? otherFailed[0]) : undefined);
-    if (problem && !errors.has(item.patch)) errors.set(item.patch, problem);
-    if (!shown || (fns.url && !page)) return undefined;
-    const out = { ...item };
-    if (page) out.url = page;
-    if (label !== undefined) out.title = label;
-    delete out.badge;
-    delete out.summary;
-    if (badge !== undefined) out.badge = badge;
-    if (summary !== undefined) out.summary = summary;
-    return out;
-  };
-  const [actions, panels] = await Promise.all([Promise.all(set.actions.map(settle)), Promise.all(set.panels.map(settle))]);
-  return {
-    ...set,
-    actions: actions.filter((a): a is Action => a !== undefined),
-    panels: panels.filter((p): p is Panel => p !== undefined),
-    patches: set.patches.map((p) => (errors.has(p.id) ? { ...p, liveError: errors.get(p.id) } : p)),
-  };
-}
-
-// A summary function's answer as the card's text: a string, or a list of
+// A plugin panel's summary as the card's text: a string, or a list of
 // lines (empty ones dropped), at most SUMMARY_LINES lines of 120 characters.
 const SUMMARY_LINES = 4;
 export function summaryText(v: unknown): string | undefined {
   const lines = (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : [])
     .filter((l): l is string => typeof l === 'string')
-    .map((l) => l.trim().slice(0, 120))
+    .map((l) => cutWhole(l.trim(), 120))
     .filter(Boolean)
     .slice(0, SUMMARY_LINES);
   return lines.length ? lines.join('\n') : undefined;
 }
 
-// A label function's answer as the chip's title for now: a string, or
-// nothing to keep the title the patch gave.
-function labelText(v: unknown): string | undefined {
-  // One line: a chip is one line tall, and newlines would stack it.
-  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
-  return s ? s.slice(0, 60).trim() : undefined;
-}
-
-// A badge function's answer as a count: a number, a numeric string or a
+// A plugin panel's badge as a count: a number, a numeric string or a
 // list (its length), rounded down; nothing for zero or less.
 export function badgeCount(v: unknown): number | undefined {
   const n = Array.isArray(v) ? v.length : typeof v === 'string' && v.trim() ? Number(v) : typeof v === 'number' ? v : NaN;
@@ -1494,21 +633,15 @@ export function badgeCount(v: unknown): number | undefined {
 }
 
 export function panelItem(raw: unknown): PanelItem | undefined {
-  if (typeof raw === 'string') return raw.trim() ? { title: raw.trim().slice(0, 300) } : undefined;
+  if (typeof raw === 'string') return raw.trim() ? { title: cutWhole(raw.trim(), 300) } : undefined;
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.title !== 'string' || !r.title.trim()) return undefined;
-  const item: PanelItem = { title: r.title.trim().slice(0, 300) };
-  for (const k of ['detail', 'url', 'path', 'icon'] as const) if (typeof r[k] === 'string' && (r[k] as string).trim()) item[k] = (r[k] as string).trim().slice(0, 2000);
+  const item: PanelItem = { title: cutWhole(r.title.trim(), 300) };
+  for (const k of ['detail', 'url', 'path', 'icon'] as const) if (typeof r[k] === 'string' && (r[k] as string).trim()) item[k] = cutWhole((r[k] as string).trim(), 2000);
   if (r.tone === 'attention' || r.tone === 'failed' || r.tone === 'warning' || r.tone === 'working' || r.tone === 'done') item.tone = r.tone;
-  if (typeof r.section === 'string' && r.section.trim()) item.section = r.section.trim().slice(0, 80);
-  if (typeof r.trailing === 'string' && r.trailing.trim()) item.trailing = r.trailing.trim().slice(0, 24);
-  const t = r.toggle as Record<string, unknown> | undefined;
-  if (t && typeof t === 'object' && typeof t.id === 'string' && t.id.trim() && typeof t.on === 'boolean') {
-    item.toggle = { id: t.id.trim().slice(0, 200), on: t.on };
-    if (typeof t.icon === 'string' && t.icon.trim()) item.toggle.icon = t.icon.trim().slice(0, 100);
-    if (typeof t.title === 'string' && t.title.trim()) item.toggle.title = t.title.trim().slice(0, 80);
-  }
+  if (typeof r.section === 'string' && r.section.trim()) item.section = cutWhole(r.section.trim(), 80);
+  if (typeof r.trailing === 'string' && r.trailing.trim()) item.trailing = cutWhole(r.trailing.trim(), 24);
   return item;
 }
 
@@ -1530,7 +663,6 @@ export const simctlScreenshot: Screenshot = (file) =>
 // thread and panel, under `dir`), so a thread never collects screenshots.
 export async function renderPanel(panel: Panel, dir: string, screenshot: Screenshot = simctlScreenshot): Promise<PanelRender> {
   if (panel.kind !== 'image') return { note: 'This panel has nothing to render.' };
-  if (panel.patch !== 'xcode') return { note: `No renderer for ${panel.patch} panels.` };
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${panel.id}.png`);
   const tmp = `${file}.tmp`;
@@ -1556,7 +688,7 @@ export type CommandOutcome = { ok: boolean; exitCode?: number; text: string; tru
 // How long a command action may run. Long enough for a test suite, short
 // enough that a dev server started by mistake doesn't hold on for ever.
 const ACTION_TIMEOUT_MS = 10 * 60_000;
-// How long what a live command left running gets after SIGTERM before
+// How long what a command left running gets after SIGTERM before
 // SIGKILL (runCommand's `killGroup`).
 const KILL_GRACE_MS = 2000;
 
@@ -1566,21 +698,16 @@ const KILL_GRACE_MS = 2000;
 // shell and a short timeout.
 export function runCommand(
   command: string,
-  // `background`: builds and tests (a worktree's setup, turn hooks) run at
-  // background priority (background.ts). Buttons Mike presses don't.
+  // `background`: builds and tests (a worktree's setup, a plugin's checks) run
+  // at background priority (background.ts). Buttons Mike presses don't.
   // `killGroup`: when the shell exits (or times out), end what it left
   // running too: SIGTERM to its whole process group, then SIGKILL to
-  // whatever's still there after `killGraceMs`, so a live command's `&`
-  // can't outlive it (shell-allowlist.ts). A program that leaves the group
-  // (setsid, setpgid, a daemon that forks away) isn't reached; none on the
-  // live list does.
-  // `maxBytes`: how much of what it printed is kept, 64 KB unless said
-  // (what fits in a message). A patch function's sh asks for far more
-  // (PATCH_SH_MAX_BYTES): it parses the output itself, never sends it on.
-  opts: { cwd: string; env: Record<string, string | undefined>; shell?: string[]; timeoutMs?: number; background?: boolean; killGroup?: boolean; killGraceMs?: number; maxBytes?: number },
+  // whatever's still there after `killGraceMs`. A program that leaves the
+  // group (setsid, setpgid, a daemon that forks away) isn't reached.
+  opts: { cwd: string; env: Record<string, string | undefined>; shell?: string[]; timeoutMs?: number; background?: boolean; killGroup?: boolean; killGraceMs?: number },
 ): Promise<CommandOutcome> {
   const started = Date.now();
-  const maxBytes = opts.maxBytes ?? LIMITS.toolResultText;
+  const maxBytes = LIMITS.toolResultText;
   const [shellBin, ...shellArgs] = opts.shell ?? loginShell();
   const [bin, args] = opts.background ? inBackground(shellBin, [...shellArgs, command]) : [shellBin, [...shellArgs, command]];
   return new Promise((resolve) => {

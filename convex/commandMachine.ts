@@ -13,6 +13,10 @@ import { defineMachine } from '@convex-dev/state-machines';
 import { v } from 'convex/values';
 import { appSchema } from './schema';
 import { internal } from './_generated/api';
+import type { Doc } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
+import { cloudPlace } from './cloudControl';
+import { senderGone } from './commandSender';
 import { legacyState, type CommandState } from './commandStates';
 import { unlessStepping } from './stepping';
 
@@ -38,14 +42,15 @@ export const command = unlessStepping('commandState', () => defineMachine(
       runner: "Only the command's own runner takes and finishes it.",
     },
     events: {
-      sender: { QUEUE: {} },
+      sender: { QUEUE: {}, REPLACED: {} },
       phone: { CANCEL: {} },
-      runner: { TAKE: { attempt: v.optional(v.string()) }, FINISH: { ok: v.boolean() }, THREAD_ELSEWHERE: {}, SENDER_GONE: {}, TOO_LATE: {} },
+      runner: { TAKE: { attempt: v.optional(v.string()) }, FINISH: { ok: v.boolean() }, THREAD_ELSEWHERE: {}, SENDER_GONE: {}, TOO_LATE: {}, RESTARTED: {} },
       server: { EXPIRE: {}, LAPSE: {}, WAKE_FAILED: {} },
     },
     guards: {
       worked: "Its runner said it didn't work.",
       sameAttempt: 'Another take has it.',
+      kept: "Its thread doesn't show it already.",
     },
     states: {
       start: {
@@ -60,8 +65,13 @@ export const command = unlessStepping('commandState', () => defineMachine(
           WAKE_FAILED: { to: 'failed', effect: 'failed', description: 'The personal cloud runner could not be reached before it took this command.' },
           THREAD_ELSEWHERE: { to: 'failed', effect: 'elsewhere', description: 'Its thread moved to another runner or was deleted before it was taken, so this runner never runs it.' },
           SENDER_GONE: { to: 'failed', effect: 'senderGone', description: 'The sending device lost access or the owner key changed before the runner took the command.' },
-          TOO_LATE: { to: 'failed', effect: 'tooLate', description: "The user's change to a thread's access wasn't taken within seconds, and their app has shown the old one again, so it never applies." },
-          EXPIRED: { to: 'failed', effect: 'expire', description: 'Nobody took it in two weeks.' },
+          TOO_LATE: { to: 'failed', effect: 'tooLate', description: "It's no use any more, so it never applies: a change to a thread's access that wasn't taken within seconds, whose app has shown the old one again, or a sign-in's call to the cloud runner that nobody waits for now." },
+          EXPIRED: [
+            { guard: 'kept', description: "Tidying of a Cloud thread that its rows already show: it waits for Cloud however long that sleeps." },
+            { to: 'failed', effect: 'expire', description: 'Nobody took it in two weeks.' },
+          ],
+          REPLACED: { to: 'done', effect: 'done', description: 'A later change to the thread makes no odds of it (its name, given twice).' },
+          FINISH: finish,
           EXPIRE: { to: 'failed', effect: 'expire', description: 'The sweep finds it waiting past two weeks (rows from before timers).' },
         },
       },
@@ -71,8 +81,12 @@ export const command = unlessStepping('commandState', () => defineMachine(
         on: {
           TAKE: { guard: 'sameAttempt', description: 'The same take asking again after its answer was lost: told yes, and nothing changes.' },
           FINISH: finish,
-          LEASE_LAPSED: { to: 'lapsed', effect: 'lapse', description: 'It lapses, shown as failed. It is never handed out again, as it may have run.' },
-          LAPSE: { to: 'lapsed', effect: 'lapse', description: 'The sweep finds it taken past its lease (rows from before timers).' },
+          RESTARTED: { to: 'pending', guard: 'kept', effect: 'again', description: "Cloud has started again without saying it did it: it's asked again, before anything asked since." },
+          LEASE_LAPSED: [{ to: 'pending', guard: 'kept', effect: 'again', description: 'Tidying of a Cloud thread can be done twice, so it waits again.' }, { to: 'lapsed', effect: 'lapse', description: 'It lapses, shown as failed. It is never handed out again, as it may have run.' }],
+          LAPSE: [
+            { to: 'pending', guard: 'kept', effect: 'again', description: 'Likewise.' },
+            { to: 'lapsed', effect: 'lapse', description: 'The sweep finds it taken past its lease (rows from before timers).' },
+          ],
         },
       },
       lapsed: {
@@ -88,10 +102,14 @@ export const command = unlessStepping('commandState', () => defineMachine(
     guards: {
       worked: (_ctx, { event }) => event.ok,
       sameAttempt: (_ctx, { state, event }) => state.kind === 'taken' && event.attempt !== undefined && state.attempt === event.attempt,
+      // Not with Cloud gone for good, or whoever asked signed out (cloudTidy.ts).
+      kept: async (ctx, { row }) => row.kept === true && (await cloudPlace(ctx as unknown as QueryCtx))?.runnerId === row.runnerId && !(await senderGone(ctx as unknown as QueryCtx, row as Doc<'commands'>)),
     },
     effects: {
       queue: async () => ({ kind: 'pending' as const }),
       take: async (ctx, { id, event }) => legacy(ctx, id, { kind: 'taken', takenAt: Date.now(), ...(event.attempt !== undefined ? { attempt: event.attempt } : {}) }),
+      // `takenAt` stays, so its runner's late answer to that take still counts (sync.ts finishCommand).
+      again: async (ctx, { id }) => legacy(ctx, id, { kind: 'pending' }),
       done: async (ctx, { id }) => legacy(ctx, id, { kind: 'done', doneAt: Date.now() }),
       failed: async (ctx, { id }) => legacy(ctx, id, { kind: 'failed', doneAt: Date.now() }),
       cancel: async (ctx, { id }) => legacy(ctx, id, { kind: 'failed', doneAt: Date.now() }),

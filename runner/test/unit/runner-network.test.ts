@@ -67,6 +67,20 @@ test('a turn that lost the API waits, probes with backoff, and carries on once i
   assert.equal(h.net.probes.length, 2, 'no probing with nothing waiting');
 });
 
+test("Cloud stays up for a wait's first half hour, and no longer", async () => {
+  const h = netHarness();
+  assert.equal(h.runner.waitingLately(), false);
+  h.runner.create({ text: 'build the thing' });
+  h.adapter.last.init();
+  lose(h.adapter.last);
+  await tick();
+  assert.equal(h.runner.waitingLately(), true);
+  h.clock.advance(29 * 60_000);
+  assert.equal(h.runner.waitingLately(), true);
+  h.clock.advance(2 * 60_000);
+  assert.equal(h.runner.waitingLately(), false);
+});
+
 test('other failures never carry on by themselves', async () => {
   const h = netHarness();
   h.net.up = true;

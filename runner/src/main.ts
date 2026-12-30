@@ -6,11 +6,11 @@ import { findProfile } from './profile-find.ts';
 import { localDay, taskBadge, taskBadges, threadLive } from './task-badge.ts';
 import { Exposure, exposure, setExposure } from './patch-exposure.ts';
 import './win32-hide.ts';
-// Before any patch can run: patch trust reads files through its own copy of
-// node:fs, taken here (trusted-fs.ts, Daybreak 220).
+// Early: the trust code reads files through its own copy of node:fs, taken
+// here (trusted-fs.ts, Daybreak 220).
 import './trusted-fs.ts';
 import { patientConnects } from './network-cause.ts';
-import { onYearToken, useYearTokenHome } from './year-token.ts';
+import { onYearToken, rememberToken, useYearTokenHome } from './year-token.ts';
 import { YearTokenMaker } from './year-token-maker.ts';
 import { realCopy } from './real-copy.ts';
 import { execFile } from 'node:child_process';
@@ -32,7 +32,7 @@ import { startArchivedWorktreeSweep, startBorrowSweep } from './runner/worktrees
 import { win32Helper } from './win32-helper.ts';
 import { RELEASE, markConfigStop, markGoodLater, onStopRequest, onSupervisorGone, ownCheckout, readRelease, readState, requestHandover, supervised, takeRollbackNotice, tellLaunchListening } from './release.ts';
 import type { RunnerUpdates } from './runner.ts';
-import { dropScheduled, outsideElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, takeOver, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
+import { dropScheduled, outsideElsewhere, reachElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, takeOver, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
 import { RunnerUpdater, releaseTreeAt, releaseTreeAtAsync } from './update.ts';
 import { forgetProven, noteProven, readProven } from './proven-runners.ts';
 import { RELEASE_NOTES_SYSTEM, SETTLE_MS, Upstream } from './upstream.ts';
@@ -56,19 +56,24 @@ import { KeepAwake } from './keep-awake.ts';
 import { experimentOn } from './experiments.ts';
 import { AgentArchive, ARCHIVE_EXPERIMENT, ARCHIVE_MCP_NAME, archiveMcpServer, archiveMethods } from './agent-archive.ts';
 import { ElsewhereSearch } from './archive-elsewhere.ts';
-import { carryShare, type AskedBy } from './archive-share.ts';
-import { ARCHIVE_SEARCH_EXPERIMENT, ArchiveSearch, FolderPrivacy, keptThreadIds, lockHolderAlive, type IndexedThread } from './archive-search.ts';
+import { archiveSwitches, type AskedBy } from './archive-share.ts';
+import { ArchiveSearch, FolderPrivacy, keptThreadIds, lockHolderAlive, type IndexedThread } from './archive-search.ts';
 import { askMethods, ThreadAsk } from './thread-ask.ts';
 import { PluginEngine } from './plugin-engine.ts';
 import { PluginDirectory, directoryBase, listedPlugin, pluginDirectoryMethods } from './plugin-directory.ts';
 import { PluginFinder, pluginFinderMethods } from './plugin-finder.ts';
+import { PluginAppPanels, pluginAppPanelMethods } from './plugin-app-panels.ts';
 import { PluginPanels } from './plugin-panels.ts';
+import { PluginSections, pluginSectionMethods } from './plugin-sections.ts';
+import { worksIn } from './plugin-projects.ts';
+import { isLocalPath } from './platform.ts';
+import { PluginSignIns, pluginSignInMethods } from './plugin-sign-ins.ts';
 import { PluginServers } from './plugin-servers.ts';
 import { prDraftMethods, saidIn } from './pr-draft.ts';
 import { AgentPluginsStore, agentPluginMethods, wrapStdioWithCwd, type RunnerMcpServer } from './agent-plugins.ts';
 import { MemorySync } from './memory-sync.ts';
 import { listMemoryAccess, setMemoryAccess, type MemoryAccessDeps } from './memory-access.ts';
-import { clearArchiveOf, listArchiveAccess, setArchiveAccess, setArchiveSearch, usersOnly } from './archive-access.ts';
+import { clearArchiveOf, listArchiveAccess, setArchiveSearch, usersOnly } from './archive-access.ts';
 import { learningProject, MemoryVault, mainCheckoutPath, memoryToolControl, memoryVaultMethods, runnerVaultHooks } from './memory-vault.ts';
 import { RULES_PATH, rulesForThread, VaultRules, writesGlobalRules } from './vault-rules.ts';
 import { ruleProposalHost } from './rule-cards.ts';
@@ -89,7 +94,8 @@ import { createLogger } from './log.ts';
 import { hidIdleMs, isAtMac, screenLocked } from './presence.ts';
 import { ThreadStore, type ThreadRecord } from './store.ts';
 import { AccountRegistry } from './accounts.ts';
-import { ClaudeAdapter, cliEnv } from './adapters/claude/adapter.ts';
+import { NewLogins } from './new-logins.ts';
+import { ClaudeAdapter, cliEnv, newLoginEnv } from './adapters/claude/adapter.ts';
 import { REFUSALS_FILE, SignInState } from './sign-in-state.ts';
 import { ProcessRegistry, killGroup, processInfo } from './proc.ts';
 import { Runner } from './runner.ts';
@@ -115,14 +121,21 @@ import { Relay } from './relay.ts';
 import { applyShared, LoginSharer, mergedList, openShared, type SharedLogin } from './login-share.ts';
 import { CloudArrivals } from './cloud-arrivals.ts';
 import { CloudFolders, type Prepared } from './cloud-folders.ts';
+import { CloudSprites } from './cloud-sprites.ts';
+import { isInside } from './patches.ts';
+import { SpritesClient } from './sprites-api.ts';
+import { spritesAccess } from './sprites-key.ts';
 import { GitHubSignIn, type GitHubState } from './github-sign-in.ts';
+import { CodexSignIn, type CodexSignInState } from './codex-sign-in.ts';
+import { CloudCodex } from './cloud-codex.ts';
+import { cloudMethods } from './cloud-methods.ts';
 import { CloudStarts, newCloudStart, repoForCloud } from './cloud-starts.ts';
 import { CloudRunner, setSealKey } from './cloud-runner.ts';
 import { FlyConnect } from './fly-connect.ts';
 import { RpcServer } from './rpc.ts';
 import { AppSeen } from './app-seen.ts';
 import { realClock } from './clock.ts';
-import { CloudIdle } from './cloud-idle.ts';
+import { CATCH_UP_MS, CloudIdle } from './cloud-idle.ts';
 import { acquireLock } from './lock.ts';
 import { atomicWriteFileSync, guardRunnerPaths, isDirectory, isRunnerSecret, readJsonSync, removeTempFiles, removeTempFilesAsync } from './fsutil.ts';
 import { mailScriptProtection, protectedRunnerPaths } from './secrets-guard.ts';
@@ -136,6 +149,7 @@ import { InstructionsStore, instructionsMethods } from './instructions.ts';
 import { ConvexSync, defaultRunnerName, ensureRunnerId, readSyncKey, LIVE_REQUEST_API_VERSION, SHARE_LOGINS_API_VERSION, MAX_STARRED_MODELS, validStarredModelKey, validateUserPrefsPatch } from './sync.ts';
 import { ClockJumpWatch } from './clock-jump.ts';
 import { pushFailingText } from './push-failing.ts';
+import { otherFullText, storageFullText } from './storage-full.ts';
 import { Scrubber } from './scrub.ts';
 import { useScrubForCuts } from './safe-cut.ts';
 import { redactSecrets } from './redaction.ts';
@@ -154,8 +168,8 @@ import { FAILED_SHOWN_MS, MovePreviews, Moves, moveInfoFrom, movingPacked, previ
 import type { RemoteThreads } from './thread-index.ts';
 import { elsewhereInInbox } from './inbox-empty.ts';
 import { FarReports, ROWS as FAR_ROWS, TICK_MS as FAR_TICK_MS, type FarRow } from './far-reports.ts';
-import { ceilingMode, higherMode, lowerMode } from './runner/ceiling.ts';
-import { EFFORT_LEVELS, ErrorCode, RpcError, isPermissionMode, type EffortLevel, type PermissionMode } from './protocol.ts';
+import { ceilingMode, lowerMode } from './runner/ceiling.ts';
+import { EFFORT_LEVELS, ErrorCode, RpcError, isPermissionMode, type Account, type EffortLevel, type PermissionMode } from './protocol.ts';
 import { ArtifactWatches } from './artifact-watch.ts';
 import { ownFolder } from './secrets.ts';
 
@@ -165,10 +179,10 @@ export const REPORTS_LISTENING = true;
 
 async function main(): Promise<void> {
   patientConnects();
-  // Windows: nothing the runner starts (a CLI, a patch's command, a hook,
+  // Windows: nothing the runner starts (a CLI, a plugin's command, a hook,
   // npm's cmd.exe) runs a program from the folder it's in by name, as cmd.exe
   // otherwise does before PATH (a node.exe beside a package.json would run
-  // for `node x.js`, unseen by patch trust: Codex's reviews, 18 Nov 2026).
+  // for `node x.js`, unseen by Threadbear: Codex's reviews, 18 Nov 2026).
   if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
   // How long each part of a start takes, said once listening ('started in'),
   // so a slow restart shows where the time went.
@@ -275,16 +289,15 @@ async function main(): Promise<void> {
   } catch {
     // broken since it was loaded: the checks below say so
   }
-  // When an agent below Full access could have written a patch folder with
+  // When an agent below Full access could have written a .threadbear folder with
   // nothing to stop it, kept across restarts (patch-exposure.ts).
   setExposure(new Exposure({ file: path.join(cfg.home, 'patch-exposure.json') }));
   process.on('exit', () => exposure().flush());
 
   useYearTokenHome(cfg, !copyOfReal && !errorEnv.devRunner);
 
-  // Thread search here, and whether its threads go to Convex for the user's other computers (archive-share.ts).
-  const searchOn = () => experimentOn(cfg.home, ARCHIVE_SEARCH_EXPERIMENT);
-  const shareOn = copyOfReal ? () => false : carryShare(cfg.home, (e) => log.warn('the switch for sharing threads for search could not be written down', { error: e instanceof Error ? e.message : String(e) }));
+  // Thread search here, and whether it sends its threads to Convex for the user's other computers (archive-share.ts).
+  const threadSearch = archiveSwitches(cfg.home, !!copyOfReal);
   if (!fs.existsSync(cfg.claudePath)) log.warn('claude CLI not found', { path: cfg.claudePath });
   // A sync or gateway URL that would send keys in the clear (secure-url.ts):
   // left unused, and said here as well as in tb status and Settings > Connectors.
@@ -338,7 +351,9 @@ async function main(): Promise<void> {
   const accounts = new AccountRegistry(cfg, usage);
   // Which Claude logins are signed out or ending soon, from the CLI's own
   // `auth status` (sign-in-state.ts); the registry puts it on every account.
-  const signIn = new SignInState({ claudePath: cfg.claudePath, accounts: () => accounts.list(), env: (a) => cliEnv(a), clock: realClock, log, file: path.join(cfg.home, REFUSALS_FILE), cwd: paths.run(cfg.home) });
+  const newLogins = new NewLogins(cfg, cfg.accountsDir ?? path.join(cfg.home, 'accounts'));
+  newLogins.onAdded = () => accounts.rescanNow();
+  const signIn = new SignInState({ claudePath: cfg.claudePath, accounts: () => accounts.list(), adding: { logins: newLogins, env: (a) => newLoginEnv(a) }, env: (a) => cliEnv(a), clock: realClock, log, file: path.join(cfg.home, REFUSALS_FILE), cwd: paths.run(cfg.home) });
   accounts.signIn = signIn;
   // Year-long token… asked from another Mac (docs/protocol.md, accounts.yearToken).
   const tokenMaker = new YearTokenMaker({ claudePath: cfg.claudePath, env: (a) => cliEnv(a), log });
@@ -483,6 +498,9 @@ async function main(): Promise<void> {
   // Agent Archive's own MCP server and trusted Agent Plugins (agent-plugins.ts),
   // read at each session's start.
   let pluginServers: PluginServers | undefined;
+  let pluginSections: PluginSections | undefined;
+  let pluginSignIns: PluginSignIns | undefined;
+  let pluginAppPanels: PluginAppPanels | undefined;
   // Ends a plugin's server once its plugin is off or its last open thread is
   // archived. While another runner is finishing its threads' turns they aren't
   // here to say they have the panel open, so then only its plugin counts.
@@ -497,13 +515,19 @@ async function main(): Promise<void> {
     claudeMainDir: cfg.claudeMainDir,
     codexMainDir: cfg.codexMainDir,
     publish: (payload) => runner.publish({ method: 'plugins.updated', params: payload }),
-    uiOn: () => experimentOn(cfg.home, 'plugins'),
     suggestingFolders: () => runner?.suggestingFolders() ?? [],
     uiChanged: () => {
       runner?.rereadAllPatches();
       sweepServers();
+      pluginSections?.changed();
+      pluginSignIns?.changed();
+      pluginAppPanels?.changed();
     },
+    signIns: (plugin) => pluginSignIns?.of(plugin) ?? [],
+    account: (plugin) => pluginSignIns?.account(plugin),
+    appPanels: () => pluginAppPanels?.list() ?? [],
     handedOver: () => draining,
+    wasOff: () => (peekRunnerJson(cfg.home).experiments as Record<string, unknown> | undefined)?.plugins !== true,
     // Made just below; asked for only once there's a list to say anything.
     directory: {
       blocked: (files, ownerId) => pluginDirectory?.blocked(files, ownerId),
@@ -514,7 +538,6 @@ async function main(): Promise<void> {
     home: cfg.home,
     log,
     store: agentPlugins,
-    on: () => experimentOn(cfg.home, 'plugins'),
     base: directoryBase(process.env.THREADBEAR_PLUGIN_DIRECTORY),
     now: () => realClock.now(),
     handedOver: () => draining,
@@ -570,8 +593,8 @@ async function main(): Promise<void> {
     claudePath: cfg.claudePath,
     registry,
     log,
-    mcpServersFor: (threadId) => ({
-      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, () => memoryTools, () => taskControl, archiveToolsFor(threadId), runner.councilToolFor(threadId), experimentOn(cfg.home, 'plugins')),
+    mcpServersFor: (threadId, inSprite) => ({
+      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, () => memoryTools, () => taskControl, archiveToolsFor(threadId), runner.councilToolFor(threadId), inSprite ? runner.spriteSeat(threadId) : undefined),
       ...Object.fromEntries(
         Object.entries(sessionMcpServers({threadId,provider:'claude'})).map(([name, server]) => [
           name,
@@ -889,6 +912,7 @@ async function main(): Promise<void> {
     },
     signIn,
     tokenMaker,
+    newLogins,
     clock: realClock,
     log,
     models,
@@ -902,6 +926,7 @@ async function main(): Promise<void> {
   });
   // Until it is listening (below): see Runner.holdWaits.
   runner.holdWaits = true;
+  runner.holdSnoozes = !!cloudMachineId;
   const settings = new SettingsService({
     config: cfg,
     publish: (n) => {
@@ -971,11 +996,42 @@ async function main(): Promise<void> {
   runner.scheduleCeiling = (id) => (scheduler ? scheduler.ceilingById(id) : 'ask');
   // A thread a draining runner keeps, starting one here (create_thread from
   // its kept turn): its mode as that runner says it.
-  runner.modeElsewhere = (id) => peers.find(id)?.permissionMode;
+  runner.modeElsewhere = (id) => reachElsewhere(runner, peers.find(id));
   // Before start, which finishes cleaning up worktrees a plugin's server may still be running in.
   const pluginEngine = new PluginEngine({ log });
+  pluginSignIns = new PluginSignIns({
+    secrets: paths.secrets(cfg.home),
+    on: (id) => agentPlugins.activeById(id),
+    keeps: (id) => agentPlugins.keepsSignIns(id),
+    changed: (id) => {
+      runner.pluginPanels?.accountChanged(id);
+      pluginSections?.accountChanged(id);
+      pluginAppPanels?.accountChanged(id);
+      agentPlugins.tell();
+    },
+    said: () => agentPlugins.tell(),
+    known: (value) => scrubber.known.add(value),
+    log,
+  });
+  pluginSections = new PluginSections({ plugins: agentPlugins, engine: pluginEngine, signIns: pluginSignIns, home: cfg.home, log });
   pluginServers = new PluginServers({ home: cfg.home, log, changed: (top) => runner.rereadPluginServer(top) });
-  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, log, changed: (cwd) => runner.rereadPluginPanels(cwd) });
+  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, signIns: pluginSignIns, log, changed: (cwd) => runner.rereadPluginPanels(cwd) });
+  // Threads an older runner is still finishing count too: their folders, and an agent of theirs that asks first.
+  const elsewhereNow = () => peers.summaries(['inbox', 'snoozed']);
+  pluginAppPanels = runner.appPanels = new PluginAppPanels({
+    plugins: agentPlugins,
+    panels: runner.pluginPanels,
+    engine: pluginEngine,
+    signIns: pluginSignIns,
+    home: cfg.home,
+    log,
+    folders: () => [...runner.appPanelFolders(), ...elsewhereNow().map((t) => t.cwd)],
+    // Nor is it known of one on its way over from a runner that went.
+    asksIn: (checkout) => runner.asksIn(checkout) || peers.arrivingIds().length > peers.stuckIds().length || elsewhereNow().some((t) => peers.authorityMode(t.id) !== 'full' && isLocalPath(t.cwd) && worksIn(t.cwd, checkout)),
+    // What one runs by itself was said to be while Threadbear is open.
+    mayLook: () => !draining && Boolean(rpcServer?.appConnected()),
+    publish: (panels) => runner.publish({ method: 'plugins.panelsUpdated', params: { panels } }),
+  });
   // Load shared project memory before recovery can dispatch a turn.
   projects.start(runner);
   runner.start({ skip: kept, deferBackground: true });
@@ -1070,6 +1126,18 @@ async function main(): Promise<void> {
   runner.scheduleChecks = () => scheduler.localChecks();
   runner.pluginFolders = () => agentPlugins.sourceDirs();
   setInterval(sweepServers, 60_000).unref();
+  setInterval(() => {
+    try {
+      if (!draining && rpcServer?.appConnected()) pluginAppPanels?.look();
+      // Switched off, or signed out of, on the runner that took over.
+      if (draining) {
+        agentPlugins.follow();
+        pluginSignIns?.follow();
+      }
+    } catch (e) {
+      log.warn('could not look at the plugins', { error: String(e) });
+    }
+  }, 5_000).unref();
   const ensureVaultImported = () => {
     memoryVault.importLegacyOnce({
       home: os.homedir(),
@@ -1117,7 +1185,9 @@ async function main(): Promise<void> {
   const runawayMemory = new RunawayMemory({ on: () => experimentOn(cfg.home, 'runawayMemory'), host: runner, clis: () => registry.authorizationEntries(), clock: realClock, log });
   // Keeps the Mac out of idle sleep while threads work, unless Settings
   // turns it off (read each sweep, so the switch needs no restart).
-  const keepAwake = new KeepAwake({ busy: () => runner.workingThreads(), on: () => cfg.keepAwake, clock: realClock, log });
+  // A build of main, or its backend's deploy, counts as work: left alone overnight, a Mac slept through
+  // its checks three times and gave up on that commit (27 Dec).
+  const keepAwake = new KeepAwake({ busy: () => runner.workingThreads() + (updaterReady && updater.building() ? 1 : 0), on: () => cfg.keepAwake, clock: realClock, log });
   // A dialog waiting on this Mac's screen says so, from the installed runner
   // only: a dev runner's Mac is the one you're sat at, and a throwaway data
   // dir shouldn't get a thread about it. THREADBEAR_MAC_SCREEN=on to try it
@@ -1255,7 +1325,49 @@ async function main(): Promise<void> {
   let reportedFailure: () => UpdateFailure | undefined = () => (cfg.followMain ? reportedOnDisk(cfg.home) : undefined);
   let remoteFixer: RemoteUpdateFixer | undefined;
   const gitHub = new GitHubSignIn(log);
+  const codexSignIn = cloudMachineId ? new CodexSignIn({
+    accountsDir: cfg.accountsDir ?? path.join(cfg.home, 'accounts'),
+    accounts: () => runner.safeAccounts(),
+    mainDir: cfg.codexMainDir,
+    signIn: (home, on, signal) => codex.deviceSignIn(home, on, signal),
+    whose: (dir) => codex.whoseLogin(dir),
+    added: (id, who) => {
+      // Whose it is, which its folder doesn't say: Codex's own word, as a reading has it.
+      // (No windows in it leaves the ones there are.)
+      usage.record(id, { windows: [], ...who });
+      accounts.rescanNow();
+      runner.rescanAccounts();
+      void signIn.checkNow(id);
+    },
+    log,
+  }) : undefined;
+  // One on disk only is still with the runner this one took over from.
+  const threadHere = (id: string) => (runner.has(id) ? (runner.get(id).archivedAt ? 'archived' : 'open') : runner.hasThreadOnDisk(id) ? 'open' : undefined);
+  // A Sprite for each new Claude thread, while this Cloud has a key for them.
+  const cloudSprites = cloudMachineId ? new CloudSprites({
+    client: new SpritesClient({ access: spritesAccess({ ask: () => sync.spritesKey(), clock: realClock }) }),
+    file: path.join(cfg.home, 'cloud-sprites.json'),
+    // Beside `work`, and nothing else's: a folder in it is never one here.
+    root: path.join(path.dirname(fs.realpathSync(process.cwd())), 'sprites'),
+    log,
+    now: () => Date.now(),
+    gitHubToken: async () => {
+      const token = await gitHub.token();
+      if (token) rememberToken(token);
+      return token;
+    },
+    gitUser: () => gitHub.author(),
+    claudeVersion: () => runner.cliList?.()?.find((c) => c.provider === 'claude')?.installedVersion,
+    claudeDir: cfg.claudeMainDir,
+    answers: () => runner.secrets.dirs(),
+    // (A schedule that starts threads there needs it known which repo that was.)
+    uses: (dir, except) => runner.folderUse(dir, except) ?? (scheduler.list().some((s) => s.cwd && isInside(path.resolve(expandHome(s.cwd)), dir)) ? 'away' : undefined),
+    thread: threadHere,
+    machine: cloudMachineId,
+  }) : undefined;
+  runner.sprites = cloudSprites;
   const cloudFolders = cloudMachineId ? new CloudFolders({
+    sprites: cloudSprites,
     // Where its start script leaves it (scripts/fly-runner.sh).
     work: process.cwd(),
     accounts: () => runner.safeAccounts(),
@@ -1265,7 +1377,13 @@ async function main(): Promise<void> {
     folders: () => runner.list(['inbox', 'snoozed']).map((t) => ({ cwd: t.cwd, busy: t.status === 'running' || t.status === 'starting' || t.status === 'waiting' })),
     now: () => Date.now(),
     gitHubLogin: () => gitHub.login(),
+    worktrees: (dir) => runner.givesWorktree(dir),
+    file: path.join(cfg.home, 'cloud-copies.json'),
+    saved: path.join(cfg.home, 'removed-copies'),
+    uses: (dir, except) => runner.folderUse(dir, except),
+    thread: threadHere,
   }) : undefined;
+  runner.ownCopies = cloudFolders;
   const cloudArrivals = cloudMachineId ? new CloudArrivals({
     file: path.join(cfg.home, 'cloud-arrivals.json'),
     has: (id) => runner.has(id),
@@ -1277,6 +1395,7 @@ async function main(): Promise<void> {
     backendHeard: () => {
       archiveSearch?.lookElsewhere();
       livePages.fileSoon();
+      void cloudCodex.look();
     },
     config: { ...cfg.sync, runnerId: syncRunnerId, icon: runnerIcon },
     use: new ConvexUseTally({ home: cfg.home }),
@@ -1313,6 +1432,8 @@ async function main(): Promise<void> {
         const st = runner.threads.get(id);
         return Boolean(st && runner.isThreadPrivate(st.rec));
       },
+      savedNow: (id) => runner.savedNow(id),
+      newsAt: (id) => runner.newsAt(id),
       listProjects: () => projects.list({ archived: true }),
       listSchedules: () => scheduler.list(),
       listAccounts: () => runner.hello().accounts,
@@ -1348,10 +1469,11 @@ async function main(): Promise<void> {
         return runner.previewMove({ ...p, self: syncRunnerId });
       },
       // A thread the main Mac starts here (docs/protocol/cloud-start.md).
-      ...(cloudFolders && cloudArrivals ? {
+      ...(cloudFolders && cloudArrivals && codexSignIn ? {
         cloud: {
           prepare: (p) => cloudFolders.prepare(p),
           gitHub: (action) => gitHub.signIn(action),
+          codex: (ask) => codexSignIn.signIn(ask),
           take: (id, messageId, make, add) => cloudArrivals.take(id, messageId, make, add),
           thread: (id, refuse) => cloudArrivals.thread(id, refuse),
           send: (id, text, images, m) => runner.sendFromMac(id, text, images, m),
@@ -1379,7 +1501,7 @@ async function main(): Promise<void> {
     pools: sharedPools,
     memory: memorySync,
     sharedUsage: usage,
-    threadSearch: () => (!searchOn() ? 'off' : shareOn() ? 'shared' : 'here'),
+    threadSearch,
     taskWorkspace: () => taskStore.workspace(),
     taskBadge: () => taskBadge(taskStore.list(), localDay(new Date())),
     taskBadges: (views) => countTaskBadges(views),
@@ -1408,7 +1530,8 @@ async function main(): Promise<void> {
     elsewhereThread: (id) => peers.find(id),
     movedAway: (id) => (movesRef?.gone(id) ?? false) || movingPacked(runner.threads.get(id)?.rt.moving),
     version: RUNNER_VERSION,
-    release: RELEASE.release,
+    // A cloud runner's is the commit it was started on: how the backend knows an update came up (convex/cloudControl.ts releaseName).
+    release: RELEASE.release ?? (cloudMachineId && process.env.RUNNER_COMMIT ? `cloud-${process.env.RUNNER_COMMIT.slice(0, 12)}` : undefined),
     startedAt,
     clock: realClock,
     log,
@@ -1751,12 +1874,13 @@ async function main(): Promise<void> {
       : new ArchiveSearch({
           home: cfg.home,
           log,
-          on: searchOn,
-          share: shareOn,
+          on: threadSearch.searches,
+          share: threadSearch.sends,
           known: scrubber.known,
           scrub: scrubber.safeText,
           threads: () => [...[...runner.threads.values()].flatMap((st) => indexedThread(st) ?? []), ...keptIds().flatMap((id) => keptThread(id) ?? [])],
           thread: (id) => indexedThread(runner.threads.get(id)) ?? keptThread(id),
+          filesOnlyIn: (id) => runner.filesOnlyIn(id),
           kept: keptIds,
           stuck: () => peers.stuckIds(),
           // Nothing is put into Convex while this runner hands over (archive-put.ts).
@@ -1808,6 +1932,7 @@ async function main(): Promise<void> {
   const pluginFinder = new PluginFinder({
     list: () => agentPlugins.list(),
     listed: () => pluginDirectory.listings().map(listedPlugin),
+    oldPatches: () => agentPlugins.oldPatches(),
     models,
     guide: () => {
       const how = path.join(path.dirname(guidePath()), 'writing-plugins.md');
@@ -2074,6 +2199,9 @@ async function main(): Promise<void> {
     }),
     ...connectorsMethods(connectors),
     ...agentPluginMethods(agentPlugins),
+    ...pluginSectionMethods(pluginSections),
+    ...pluginSignInMethods(pluginSignIns),
+    ...pluginAppPanelMethods(pluginAppPanels),
     ...pluginFinderMethods(pluginFinder),
     ...pluginDirectoryMethods(pluginDirectory),
     ...recipeMethods(recipes),
@@ -2521,38 +2649,34 @@ async function main(): Promise<void> {
       throw new RpcError(ErrorCode.badParams, (e as Error).message);
     }
   };
-  // Which computers share their threads for search, and one's archive taken
-  // out again (archive-access.ts), for `tb runner archive`.
+  // What each other computer sends for search, and one's archive taken out
+  // again (archive-access.ts), for `tb runner archive`.
   methods['runners.archiveAccess'] = () => listArchiveAccess(memoryAccessDeps);
-  const archiveOf = async <T>(p: unknown, does: (runnerId: string, on: unknown) => Promise<T>): Promise<T> => {
+  const archiveOf = async <T>(p: unknown, by: AskedBy | undefined, does: (runnerId: string, on: unknown) => Promise<T>): Promise<T> => {
+    usersOnly(by);
     const { runnerId, on } = (p ?? {}) as { runnerId?: unknown; on?: unknown };
     if (typeof runnerId !== 'string' || !runnerId) throw new RpcError(ErrorCode.badParams, 'runnerId, please');
     try {
-      return await does(runnerId, on);
+      return await does(runnerId, on).finally(() => farThreads.forget());
     } catch (e) {
       throw new RpcError(ErrorCode.badParams, (e as Error).message);
     }
   };
-  const archiveSwitch = (set: typeof setArchiveAccess) => (p: unknown, by?: AskedBy) => {
-    usersOnly(by);
-    return archiveOf(p, (runnerId, on) => {
-      if (typeof on !== 'boolean') throw new Error('runnerId and on, please');
-      return set(memoryAccessDeps, runnerId, on).finally(() => farThreads.forget());
-    });
-  };
-  methods['runners.setArchiveAccess'] = archiveSwitch(setArchiveAccess);
   // Whether that computer's agents may search the others' (API 182).
-  methods['runners.setArchiveSearch'] = archiveSwitch(setArchiveSearch);
-  methods['runners.clearArchive'] = (p, by) => {
-    usersOnly(by);
-    return archiveOf(p, (runnerId) => clearArchiveOf(memoryAccessDeps, runnerId).finally(() => farThreads.forget()));
-  };
+  methods['runners.setArchiveSearch'] = (p, by) =>
+    archiveOf(p, by, async (runnerId, on) => {
+      if (typeof on !== 'boolean') throw new Error('runnerId and on, please');
+      return setArchiveSearch(memoryAccessDeps, runnerId, on);
+    });
+  methods['runners.clearArchive'] = (p, by) => archiveOf(p, by, (runnerId) => clearArchiveOf(memoryAccessDeps, runnerId));
   // The owner's cloud runner on Fly (cloud-runner.ts, docs/cloud-runner.md).
   const cloudRunner = new CloudRunner({
     on: () => experimentOn(cfg.home, 'cloudRunner') && sync.cloudHostReady(),
     sizes: () => sync.cloudSizesReady(),
+    releases: () => sync.cloudReleasesReady(),
+    sprites: () => sync.cloudSpritesReady(),
     call: (kind, fn, args) => sync.ownerCall(kind, fn, args),
-    fly: new FlyConnect({ changed: () => cloudRunner.look() }),
+    fly: new FlyConnect({ changed: () => cloudRunner.flyChanged() }),
     runnerId: syncRunnerId,
     url: cfg.sync.url ?? '',
     commit: () => readRelease()?.commit,
@@ -2566,9 +2690,29 @@ async function main(): Promise<void> {
     changed: (state) => {
       rpcServer?.notifyClients({ method: 'cloudRunner.changed', params: { state } });
       cloudStarts.look();
+      void cloudCodex.look();
     },
     code: () => cloudStarts.code(),
+    codex: (id) => cloudCodex.state(id),
     clock: realClock,
+  });
+  const cloudNow = async () => {
+    // Just started, and the backend's version not heard yet.
+    if (!sync.cloudHostReady()) throw new Error("Cloud can't be used yet: this Mac couldn't reach your backend, or it isn't up to date.");
+    const at = (await cloudRunner.state()).runner;
+    return at && { runnerId: at.runnerId, ready: at.state === 'ready', ...(at.updating ? { updating: at.updating } : {}), ...(at.move?.step === 'moving' ? { moving: true as const } : {}), ...(at.state === 'ready' && at.error ? { error: at.error } : {}) };
+  };
+  const cloudCodex = new CloudCodex({
+    cloud: cloudNow,
+    can: () => sync.cloudCodexReady(),
+    call: async (id, ask) => (await relay.cloudCall(id, 'codex.signIn', ask)) as CodexSignInState,
+    changed: () => cloudRunner.look(),
+    began: () => cloudStarts.codexSaid(),
+    failed: (why) => cloudStarts.codexSaid(why),
+    settled: (why) => cloudStarts.codexSettled(why),
+    asleep: (id) => void cloudStarts.codexAsleep(id),
+    clock: realClock,
+    log,
   });
   // Threads waiting here to start on it (cloud-starts.ts).
   const cloudStarts = new CloudStarts({
@@ -2577,12 +2721,9 @@ async function main(): Promise<void> {
     save: (id, start) => runner.setCloudStart(id, start),
     release: (id) => runner.endCloudStart(id),
     remove: (id, movedTo) => void runner.delete(id, movedTo),
-    cloud: async () => {
-      // Just started, and the backend's version not heard yet.
-      if (!sync.cloudHostReady()) throw new Error("Cloud can't be used yet: this Mac couldn't reach your backend, or it isn't up to date.");
-      const at = (await cloudRunner.state()).runner;
-      return at && { runnerId: at.runnerId, ready: at.state === 'ready' };
-    },
+    cloud: cloudNow,
+    signInToCodex: () => cloudCodex.start(),
+    codexThere: async (id) => ((await relay.logins(id)).accounts as Account[]).flatMap((a) => (a.provider === 'codex' && a.email && !a.signedOut ? [a.email] : [])),
     codeChanged: () => cloudRunner.look(),
     repo: repoForCloud,
     logins: (rec) => {
@@ -2595,8 +2736,8 @@ async function main(): Promise<void> {
     shareLogins: (id) => loginSharer.landed(id),
     prepare: async (id, p) => (await relay.cloudCall(id, 'cloud.prepare', p)) as Prepared,
     gitHub: async (id, action) => (await relay.cloudCall(id, 'github.signIn', { action })) as GitHubState,
-    give: async (id, { messageId, notOwner, outside, ceiling, origin, ...p }, { threadId, ...own }) =>
-      void (await relay.create(id, p, undefined, {
+    give: async (id, { messageId, notOwner, outside, ceiling, origin, ...p }, { threadId, ...own }, queueing) =>
+      void (await relay.create(id, p, queueing, {
         cloud: { messageId, ...(notOwner ? { notOwner } : {}), ...(outside ? { outside } : {}), ...(ceiling ? { ceiling } : {}), ...(origin ? { origin } : {}), ...own },
         media: runner.store.mediaDir(threadId),
       })),
@@ -2604,13 +2745,10 @@ async function main(): Promise<void> {
     clock: realClock,
     log,
   });
-  runner.onCloudStart = () => cloudStarts.look();
-  methods['threads.cloudStart'] = (p) => cloudStarts.act(String(p.threadId ?? ''), String(p.action ?? ''));
-  methods['cloudRunner.state'] = () => cloudRunner.state();
-  methods['cloudRunner.connect'] = () => cloudRunner.connect();
-  methods['cloudRunner.cancel'] = () => cloudRunner.cancel();
-  methods['cloudRunner.create'] = (p) => cloudRunner.create(String(p.orgId ?? ''), p.shareLogins === true, p.size);
-  methods['cloudRunner.remove'] = (p) => cloudRunner.remove(String(p.runnerId ?? ''), p.gone === true);
+  runner.onCloudStart = (unarchived) => (unarchived ? cloudStarts.back(unarchived) : cloudStarts.look());
+  // One waiting on a pool can have other logins now.
+  runner.onNotification((n) => void (n.method === 'pools.updated' && cloudStarts.look()));
+  Object.assign(methods, cloudMethods({ runner: cloudRunner, codex: cloudCodex, starts: cloudStarts }));
   // Starting threads on other runners, and a runner key's requests for
   // that (docs/protocol/runners.md, "Asking another runner").
   // A request's mode as the card showed it: none is the default (full
@@ -2660,7 +2798,7 @@ async function main(): Promise<void> {
   setInterval(() => void farReports.tick(), FAR_TICK_MS).unref();
   const cross = new CrossRunner({
     self: () => ({ id: syncRunnerId, name: cfg.sync.name ?? defaultRunnerName() }),
-    savedMode: (id) => (runner.has(id) ? runner.authoritySaved(id).mode : peers.find(id)?.permissionMode),
+    savedMode: (id) => (runner.has(id) ? runner.authoritySaved(id).mode : reachElsewhere(runner, peers.find(id))),
     backend: () => sync,
     runners: async () => (await scheduler.runners()).map((r) => ({ id: r.id, name: r.name, self: r.self, online: r.online })),
     createHere: async (p) => {
@@ -2676,15 +2814,16 @@ async function main(): Promise<void> {
     // Held back as it asked (outsideOf), or since: either holds its replies back.
     startedThere: (p) => farReports.add({ ...p, ...(!p.outside && runner.has(p.starter) && runner.get(p.starter).outside ? { outside: runner.get(p.starter).outside!.source } : {}) }),
     outsideOf: (id) => (runner.has(id) ? runner.get(id).outside?.source : outsideElsewhere(peers, store, id)),
-    // Its replies' ceiling: what the starter has as it asks, or the mode the
-    // thread is started with if that's more (a card Mike allowed). Never
-    // anything the other runner or the backend says later.
+    // Its replies' ceiling: what the starter has as it asks. Never anything
+    // the other runner or the backend says later, nor more for the mode the
+    // thread is started with: that may be its mode in a Sprite of its own,
+    // which this Mac can't tell (access.ts, reachOf).
     // As the agent's own access is judged for what it may start (its saved
     // mode, not the more a running turn may still have after it was lowered).
     // Its mode as its card was shown, if less (raised while the card waited).
-    ceilingFor: (starter, mode, askerMode) => {
+    ceilingFor: (starter, askerMode) => {
       const saved = ceilingMode(runner.authoritySaved(starter).mode);
-      return higherMode(askerMode ? lowerMode(ceilingMode(askerMode), saved) : saved, isPermissionMode(mode) ? ceilingMode(mode) : 'ask');
+      return askerMode ? lowerMode(ceilingMode(askerMode), saved) : saved;
     },
     card: (threadId, c) => runner.requestCard(threadId, c),
     openCard: async (threadId) => {
@@ -2988,9 +3127,13 @@ async function main(): Promise<void> {
       const pushFailing = sync.status().pushFailing;
       // Near the Free plan's limits, as far as this runner can tell (convex-use.ts).
       const useWarning = sync.status().use?.warning;
+      // Pictures waiting for room in Convex, here or on another computer (storage-full.ts).
+      const { storageFull, othersFull = [] } = sync.status();
       return [
         ...(useWarning ? [{ level: 'warning' as const, message: useWarning }] : []),
         ...(pushFailing ? [{ level: 'warning' as const, message: pushFailingText(pushFailing) }] : []),
+        ...(storageFull ? [{ level: 'warning' as const, message: storageFullText(storageFull) }] : []),
+        ...othersFull.map((r) => ({ level: 'warning' as const, message: otherFullText(r) })),
         ...(rolledBack ? [{ level: 'warning' as const, message: rolledBack }] : []),
         ...(noCodex ? [noCodex] : []),
         // Stopped restarting after uncaught errors (error-exits.ts), until an hour passes without one.
@@ -3100,12 +3243,20 @@ async function main(): Promise<void> {
   const stopBorrowSweep = cfg.home === defaultHome()
     ? ((stops) => () => stops.forEach((stop) => stop()))([startBorrowSweep(runner, log), startArchivedWorktreeSweep(runner, log), buildCacheCleaner.start()])
     : () => {};
+  // Once what this one took over has settled, and well before Cloud sleeps.
+  const clearUp = () => void cloudFolders?.sweep().catch((e: unknown) => log.warn("could not clear up threads' copies", { error: String(e) }));
+  const copySweep = cloudFolders && setTimeout(clearUp, 60_000);
+  copySweep?.unref();
+  // And while it stays up, as a Sprite's time to go can come then.
+  const laterSweeps = cloudFolders && setInterval(clearUp, 6 * 60 * 60_000);
+  laterSweeps?.unref();
   const cancelMarkGood = markGoodLater(cfg.home, RELEASE.release, log, process.env, () => {
     restarter.proven();
     updater.start();
     reinstaller.consider();
     upstream.start();
     swiftChanges.start();
+    if (!copyOfReal && !draining) cloudRunner.startOffers();
   });
   // Only once listening: a runner that can't listen exits, and the next
   // one should still find the resume.
@@ -3158,6 +3309,8 @@ async function main(): Promise<void> {
     clockJumps.stop();
     loginSharer.stop();
     cloudStarts.stop();
+    cloudCodex.stop();
+    codexSignIn?.stop();
     updater.stop();
     reinstaller.stop();
     upstream.stop();
@@ -3180,6 +3333,7 @@ async function main(): Promise<void> {
     // a restart of its own has no deadline.
     const checksDone = scheduler.settled(/^SIG|supervisor/.test(signal) || leavingAfterError ? 15_000 : undefined);
     pluginEngine.stop();
+    const signInsDone = pluginSignIns?.stop(5_000);
     librarian.stop();
     memorySync.stop();
     vaultRules?.stop();
@@ -3227,7 +3381,7 @@ async function main(): Promise<void> {
         // start sweeps this runner's list as a draining runner's.
         if (registry.removeFile()) removeDrainInfo(cfg.home, process.pid);
       }
-      await checksDone;
+      await Promise.all([checksDone, signInsDone]);
     } finally {
       log.info('runner stopped');
       // The error's report, which Sentry sends in the background.
@@ -3266,7 +3420,11 @@ async function main(): Promise<void> {
       clockJumps.stop();
       // The new runner sends shared logins from here on, from the same file.
       loginSharer.stop();
+      // Nor do two renew one sign-in, or wait on one port for the browser.
+      const signInsDone = pluginSignIns?.stop();
       cloudStarts.stop();
+      cloudRunner.stopOffers();
+      cloudCodex.stop();
       runner.onAccountsChanged = undefined;
       updater.stop();
       reinstaller.stop();
@@ -3282,7 +3440,7 @@ async function main(): Promise<void> {
       agentArchive.stop();
       // And writes the thread index (one writer at a time); this one's
       // agents can still search it.
-      await archiveSearch?.stopWriting();
+      await Promise.all([archiveSearch?.stopWriting(), signInsDone]);
       // The app asks the new release from here on (thread-ask.ts).
       models.stopWarm();
       librarian.stop();
@@ -3419,10 +3577,19 @@ async function main(): Promise<void> {
     setTimeout(() => void stop('drained'), 500);
   };
   if (cloudMachineId) {
+    // What was asked while it slept first, then the hibernations that ran out
+    // meanwhile. Not for long: it may be cut off from Convex.
+    const until = realClock.now() + CATCH_UP_MS;
+    const catchUp = setInterval(() => {
+      if (!sync.caughtUp() && realClock.now() < until) return;
+      clearInterval(catchUp);
+      runner.letSnoozesEnd();
+    }, 500);
+    catchUp.unref();
     const idle = new CloudIdle({
       ready: () => {
         const quiet = sync.cloudQuiet();
-        if (!quiet || stopping || draining || scheduler.busyForSleep() || moves.busyForSleep() || restarter.busyThreads().length || runner.backgroundWork().length || gitHub.waiting() || cloudFolders?.busy()) return null;
+        if (!quiet || runner.holdSnoozes || stopping || draining || scheduler.busyForSleep() || moves.busyForSleep() || restarter.busyThreads().length || runner.backgroundWork().length || gitHub.waiting() || codexSignIn?.waiting() || cloudFolders?.busy() || runner.loginLooks || runner.waitingLately()) return null;
         return quiet;
       },
       prepare: () => sync.prepareCloudSleep(),

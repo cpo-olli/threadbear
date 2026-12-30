@@ -33,6 +33,24 @@ Feature: The panels round the thread
     When I click "Threads" in the activity bar
     Then the Threads panel is showing
 
+  # David Clark's idea, from his fork. Mike picked "top first, then fold" on
+  # 29 Dec 2026: sidebar-sections.feature has the scrolled list.
+  @menu.view
+  Scenario: Clicking the lit icon in the activity bar folds its list away, and again brings it back
+    When I click "Threads" in the activity bar
+    Then the Threads panel is folded away
+    And the "View" menu has "Expand Threads" on "⌘/"
+    When I click "Threads" in the activity bar
+    Then the Threads panel is showing
+    When I click "Projects" in the activity bar
+    Then the sidebar shows the "projects" view
+    And the Threads panel is showing
+    When I click "Projects" in the activity bar
+    Then the Threads panel is folded away
+    When I click "Threads" in the activity bar
+    Then the Threads panel is showing
+    And the sidebar shows the "inbox" view
+
   @menu.view
   Scenario: The folded list stays folded when the app is opened again
     When I press "/" with "cmd"

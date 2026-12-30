@@ -35,7 +35,7 @@ const DSN = 'https://c69460318b1f938fd1703c6578a059f6@o4508736647266304.ingest.u
 // uncaught one, and may exit the process). ProcessSession sends release
 // health sessions, which aren't errors. The rest only make breadcrumbs
 // or read local variables. ContextLines would send the source lines around
-// each frame, and a frame can be a project's own patch, run in the runner.
+// each frame, and a frame needn't be ours.
 const LEFT_OUT = new Set(['OnUncaughtException', 'OnUnhandledRejection', 'ProcessSession', 'Console', 'Http', 'NodeFetch', 'LocalVariablesAsync', 'ContextLines']);
 
 type SentryModule = typeof import('@sentry/node');
@@ -161,9 +161,9 @@ export const ERROR_CLASSES: ReadonlySet<string> = new Set([
   'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError',
   'AbortError', 'TimeoutError', 'SystemError', 'DOMException',
   'AcpExitedError', 'AcpRpcError', 'AmbiguousPeer', 'AtLimit', 'BadPluginUi', 'Cancelled', 'CheckRefused', 'CodexExitedError', 'CodexRpcError',
-  'ConvexAdminError', 'CronError', 'FlushFailed', 'ForeignPeer', 'GaveUp', 'HeldLocal', 'Incomplete', 'IndexStopped', 'KeysBusy', 'MissingLoginError', 'ModelListsPending', 'NoSwitches', 'OutOfTime', 'PluginReadError', 'PutForbidden', 'PutStopped', 'Refused', 'RewindRefusedError',
+  'ConvexAdminError', 'CronError', 'FlushFailed', 'ForeignPeer', 'GaveUp', 'HeldLocal', 'Incomplete', 'IndexStopped', 'KeysBusy', 'LeftOnFly', 'MissingLoginError', 'ModelListsPending', 'NoSwitches', 'NotKnown', 'NotSignedIn', 'OutOfTime', 'PluginReadError', 'PutForbidden', 'PutStopped', 'Refused', 'RewindRefusedError',
   'RpcClientError', 'RpcError', 'RunnerJsonError', 'RunnerNotProvedError', 'SessionNetworkError', 'SessionNotFoundError', 'SessionUsageLimitError',
-  'SetupError', 'SpawnRefused', 'SpecialFile', 'StaleProcess', 'ThreadFault', 'TooBig', 'Unknown', 'UnresolvedPeer', 'Waiting',
+  'SetupError', 'SpawnRefused', 'SpecialFile', 'SpriteLostError', 'SpritesError', 'StaleProcess', 'ThreadFault', 'TooBig', 'Unknown', 'UnresolvedPeer', 'Waiting',
   'ApprovalTooLargeError', 'ArgError', 'BlockedRequestError', 'GoogleApiError', 'GoogleTokenError', 'NeedsSetupError', 'NeedsSignInError', 'NotAllowed', 'SecretCheckError', 'SegmentError', 'SegmentTooBig', 'SharedFailure', 'Slow', 'TextFault', 'TooSlow', 'UploadError',
   'TooManyConfigs', 'CopyGitError',
 ]);
@@ -236,7 +236,7 @@ const comparable = (p: string): string => {
 };
 const ROOT = comparable(RUNNER_ROOT);
 function ownFrame(file: string): boolean {
-  // Node's own; not '<anonymous>', which is eval'd code and could be a patch's.
+  // Node's own; not '<anonymous>', which is eval'd code and could be anyone's.
   if (/^node:[a-z_/]+$/.test(file)) return true;
   // A relative name (vm's evalmachine, a sourceURL) isn't a file of ours,
   // whatever folder the runner runs in.
@@ -300,7 +300,7 @@ export function scrubEvent<E>(event: E): E | null {
         // Only these fields stay (no variables, no source lines, nothing
         // else the SDK might add). The runner's own files and functions go,
         // scrubbed, the home folder (the Mac account's name) taken out.
-        // Anything else (a project's patch, eval'd code) goes as no more
+        // Anything else (another program's file, eval'd code) goes as no more
         // than that.
         const file = typeof f.abs_path === 'string' ? f.abs_path : typeof f.filename === 'string' ? f.filename : '';
         const own = ownFrame(file);
