@@ -97,8 +97,8 @@ test('the app goes in a folder of this user, and the menu entry copes with odd p
   const linux = appPlaces({ platform: 'linux', env: { XDG_DATA_HOME: 'relative' }, home: '/home/sam' });
   assert.equal(linux.exe, '/home/sam/.local/share/threadbear/threadbear-gpui');
   assert.equal(linux.menu, '/home/sam/.local/share/applications/threadbear.desktop');
-  assert.match(desktopEntry(linux), /^Exec="\/home\/sam\/\.local\/share\/threadbear\/threadbear-gpui" --own-session$/m);
-  assert.match(desktopEntry({ exe: '/a $b/100%/x', icon: '/i.png' }), /^Exec="\/a \\\\\$b\/100%%\/x" --own-session$/m);
+  assert.match(desktopEntry(linux), /^Exec="\/home\/sam\/\.local\/share\/threadbear\/threadbear-gpui"$/m);
+  assert.match(desktopEntry({ exe: '/a $b/100%/x', icon: '/i.png' }), /^Exec="\/a \\\\\$b\/100%%\/x"$/m);
   assert.equal(hasDesktop({ platform: 'linux', env: {} }), false);
   assert.equal(hasDesktop({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), true);
   assert.equal(hasDesktop({ platform: 'win32', env: {} }), true);

@@ -376,7 +376,9 @@ when either changes (projects.md, "Habits").
 When `experiments.memoryVaultLocal` is on, this runner pauses the entire
 memory transport, native files and vault files alike, in both directions. A
 request already sent can finish. No deletion or backfill is requested by this
-switch, and `runners.setMemoryAccess` refuses to switch another runner on.
+switch, and `runners.setMemoryAccess` refuses to switch another runner on. A
+runner nobody switched off is on (API 202), so without this experiment of its
+own it still pulls what the backend already holds: switch it off to stop that.
 Learned content is scoped to a single project.
 The Dreamer skips ambiguous project membership, batches one project at a time
 and limits updates, proposals and pruning to it. Approved rules still apply.

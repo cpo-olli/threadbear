@@ -9,7 +9,7 @@ reminder: c2e92ed5
 
 ## What it does
 
-It pauses all memory file transfers on this runner, the main Mac's native memory files and the memory vault's alike, and Settings > Runners won't switch another computer on while it's on. Existing copies stay where they are. New learning and recall use a single project. Threads with no project or several projects skip learning. Approved rules still apply. Models still process context and ordinary thread and project sync continues. Switch every other computer's Get this Mac's memory off before removing this protection.
+It pauses all memory file transfers on this runner, the main Mac's native memory files and the memory vault's alike, and Settings > Runners won't switch another computer on while it's on. Existing copies stay where they are. New learning and recall use a single project. Threads with no project or several projects skip learning. Approved rules still apply. Models still process context and ordinary thread and project sync continues. A computer you add gets this Mac's memory unless its switch is off, and with this on it can still receive the copy your Convex already holds. So switch every other computer's Get this Mac's memory off to keep it from them, and before removing this protection.
 
 ## Lives in
 

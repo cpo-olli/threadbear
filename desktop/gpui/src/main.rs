@@ -116,7 +116,6 @@ mod notify;
 mod open_anything;
 mod open_gate;
 mod open_motion;
-mod own_session;
 mod page_data;
 mod pane_cache;
 mod pane_store;
@@ -450,9 +449,6 @@ fn main() {
     crash_reporting::start();
     // The app's own log (app_log.rs), before the connection's first line.
     app_log::start();
-    // Linux, opened from the apps menu: a session of its own, so the runner
-    // lets it in (own_session.rs).
-    own_session::lead();
     // All of Lucide (about 1 MB), so `icons.rs` can name any icon; the default
     // `Assets` has only gpui-kit's own hundred.
     let application =
