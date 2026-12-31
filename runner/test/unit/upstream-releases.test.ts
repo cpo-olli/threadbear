@@ -908,7 +908,9 @@ test("release builds reject unsigned, foreign-key, renamed, revoked and off-main
 test("publishing requests builds from trusted main and retries a failed dispatch without retagging", async () => {
   const w = world();
   asGitHub(w.mike, w.root);
-  const clock = new FakeClock(LATER);
+  commit(w.mike, "new-build.txt", "release build");
+  const committedAt = Number(git(w.mike, "log", "-1", "--format=%ct")) * 1000;
+  const clock = new FakeClock(committedAt);
   const calls: string[] = [];
   let fail = true;
   let settled = true;
@@ -923,7 +925,6 @@ test("publishing requests builds from trusted main and retries a failed dispatch
       if (fail) throw new Error("offline");
     },
   });
-  commit(w.mike, "new-build.txt", "release build");
   clock.advance(SETTLE_MS + 1);
   // The existing publishing harness covers signature creation. Here an already
   // published tag exercises recovery, including after restarting the runner.
