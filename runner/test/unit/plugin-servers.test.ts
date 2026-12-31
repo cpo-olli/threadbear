@@ -343,6 +343,50 @@ test('one left half started by a restart is taken on once it answers, or ended w
   assert.equal(fs.existsSync(file), false);
 });
 
+test('one the runner finishing up started since is told of as it is taken on', { skip }, async () => {
+  const t = setup('servers-told');
+  const a = t.checkout('a');
+  const next = t.make();
+  await t.servers.start(a, WORDS);
+  t.changed.length = 0;
+  await next.sweep(() => true);
+  assert.deepEqual([next.port(a, WORDS), t.changed], [t.servers.port(a, WORDS), [a.cwd]]);
+  await next.sweep(() => true);
+  assert.deepEqual(t.changed, [a.cwd], 'once');
+  await next.stop(a);
+});
+
+test('a shared one left half started is waited for, whatever is in its folder now', { skip }, async () => {
+  const t = setup('servers-half-shared', { upWithinMs: 60_000 });
+  const at = path.join(t.root, 'serve.js');
+  fs.writeFileSync(at, `process.chdir(${JSON.stringify(t.root)}); ${SERVE.replace('100)', '1200)')}`);
+  const all = { plugin: 'storybook', panel: 'storybook', cwd: t.servers.nowhere };
+  const words = [node, at, '{port}'];
+  const going = t.servers.start(all, words);
+  await until(() => t.kept().length === 1 && fs.existsSync(path.join(t.root, 'pid')));
+  const id = t.pid({ ...all, cwd: t.root });
+  fs.chmodSync(all.cwd, 0o700);
+  fs.writeFileSync(path.join(all.cwd, 'stray'), '');
+  const next = t.make();
+  assert.equal((await next.start(all, words)).ok, true);
+  assert.notEqual(next.port(all, words), undefined);
+  assert.equal(groupAlive(id), true);
+  await going;
+  await next.stop(all);
+  assert.equal(groupAlive(id), false);
+});
+
+test("one left half started that may not run any more is ended, not left to nobody", { skip }, async () => {
+  const t = setup('servers-half-refused', { upWithinMs: 60_000 });
+  const a = t.checkout('a', SILENT);
+  void t.servers.start(a, WORDS);
+  await until(() => t.kept().length === 1 && fs.existsSync(path.join(a.cwd, 'pid')));
+  const id = t.pid(a);
+  const next = t.make();
+  assert.match((await next.start(a, WORDS, () => false)).text, /changed or been turned off/);
+  assert.deepEqual([groupAlive(id), next.running(), t.kept()], [false, [], []]);
+});
+
 test("one that couldn't be written down still runs, and can be stopped", { skip }, async () => {
   const t = setup('servers-disk');
   const a = t.checkout('a');

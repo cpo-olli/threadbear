@@ -233,6 +233,9 @@ export function sectionHost(c: PluginContribution, own: string[], folder: () => 
   };
 }
 
+/** Its name, in the data folder. */
+export const EMPTY_FOLDER = 'plugin-empty';
+
 /**
  * The folder sections' commands run in, looked at each time: really a folder
  * of ours, that only we can look in and nobody can put anything in, with
@@ -240,9 +243,9 @@ export function sectionHost(c: PluginContribution, own: string[], folder: () => 
  * package.json) can decide what it does.
  */
 export function emptyFolder(home: string): string {
-  const at = path.join(realpath(home), 'plugin-empty');
+  const at = path.join(realpath(home), EMPTY_FOLDER);
   if (!fs.lstatSync(at, { throwIfNoEntry: false })) fs.mkdirSync(at, { recursive: true, mode: 0o700 });
-  if (!fs.lstatSync(at).isDirectory()) throw new Error(`${at} isn't a folder, and a section's commands run in it`);
+  if (!fs.lstatSync(at).isDirectory()) throw new Error(`${at} isn't a folder, and what plugins run in no project runs in it`);
   if (process.platform !== 'win32') {
     // Never what a link put there since leads to.
     const fd = fs.openSync(at, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
@@ -252,7 +255,7 @@ export function emptyFolder(home: string): string {
       fs.closeSync(fd);
     }
   }
-  if (fs.readdirSync(at).length) throw new Error(`${at} should be empty, as a section's commands run in it. Take out what's in it`);
+  if (fs.readdirSync(at).length) throw new Error(`${at} should be empty, as what plugins run in no project runs in it. Take out what's in it`);
   return at;
 }
 

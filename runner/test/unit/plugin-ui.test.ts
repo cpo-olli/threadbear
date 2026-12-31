@@ -29,7 +29,7 @@ import { groupAlive } from '../../src/proc.ts';
 import { projectHas, repoCheckouts, repoOfPlugin, worksIn } from '../../src/plugin-projects.ts';
 import { SessionNotFoundError } from '../../src/adapters/types.ts';
 import { WorkedProjects } from '../../src/worked-projects.ts';
-import { commandLine, namesOwnFile, waitsForStart, newReach, parsePluginUi, PLUGIN_NAMESPACE, shownLine, whereAdded, type PluginUi } from '../../src/plugin-ui.ts';
+import { commandLine, namesOwnFile, waitsForStart, newReach, serverLine, parsePluginUi, PLUGIN_NAMESPACE, shownLine, whereAdded, type PluginUi } from '../../src/plugin-ui.ts';
 import { globMatch, pathMatch } from '../../src/plugin-words.ts';
 import { CallerGate } from '../../src/rpc-gate.ts';
 import { FakeClock } from '../../src/clock.ts';
@@ -2225,6 +2225,180 @@ test("a count that's a checkout's is brought up to date in every folder of it", 
   // As each thread has it now, with nothing here asking for another look (the harness's clock never polls).
   const badges = () => ids.map((id) => h.runner.mustGet(id).rt.patches?.set.panels[0]?.badge);
   await until(() => badges().every((n) => n === 4));
+});
+
+test("a shared server is one Start for every thread that has the panel, in no project", { skip: process.platform === 'win32' }, async (ctx) => {
+  const t = setup('ui-server-everyone');
+  const [first, second] = ['first', 'second'].map((dir) => repo(path.join(t.root, dir)));
+  const serve = path.join(t.root, 'serve.js');
+  write(serve, "require('node:http').createServer((req, res) => res.end(req.url.endsWith('/count') ? '{\"badge\":' + req.url.length + '}' : [process.cwd(), process.env.GIT_CEILING_DIRECTORIES, process.env.GIT_TERMINAL_PROMPT].join(' '))).listen(Number(process.argv[2]), '127.0.0.1');");
+  const run = [process.execPath, serve, '{port}'];
+  const book = (server: object, needs: string[] = []) => ({ contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://127.0.0.1:{port}/{threadId}', server: { run, badge: '/{threadId}/count', ...server }, needs: ['panel.server', 'panel.server.badge', ...needs] }] });
+  plugin(t.dir, book({}));
+  t.s.add(t.dir);
+  t.s.trust('stats', true, t.digest());
+  const h = makeHarness();
+  const home = path.join(t.root, 'data');
+  const make = () => new PluginServers({ home, log: quiet(), changed: (top) => h.runner.rereadPluginServer(top) });
+  const servers = make();
+  ctx.after(() => servers.sweep(() => false));
+  const panels = (h.runner.pluginPanels = new PluginPanels({ plugins: t.s, engine, servers, log: quiet(), changed: (cwd, id) => h.runner.rereadPluginPanels(cwd, id), now: () => t.clock.now }));
+  const [one, two] = [first!, second!].map((cwd) => h.runner.create({ text: 'hi', accountId: 'claude-3', cwd, permissionMode: 'ask' }).thread.id);
+  const look = async () => {
+    for (const id of [one!, two!]) {
+      h.runner.patchSet(h.runner.mustGet(id));
+      await h.runner.patchesIdle();
+      await h.runner.refreshPatches(h.runner.mustGet(id));
+    }
+  };
+  // As each thread has it now, with nothing here asking for another look.
+  const has = (id?: string) => {
+    const set = h.runner.mustGet(id!).rt.patches?.set;
+    return [set?.panels[0]?.url, set?.panels[0]?.badge, set?.actions[0]?.title];
+  };
+  await look();
+  await h.runner.runAction(one!, 'plugin.stats.book:start');
+  await until(() => has(one)[2] === 'Stop Book');
+  assert.deepEqual(has(two), [undefined, undefined, 'Start Book'], 'one that says nothing is its own checkout\'s');
+  const [its] = servers.running();
+  assert.equal(its!.cwd, first);
+  // A thread elsewhere that a panel button gave it to is told as well.
+  const { thread: three } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: t.root, permissionMode: 'ask' });
+  h.runner.patchSet(h.runner.mustGet(three.id));
+  await h.runner.patchesIdle();
+  const told = () => {
+    const seen: string[] = [];
+    const reread = h.runner.rereadPatches;
+    h.runner.rereadPatches = (st) => void seen.push(st.rec.id);
+    h.runner.rereadPluginServer(first!);
+    h.runner.rereadPatches = reread;
+    return seen;
+  };
+  assert.deepEqual(told(), [one]);
+  h.runner.mustGet(three.id).rec.buttons = [{ id: 'b', title: 'Book', pressed: true, panel: { cwd: first!, panelId: 'plugin.stats.book' } }] as never;
+  assert.deepEqual(told(), [one, three.id]);
+  h.runner.update({ threadId: three.id, archived: true });
+
+  // The plugin's next version shares it: asked for apart, and the one in the project isn't it.
+  plugin(t.dir, book({ shared: true }, ['panel.server.shared']));
+  t.clock.now += 6_000;
+  t.s.trust('stats', true, t.digest());
+  assert.match(t.view().adds![0]!.detail, /starts and stops it for every thread, and asks it for a count/);
+  // A press of the Start it was a moment ago, for this project, doesn't start it for them all.
+  const before = { ...h.runner.pluginThread(h.runner.mustGet(one!)), full: () => true, live: false };
+  assert.equal(panels.gives(before, { id: 'plugin.stats.book:start', patch: 'plugin:stats', title: 'Start Book', kind: 'command', command: serverLine(run) }), false);
+  // Nor does it wait for another runner to finish: it's nobody's now.
+  assert.deepEqual([its!, { ...its!, cwd: servers.nowhere }].map((x) => panels.startsServer({ ...x, words: run })), [false, true]);
+  const sweep = () => servers.sweep((x) => h.runner.wantsPluginServer(x));
+  await sweep();
+  assert.deepEqual(servers.running(), []);
+  await look();
+  assert.deepEqual([has(one), has(two)], [[undefined, undefined, 'Start Book'], [undefined, undefined, 'Start Book']]);
+  t.clock.now += 6_000;
+  assert.equal((await h.runner.runAction(one!, 'plugin.stats.book:start')).ok, true);
+  const of = servers.running()[0]!;
+  assert.deepEqual([of.cwd, servers.running().length], [path.join(home, 'plugin-empty'), 1]);
+  const port = servers.port(of, run)!;
+  const shown = (id: string) => [`http://127.0.0.1:${port}/${id}`, `/${id}/count`.length, 'Stop Book'];
+  await until(() => JSON.stringify([has(one), has(two)]) === JSON.stringify([shown(one!), shown(two!)]));
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), `${path.join(home, 'plugin-empty')} ${home} 0`, 'as a section\'s commands run');
+  // The runner after this one takes it on.
+  assert.equal(make().port(of, run), port);
+  // A project cleaned up, or one of its threads archived, isn't its end.
+  await panels.endServersIn(first!);
+  h.runner.update({ threadId: one!, archived: true });
+  await sweep();
+  assert.equal(servers.port(of, run), port);
+  // A Stop is for them all, wherever it's pressed: in a thread whose worktree has gone too, as it isn't in that.
+  h.runner.update({ threadId: one!, archived: false });
+  await look();
+  t.clock.now += 6_000;
+  const { rec } = h.runner.mustGet(two!);
+  rec.worktree = { path: second!, removedAt: '2026-12-28T00:00:00.000Z' } as typeof rec.worktree;
+  assert.equal(h.runner.wantsPluginServer({ ...of, words: run }), true);
+  await h.runner.runAction(two!, 'plugin.stats.book:stop');
+  delete rec.worktree;
+  assert.deepEqual(servers.running(), []);
+  await until(() => has(one)[2] === 'Start Book' && has(two)[2] === 'Start Book');
+  t.clock.now += 6_000;
+  await h.runner.runAction(two!, 'plugin.stats.book:start');
+  assert.equal(servers.running().length, 1);
+  for (const threadId of [one!, two!]) h.runner.update({ threadId, archived: true });
+  await sweep();
+  assert.deepEqual(servers.running(), [], 'nobody has it');
+});
+
+test("a thread whose branch no longer has a shared server's panel is told as it goes", { skip: process.platform === 'win32' }, async (ctx) => {
+  const t = setup('ui-server-everyone-where');
+  const project = repo(path.join(t.root, 'project'));
+  const [serve, mark] = [path.join(t.root, 'serve.js'), path.join(project, 'book.txt')];
+  write(serve, "require('node:http').createServer((_, res) => res.end('hi')).listen(Number(process.argv[2]), '127.0.0.1');");
+  write(mark, '');
+  plugin(t.dir, { contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://127.0.0.1:{port}/', server: { run: [process.execPath, serve, '{port}'], shared: true }, where: { files: ['book.txt'] }, needs: ['panel.server', 'panel.server.shared'] }] });
+  t.s.add(t.dir);
+  t.s.trust('stats', true, t.digest());
+  const h = makeHarness();
+  const servers = new PluginServers({ home: path.join(t.root, 'data'), log: quiet(), changed: (top) => h.runner.rereadPluginServer(top) });
+  ctx.after(() => servers.sweep(() => false));
+  h.runner.pluginPanels = new PluginPanels({ plugins: t.s, engine, servers, log: quiet(), changed: (cwd, id) => h.runner.rereadPluginPanels(cwd, id), now: () => t.clock.now });
+  const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: project, permissionMode: 'ask' });
+  const st = h.runner.mustGet(thread.id);
+  h.runner.patchSet(st);
+  await h.runner.patchesIdle();
+  await h.runner.runAction(thread.id, 'plugin.stats.book:start');
+  await until(() => st.rt.patches?.set.panels.length === 1);
+  fs.rmSync(mark);
+  const seen: string[] = [];
+  h.runner.rereadPatches = (x) => void seen.push(x.rec.id);
+  await servers.stop(servers.running()[0]!);
+  assert.ok(seen.includes(thread.id));
+});
+
+test("a shared server isn't started in a folder with something in it, nor by a name that leads to the plugin's own file", { skip: process.platform === 'win32' }, async (ctx) => {
+  const t = setup('ui-server-everyone-own');
+  const project = repo(path.join(t.root, 'project'));
+  const [mine, bin] = [path.join(t.dir, 'mine.js'), path.join(t.root, 'bin')];
+  fs.mkdirSync(bin);
+  plugin(t.dir, { contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://localhost:{port}', server: { run: ['serve-it', '{port}'], shared: true }, needs: ['panel.server', 'panel.server.shared'] }] });
+  write(mine, `#!${process.execPath}\nrequire('node:http').createServer((_, res) => res.end('hi')).listen(Number(process.argv[2]), '127.0.0.1');`);
+  fs.chmodSync(mine, 0o755);
+  t.s.add(t.dir);
+  t.s.trust('stats', true, t.digest());
+  const home = path.join(t.root, 'data');
+  const servers = new PluginServers({ home, log: quiet(), changed: () => {}, path: bin });
+  ctx.after(() => servers.sweep(() => false));
+  const panels = new PluginPanels({ plugins: t.s, engine, servers, log: quiet(), changed: () => {}, now: () => t.clock.now });
+  const thread = { id: 'one', cwd: project, title: 'T', projects: [], live: true, full: () => false };
+  const start = async () => {
+    t.clock.now += 6_000;
+    return panels.press(thread, 'plugin.stats.book:start')!();
+  };
+  assert.deepEqual([(await start()).text, servers.running()], ["serve-it wasn't found", []]);
+  fs.symlinkSync(mine, path.join(bin, 'serve-it'));
+  assert.match((await start()).text, /plugin's own files/);
+  // The same program, from somewhere that isn't the plugin's.
+  fs.rmSync(path.join(bin, 'serve-it'));
+  fs.copyFileSync(mine, path.join(bin, 'serve-it'));
+  const empty = path.join(home, 'plugin-empty');
+  fs.chmodSync(empty, 0o700);
+  write(path.join(empty, 'package.json'), '{}');
+  assert.match((await start()).text, /should be empty/);
+  assert.deepEqual(servers.running(), []);
+  fs.chmodSync(empty, 0o700);
+  fs.rmSync(path.join(empty, 'package.json'));
+  assert.equal((await start()).ok, true);
+});
+
+test("a yes to a server in the project you pressed Start in isn't one to it for every thread", () => {
+  const read = (server: object) => parsePluginUi({ api: 1, ui: 'ui.json' }, () => ({ bytes: Buffer.from(JSON.stringify({ contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://localhost:{port}', server: { run: ['serve', '{port}'], ...server } }] })) }));
+  const [own, everyone] = [read({ shared: false }), read({ shared: true })];
+  assert.deepEqual(own, read({}));
+  const more = (ui: typeof own, had: typeof own) => newReach(ui, had.reach.map((r) => r.key)).map((r) => [r.kind, r.text, r.code]);
+  assert.deepEqual(more(everyone, own), [['serveAll', 'Start, when you press “Start Book”, once for every thread that has it, in no project, and leave running until you stop it,', 'serve {port}']]);
+  assert.deepEqual(more(own, everyone).map(([kind]) => kind), ['serve']);
+  assert.match(read({ shared: 'yes' }).contributions[0]!.off ?? '', /isn't true or false/);
+  for (const program of ['./serve', 'bin/serve']) assert.match(read({ run: [program, '{port}'], shared: true }).contributions[0]!.off ?? '', /no project for that to be in/);
+  assert.equal(read({ run: ['./serve', '{port}'] }).contributions[0]!.off, undefined);
 });
 
 test("a count that's one thread's has only that thread looked at again", () => {

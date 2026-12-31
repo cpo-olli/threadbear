@@ -81,7 +81,7 @@ export type PluginPanelsDeps = {
   plugins: { activeUi(): ActivePluginUi[]; stillOn(id: string, digest: string, cwd: string): boolean; startedIn(id: string, cwd: string): boolean; canStartIn(cwd: string): boolean; startIn(id: string, digest: string, cwd: string): boolean; noteRead(id: string, problem: string | undefined, contribution: string): void };
   engine: Pick<PluginEngine, 'read' | 'stop'>;
   /** What a panel with a server has started. Without it, none of those are given. */
-  servers?: Pick<PluginServers, 'port' | 'runId' | 'saysNew' | 'start' | 'stop' | 'sweep'>;
+  servers?: Pick<PluginServers, 'nowhere' | 'port' | 'runId' | 'saysNew' | 'start' | 'stop' | 'sweep'>;
   /** The accounts of yours their scripts can use. Without it, none is signed in to. */
   signIns?: Pick<PluginSignIns, 'keys' | 'of'>;
   /** What asks a site, once it may be: a test's own. */
@@ -106,8 +106,6 @@ function waitsNote(p: ActivePluginUi, start: boolean): string {
   return `${p.title} runs ${runs ? "a project's commands" : 'git in a project'}, so it needs a thread in a project's own folder.`;
 }
 const GONE = { ok: false, text: 'Did nothing: its plugin has just changed or been turned off.' };
-// A panel's server is its checkout's, whichever folder of it a thread is in.
-const serverOf = (p: ActivePluginUi, c: PluginContribution, cwd: string): ServerOf => ({ plugin: p.id, panel: c.id, cwd: repoTop(realpath(cwd)) });
 
 const checkOf = (p: ActivePluginUi, c: PluginContribution, cwd: string): PluginCheck => ({ id: itemId(p, c), title: c.title, patch: patchOf(p), plugin: p.name, command: commandLine(c.run!), ...(c.edited ? { edited: c.edited } : {}), tell: c.tell!, cwd });
 // How old an answer of something `live` gets before it's read again.
@@ -141,6 +139,11 @@ export class PluginPanels {
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
+  }
+
+  // A panel's server is its checkout's, whichever folder of it a thread is in, or everyone's.
+  private serverOf(p: ActivePluginUi, c: PluginContribution, cwd: string): ServerOf {
+    return { plugin: p.id, panel: c.id, cwd: c.shared && this.deps.servers ? this.deps.servers.nowhere : repoTop(realpath(cwd)) };
   }
 
   /**
@@ -259,7 +262,7 @@ export class PluginPanels {
     const url = c.url!.replaceAll('{threadId}', encodeURIComponent(t.id));
     const panel = { ...baseOf(plugin, c), kind: 'url' as const, ...saysOf(c, had) };
     if (!portIsRead(url)) return { ...panel, url };
-    const port = c.server ? this.deps.servers?.port(serverOf(plugin, c, t.cwd), c.run!) : had?.port;
+    const port = c.server ? this.deps.servers?.port(this.serverOf(plugin, c, t.cwd), c.run!) : had?.port;
     return port === undefined ? undefined : { ...panel, url: url.replace('{port}', String(port)) };
   }
 
@@ -267,7 +270,7 @@ export class PluginPanels {
   // the page asks it things too, so it's asked whatever access the thread has.
   private count(plugin: ActivePluginUi, c: PluginContribution, t: PluginThread): Pick<PanelAnswer, 'badge' | 'summary'> {
     const at = c.countAt!.replaceAll('{threadId}', encodeURIComponent(t.id));
-    const of = serverOf(plugin, c, t.cwd);
+    const of = this.serverOf(plugin, c, t.cwd);
     // What one run of it said is no part of the next's.
     const run = this.deps.servers?.runId(of, c.run!);
     const address = () => {
@@ -393,7 +396,7 @@ export class PluginPanels {
   private noteButton(p: ActivePluginUi, c: PluginContribution, t: InThread, there = true): number {
     // One that comes and goes can be there in one thread and not in another beside it.
     const id = JSON.stringify([itemId(p, c), t.cwd, ...(c.read ? [t.id] : [])]);
-    const does = JSON.stringify([c.kind, c.title, c.prompt, c.url, c.run, c.server, c.tell, there]);
+    const does = JSON.stringify([c.kind, c.title, c.prompt, c.url, c.run, c.server, c.shared, c.tell, there]);
     // The thread can come to have it from another of its folders too.
     return Math.max(this.note(id, does), this.note(JSON.stringify([itemId(p, c), t.id]), t.cwd));
   }
@@ -466,6 +469,11 @@ export class PluginPanels {
     return found?.c.server ? { ...found, stops: does === 'stop' } : undefined;
   }
 
+  /** Whether a Start or Stop button is for a server that's in no project. */
+  isShared(t: InThread, actionId: string): boolean {
+    return this.findServer(t, actionId)?.c.shared === true;
+  }
+
   /** What pressing a Start or Stop of Threadbear's own does, once `gives` has said it still stands. Nothing for any other button. */
   press(t: PluginThread, actionId: string): (() => Promise<CommandOutcome>) | undefined {
     if (this.starts(actionId)) {
@@ -477,7 +485,7 @@ export class PluginPanels {
     const found = this.findServer(t, actionId);
     // Gone since `gives` looked. Never as a plain command, which a Stop's words are too.
     if (!found) return async () => ({ ...GONE, truncated: false, durationMs: 0 });
-    const of = serverOf(found.plugin, found.c, found.cwd);
+    const of = this.serverOf(found.plugin, found.c, found.cwd);
     return async () => {
       // A double click's second, which lands on what its first turned the button into.
       const swapped = this.noteSwap(found.plugin, found.c, found.cwd, this.deps.servers!.port(of, found.c.run!) !== undefined);
@@ -493,14 +501,20 @@ export class PluginPanels {
 
   /** Whether any of these threads has a panel this server is still what's behind: with none, it's ended. */
   wantsServer(threads: Iterable<InThread>, of: RunningServer): boolean {
-    const is = ({ plugin, c, cwd }: Given) => c.server && plugin.id === of.plugin && c.id === of.panel && serverOf(plugin, c, cwd).cwd === of.cwd && JSON.stringify(c.run) === JSON.stringify(of.words);
+    const is = ({ plugin, c, cwd }: Given) => c.server && plugin.id === of.plugin && c.id === of.panel && this.serverOf(plugin, c, cwd).cwd === of.cwd && JSON.stringify(c.run) === JSON.stringify(of.words);
     for (const t of threads) if (this.here(t).some(is)) return true;
     return false;
   }
 
-  /** Whether a plugin that's on still starts this server, with these words. */
+  /** Whether a thread may show a server that runs here: one of its checkouts', or a shared one, which any may have had till its branch changed. */
+  hasServerIn(t: InThread, top: string): boolean {
+    if (top === this.deps.servers?.nowhere) return true;
+    return this.places(t).some((at) => repoTop(realpath(at)) === top);
+  }
+
+  /** Whether a plugin that's on still starts this server, with these words, for a checkout or for everyone as it was. */
   startsServer(of: RunningServer): boolean {
-    return this.deps.plugins.activeUi().some((p) => p.id === of.plugin && p.ui.contributions.some((c) => c.server && c.id === of.panel && JSON.stringify(c.run) === JSON.stringify(of.words)));
+    return this.deps.plugins.activeUi().some((p) => p.id === of.plugin && p.ui.contributions.some((c) => c.server && c.id === of.panel && Boolean(c.shared) === (of.cwd === this.deps.servers?.nowhere) && JSON.stringify(c.run) === JSON.stringify(of.words)));
   }
 
   /** Ends the servers in a folder that's about to be cleaned up. Another thread there can press Start again. */
@@ -531,7 +545,7 @@ export class PluginPanels {
     const server = this.findServer(t, action.id);
     if (server) {
       const { plugin, c, cwd, stops } = server;
-      if ((action.folder ?? t.cwd) !== cwd || serverLine(c.run!) !== action.command || (!stops && this.ownFile(plugin, c.run!, serverOf(plugin, c, cwd).cwd))) return false;
+      if ((action.folder ?? t.cwd) !== cwd || serverLine(c.run!) !== action.command || (!stops && this.ownFile(plugin, c.run!, this.serverOf(plugin, c, cwd).cwd))) return false;
       // Whether it's up doesn't matter: starting one that is, or stopping one that isn't, does nothing.
       return this.now() - this.noteButton(plugin, c, { ...t, cwd }) >= JUST_CHANGED_MS;
     }

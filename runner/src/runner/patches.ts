@@ -289,11 +289,12 @@ export const patchesPart = {
   },
 
   // A plugin's server came up or went: every thread in its checkout, in whichever
-  // folder of it, has a panel more or less.
+  // folder of it, has a panel more or less, and so has one a panel button gave it.
   rereadPluginServer(this: Runner, top: string): void {
     for (const st of this.threads.values()) {
       if (st.rt.deleted || !st.rt.patches) continue;
-      if (this.pluginPanels?.places(this.pluginThread(st)).some((at) => repoTop(realpath(at)) === top)) this.rereadPatches(st);
+      const t = this.pluginThread(st);
+      if ([t, ...this.borrowedPanels(st).map(({ cwd }) => ({ ...t, cwd, folders: [] }))].some((x) => this.pluginPanels?.hasServerIn(x, top))) this.rereadPatches(st);
     }
   },
 
@@ -963,7 +964,8 @@ export const patchesPart = {
     while (st.rt.cleaning) await st.rt.cleaning;
     stillGiven();
     const gone = st.rec.worktree;
-    if (gone?.removedAt && isInside(action.folder ?? st.rec.cwd, gone.path)) {
+    // A plugin's shared server isn't in it, so that can still be started and stopped.
+    if (gone?.removedAt && isInside(action.folder ?? st.rec.cwd, gone.path) && !this.pluginPanels?.isShared(this.pluginThread(st), actionId)) {
       throw new RpcError(ErrorCode.other, `Didn't run ${action.title}: this thread's worktree at ${gone.path} was removed when it was archived, and the folder may be another thread's now. Send the thread a message first, and it carries on in a fresh worktree.`);
     }
     const running = (st.rt.runningActions ??= new Set());

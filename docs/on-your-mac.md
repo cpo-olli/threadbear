@@ -2065,7 +2065,8 @@ each to reach, the projects you've started it in (by pressing Start, or opening 
 read-only copy of each version in `agent-plugins-snapshots/`. A server a panel's Start button
 starts (`runner/src/plugin-servers.ts`) is written down in `<home>/plugin-servers/` with what it
 prints, and is left running when Threadbear restarts or quits, until you press Stop, turn the
-plugin off or archive the last thread that has it. If you allowed it, the runner also asks that
+plugin off or archive the last thread that has it. One that says it's shared is one for every thread
+that has the panel, and runs in `<home>/plugin-empty` rather than in a project. If you allowed it, the runner also asks that
 server, on this computer only, for each inbox thread's count once a minute at most while it's up
 (`runner/src/plugin-counts.ts`). A key you give one, or a sign-in you make for
 it in your browser (`runner/src/plugin-sign-ins.ts`), is kept in `secrets/plugins/<plugin>/<name>.json` (0600), sent only to the

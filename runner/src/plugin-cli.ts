@@ -180,6 +180,7 @@ function problemsOf(p: LoadedPlugin, dir: string): string[] {
     if (c.app && !c.off && !c.needs?.includes('panel.app')) out.push(`${c.title}: list "panel.app" in its needs, for a Threadbear from before that, which would make it a thread's.`);
     if (c.server && !c.needs?.includes('panel.server')) out.push(`${c.title}: list "panel.server" in its needs, for a Threadbear from before that.`);
     if (c.countAt !== undefined && !c.needs?.includes('panel.server.badge')) out.push(`${c.title}: list "panel.server.badge" in its needs, for a Threadbear from before that.`);
+    if (c.shared && !c.needs?.includes('panel.server.shared')) out.push(`${c.title}: list "panel.server.shared" in its needs, for a Threadbear from before that.`);
     if (needs && !c.needs?.includes(needs)) out.push(`${c.title}: list "${needs}" in its needs, for a Threadbear from before that.`);
   }
   for (const words of p.ui ? commandsOf(p.ui) : []) {

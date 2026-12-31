@@ -1,5 +1,6 @@
 // The servers plugins' panels show (docs/protocol/plugins.md, "A panel with a
-// server"): a dev server or a Storybook, one for each checkout. The runner
+// server"): a dev server or a Storybook, one for each checkout, or one that's
+// shared by every thread and in no project. The runner
 // picks the port, starts it, knows when it's up and ends it. It outlives the
 // runner, which restarts itself for every update, so what's running is written
 // down: a file for each, `<home>/plugin-servers/<name>.json`, with what it
@@ -15,6 +16,8 @@ import { atomicWriteFileSync } from './fsutil.ts';
 import type { Logger } from './log.ts';
 import { realpath, repoTop } from './module-scan.ts';
 import type { CommandOutcome } from './patches.ts';
+import { startAlone } from './plugin-host.ts';
+import { EMPTY_FOLDER, emptyFolder } from './plugin-sections.ts';
 import { groupAlive, killGroup, processInfo, sameGroup, sameStart, startOf, type Started } from './proc.ts';
 import { LIMITS } from './protocol.ts';
 import { safeEndOfPartial } from './safe-cut.ts';
@@ -38,7 +41,7 @@ const PORTS_TRIED = 40;
 /** How long past that one a runner left half started is given. */
 const LATE_MS = 10_000;
 
-/** Which server: a panel of a plugin's, and the top of the checkout it's for. */
+/** Which server: a panel of a plugin's, and the top of the checkout it's for, or `nowhere` for a shared one. */
 export type ServerOf = { plugin: string; panel: string; cwd: string };
 /** One that's running, or about to be, with what started it. */
 export type RunningServer = ServerOf & { words: string[] };
@@ -61,6 +64,8 @@ export type PluginServersDeps = {
   changed: (cwd: string) => void;
   upWithinMs?: number;
   graceMs?: number;
+  /** Where a shared one's program is looked for instead of on PATH (tests). */
+  path?: string;
 };
 
 /** One that's on its way: `off` once it isn't wanted after all. */
@@ -72,12 +77,15 @@ const sameWords = (a: string[], b: string[]) => JSON.stringify(a) === JSON.strin
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class PluginServers {
+  /** Where one that's shared runs: the folder in no project that sections' commands run in, with nothing in it. */
+  readonly nowhere: string;
   private readonly deps: PluginServersDeps;
   private readonly servers = new Map<string, Server>();
   private readonly starting = new Map<string, Starting>();
 
   constructor(deps: PluginServersDeps) {
     this.deps = deps;
+    this.nowhere = path.join(realpath(deps.home), EMPTY_FOLDER);
     this.load();
   }
 
@@ -174,7 +182,22 @@ export class PluginServers {
     if (port === undefined) return outcome(false, `The ${PORTS_TRIED} ports it could have used are all taken.`);
     if (start.off) return outcome(true, 'Stopped before it was up.');
     const said = start.words.map((w) => w.replaceAll('{port}', String(port)));
-    if (!may(said)) return outcome(false, "Didn't start it: its plugin has just changed or been turned off, or it runs one of the plugin's own files.");
+    let alone: ReturnType<typeof startAlone> | undefined;
+    // Not for one that's already going and only waited for.
+    if (start.cwd === this.nowhere && !half) {
+      try {
+        alone = startAlone(said[0]!, emptyFolder(this.deps.home), { path: this.deps.path });
+      } catch (e) {
+        return outcome(false, (e as Error).message);
+      }
+      if (alone.file === undefined) return outcome(false, `${said[0]} wasn't found`);
+    }
+    // The file its name leads to as well, which can be anywhere.
+    if (!may(said) || (alone && !may([alone.file!, ...said.slice(1)]))) {
+      // One that was on its way isn't left to nobody.
+      if (half) await this.end(half);
+      return outcome(false, "Didn't start it: its plugin has just changed or been turned off, or it runs one of the plugin's own files.");
+    }
     const log = this.file(start, 'log');
     const failed = (why: string, code?: number | null) => {
       const { text, truncated } = printed(log);
@@ -182,7 +205,7 @@ export class PluginServers {
     };
     let s: Server;
     try {
-      s = half ?? this.spawn(start, said, port, log);
+      s = half ?? this.spawn(start, said, port, log, alone);
     } catch (e) {
       return outcome(false, (e as Error).message);
     }
@@ -218,7 +241,7 @@ export class PluginServers {
     return undefined;
   }
 
-  private spawn(of: RunningServer, said: string[], port: number, log: string): Server {
+  private spawn(of: RunningServer, said: string[], port: number, log: string, alone?: ReturnType<typeof startAlone>): Server {
     fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
     // A new file each time: a program that got away from the last one keeps writing to its own.
     fs.rmSync(log, { force: true });
@@ -227,8 +250,8 @@ export class PluginServers {
     try {
       // As a button's command runs: no shell, not the thread's agent, and no
       // program of the project's ahead of your own.
-      const env = trustBoundEnv(() => ({}), { home: os.homedir(), top: repoTop(realpath(of.cwd)) });
-      child = spawn(said[0]!, said.slice(1), { cwd: of.cwd, env: env as NodeJS.ProcessEnv, stdio: ['ignore', out, out], detached: true });
+      const env = alone?.env ?? trustBoundEnv(() => ({}), { home: os.homedir(), top: repoTop(realpath(of.cwd)) });
+      child = spawn(alone?.file ?? said[0]!, said.slice(1), { argv0: said[0]!, cwd: of.cwd, env: env as NodeJS.ProcessEnv, stdio: ['ignore', out, out], detached: true });
     } finally {
       fs.closeSync(out);
     }
@@ -333,7 +356,7 @@ export class PluginServers {
   // The ones written down that this runner isn't following yet: what the last
   // one left running, or one it has started since, while it finishes its
   // turns. Those that were up are taken on; the others are given back.
-  private load(): Kept[] {
+  private load(told?: (cwd: string) => void): Kept[] {
     const dir = path.join(this.deps.home, 'plugin-servers');
     let names: string[];
     try {
@@ -351,8 +374,10 @@ export class PluginServers {
       const info = k && groupAlive(k.pid) ? processInfo(k.pid) : undefined;
       if (info === null) continue;
       if (!k || !info || info.pgid !== k.pid || !sameStart(k, info)) this.drop(file);
-      else if (k.up) this.servers.set(keyOf(k), k);
-      else starting.push(k);
+      else if (k.up) {
+        this.servers.set(keyOf(k), k);
+        told?.(k.cwd);
+      } else starting.push(k);
     }
     return starting;
   }
@@ -360,7 +385,7 @@ export class PluginServers {
   /** Takes on what has come up since, and says which are still on their way. */
   private async look(): Promise<Server[]> {
     const waiting: Server[] = [];
-    await Promise.all(this.load().map(async (k) => {
+    await Promise.all(this.load(this.deps.changed).map(async (k) => {
       const up = await answers(k.port);
       // Its own runner may still be waiting for it, for as long as it gives it.
       const late = Date.now() - Date.parse(k.startedAt) > (this.deps.upWithinMs ?? UP_WITHIN_MS) + LATE_MS;

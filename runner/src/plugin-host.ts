@@ -29,6 +29,13 @@ const DRAIN_MS = 5_000;
  */
 export type HostOptions = { cwd: string; signal?: AbortSignal; timeoutMs?: number; home?: string; alone?: { own: string[]; path?: string } };
 
+/** What a program started in `at`, a folder of Threadbear's that's in no project, gets, and which file it is: none when it isn't found. */
+export function startAlone(name: string, at: string, opts: { home?: string; path?: string } = {}): { env: Record<string, string | undefined>; file?: string } {
+  const base = trustBoundEnv(() => ({}), { home: opts.home ?? os.homedir(), top: at });
+  const env = inNoRepo({ ...base, ...(opts.path === undefined ? {} : { PATH: opts.path }) }, at);
+  return { env: { ...env, ...liveCommandEnv(env) }, file: programFile(name, env.PATH ?? '') };
+}
+
 /**
  * Runs exactly these words, with no shell, in `cwd`, and gives what it
  * printed on stdout. The environment is the one a repo's approved scripts
@@ -38,20 +45,24 @@ export type HostOptions = { cwd: string; signal?: AbortSignal; timeoutMs?: numbe
 export function runWords(words: string[], opts: HostOptions): Promise<string> {
   if (process.platform === 'win32') return Promise.reject(new Error("a plugin can't run commands on Windows yet"));
   const at = realpath(opts.cwd);
-  const base = trustBoundEnv(() => ({}), { home: opts.home ?? os.homedir(), top: opts.alone ? at : repoTop(at) });
-  const env = opts.alone ? inNoRepo({ ...base, ...(opts.alone.path === undefined ? {} : { PATH: opts.alone.path }) }, at) : base;
+  const alone = opts.alone && startAlone(words[0]!, at, { home: opts.home, path: opts.alone.path });
+  const bound = () => {
+    const env = trustBoundEnv(() => ({}), { home: opts.home ?? os.homedir(), top: repoTop(at) });
+    return { ...env, ...liveCommandEnv(env) };
+  };
+  const env = alone?.env ?? bound();
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return reject(new Error('stopped'));
     const name = words[0]!;
     // What was looked at is what's started, by the name it has in the command:
     // one program can be several, going by that (what mise puts on PATH).
-    const file = opts.alone ? programFile(name, env.PATH ?? '') : name;
+    const file = alone ? alone.file : name;
     if (file === undefined) return reject(new Error(`${name} wasn't found`));
     if (opts.alone && namesOwnFile([file], opts.cwd, opts.alone.own)) return reject(new Error(`it runs ${name}, one of the plugin's own files`));
     const child = spawn(file, words.slice(1), {
       argv0: name,
       cwd: opts.cwd,
-      env: { ...env, ...liveCommandEnv(env) } as NodeJS.ProcessEnv,
+      env: env as NodeJS.ProcessEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
