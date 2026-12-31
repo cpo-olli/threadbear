@@ -70,7 +70,7 @@ for clients. `ui` is a path inside the plugin folder:
 - `needs` lists features the contribution can't do without: without one it's
   off and `off` says why. `uses` lists ones it can. The features here:
   `button`, `button.prompt`, `button.url`, `button.run`, `button.read`, `panel.url`,
-  `panel.read`, `panel.url.read`, `panel.url.port`, `panel.server`, `where.path`, `picture`, `badge`, `summary`, `show`, `sections`,
+  `panel.read`, `panel.url.read`, `panel.url.port`, `panel.server`, `panel.server.badge`, `where.path`, `picture`, `badge`, `summary`, `show`, `sections`,
   `panel.app`, `afterTurn`, `threadSection`, `replaces`, `reach.run`, `reach.git`, `reach.thread`, `reach.links`,
   `reach.fetch`, `reach.signIn`. A contribution of a
   kind this Threadbear doesn't know is off the same way; the rest works.
@@ -152,6 +152,19 @@ words like any command's, with `{port}` where it's told its port, and the panel'
   folder it runs in: still on, and none of the plugin's own files.
 - It runs only when you press Start. What you allow is the whole command, by its panel's id
   and title (`serve`).
+- **Its count.** `badge` beside `run` is a path on that server, like `"/{threadId}/count"`, where
+  it says the panel's `badge` and `summary` as JSON: `{ "badge": 3, "summary": ["3 open"] }`, the same
+  two as a read's (30 Dec 2026). A panel with a server can't have a `read`, and a script isn't told which
+  thread it's in. The runner asks (`runner/src/plugin-counts.ts`) at most every minute, for each thread in the inbox, while
+  the server is up: a GET to the host in the panel's `url`, over http, with no redirect followed, five seconds to
+  answer and 16 KB at most. Anything but a 200 with an object is no count until it's asked again.
+  Started again, it has none until it's asked, which is then straight away.
+  A page a panel button opened from another folder has none.
+  A runner that's being replaced asks for the threads it still has, so for that while a path without
+  `{threadId}` can be asked by both.
+  It runs nothing, so it's asked below Full access too. Where it asks, and
+  whether that tells it a thread's id, is one of the things you allow (`ask`). It lists
+  `panel.server.badge` in `needs`: a Threadbear from before that turns the panel off, and says it needs a newer one.
 - Not on Windows yet, and the page is this computer's: nothing on the phone or the website.
 
 ### A section in the thread list
@@ -585,7 +598,7 @@ A Limited plugin is approved by what it can **reach**, not by its version. `reac
 is a list, each `{ key, kind, text, code? }`: the app shows `text`, then `code` (a
 command, a message, a page or a host, whole and as written), and `key`
 identifies it. Kinds: `run` (each command, by its words), `serve` (each panel's server, by its
-id, title and words), `turn` (each `afterTurn`, by its id,
+id, title and words), `ask` (where that server is asked for its count, by the panel's id and the path), `turn` (each `afterTurn`, by its id,
 title, `edited`, `tell` and words, as the agent is told its title), `section`, `sectionRun` and
 `sectionFetch` ("A section in the thread list"), `appPanel`, `appRun` and `appFetch` ("A panel in no
 thread"), `git`, `thread` (each

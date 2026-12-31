@@ -38,7 +38,7 @@ const MINUTE = 60_000;
 /** What a contribution's `needs` and `uses` can name, and a script's `features`. */
 export const PLUGIN_FEATURES: readonly string[] = [
   'button', 'button.prompt', 'button.url', 'button.run', 'button.read',
-  'panel.url', 'panel.read', 'panel.url.read', 'panel.url.port', 'panel.server', 'panel.app', 'where.path', 'picture', 'badge', 'summary', 'show', 'sections',
+  'panel.url', 'panel.read', 'panel.url.read', 'panel.url.port', 'panel.server', 'panel.server.badge', 'panel.app', 'where.path', 'picture', 'badge', 'summary', 'show', 'sections',
   // `replaces` took over a patch's parts, and does nothing now there are none.
   'afterTurn', 'threadSection', 'replaces',
   'reach.run', 'reach.git', 'reach.thread', 'reach.links', 'reach.fetch', 'reach.signIn',
@@ -82,7 +82,7 @@ const GAP = /[^\S\n]{20}|(?:\t *){8}|[^\S \t\r\n]{5}|(?:[^\S\n]*\n){5}/u;
 // The thread list's own sections, which one from a plugin can't pass for.
 const OWN_SECTIONS = new Set(['starred', 'inbox', 'running', 'hibernating', 'archived']);
 
-type ReachKind = 'run' | 'git' | 'thread' | 'links' | 'fetch' | 'signIn' | 'prompt' | 'open' | 'page' | 'press' | 'serve' | 'turn' | 'section' | 'sectionRun' | 'sectionFetch' | 'appPanel' | 'appRun' | 'appFetch';
+type ReachKind = 'run' | 'git' | 'thread' | 'links' | 'fetch' | 'signIn' | 'prompt' | 'open' | 'page' | 'press' | 'serve' | 'ask' | 'turn' | 'section' | 'sectionRun' | 'sectionFetch' | 'appPanel' | 'appRun' | 'appFetch';
 export type PluginReach = { key: string; kind: ReachKind; text: string; code?: string };
 
 type PluginRead = { script: string; cacheMs: number; live: boolean };
@@ -99,6 +99,8 @@ export type PluginContribution = {
   run?: string[];
   /** panel: `run` is the server its page comes from, which the runner starts and ends (plugin-servers.ts). */
   server?: boolean;
+  /** panel with a server: where on it the runner asks for its count (plugin-counts.ts), from the `/`. */
+  countAt?: string;
   /** panel: it's in no thread (`"scope": "app"`), so there whichever is open (plugin-app-panels.ts). */
   app?: true;
   /** What its script can run, by name, where it's in no project (inNoProject). Its own, never `reach.run`'s: they run by themselves. */
@@ -246,6 +248,18 @@ function readPage(v: unknown, what: string, plain: boolean): string {
   if (!plain && v.split('/')[2]!.split(/[?#]/)[0]!.includes('{threadId}')) throw new BadPluginUi(`${what} can't have {threadId} in its host`);
   return v;
 }
+
+// Where a panel's own server says its count: a path on it, held to what an
+// address is, so it can't come to be anywhere else.
+function readCountAt(v: unknown, page: string, what: string): string {
+  if (typeof v !== 'string' || !/^\/(?!\/)/.test(v) || v.includes('#')) throw new BadPluginUi(`${what}'s server has a badge that isn't a path on it, like "/count"`);
+  if (!/^http:/i.test(page)) throw new BadPluginUi(`${what}'s server can be asked for its badge only over http`);
+  readPage(countAddress(page, v), what, false);
+  return v;
+}
+
+/** A panel's page's address with this path in place of its own. */
+export const countAddress = (page: string, at: string) => `${page.split('/').slice(0, 3).join('/').split(/[?#]/)[0]!}${at}`;
 
 /** Whether a panel's page has a port its read is to say. */
 export const portIsRead = (url: string) => PORT_RE.test(url);
@@ -532,7 +546,7 @@ function readContribution(c: Record<string, unknown>, kind: PluginContribution['
   if (c.server !== undefined) {
     if (!isObject(c.server)) throw new BadPluginUi(`${what}'s server is an object with a run`);
     // Anything it asks for that we'd leave undone would be shown as nothing.
-    const odd = Object.keys(c.server).find((k) => k !== 'run');
+    const odd = Object.keys(c.server).find((k) => k !== 'run' && k !== 'badge');
     if (odd) throw new BadPluginUi(`Needs a newer Threadbear, one that knows what ${what}'s server asks with ${shownLine(odd, 40) ?? '?'}`);
     if (out.read) throw new BadPluginUi(`${what} has a server, so Threadbear knows its port and it needs no read`);
     if (out.url === undefined || !portIsRead(out.url)) throw new BadPluginUi(`${what}'s server needs a url with its port, like "http://localhost:{port}"`);
@@ -540,6 +554,7 @@ function readContribution(c: Record<string, unknown>, kind: PluginContribution['
     if (!out.run.slice(1).some((w) => w.includes('{port}'))) throw new BadPluginUi(`${what}'s server isn't told its port: put {port} in its run`);
     if (out.run[0]!.includes('{port}')) throw new BadPluginUi(`${what}'s server can't have {port} in which program it runs, only in what it's told`);
     out.server = true;
+    if (c.server.badge !== undefined) out.countAt = readCountAt(c.server.badge, out.url, what);
   } else if (!out.read && portIsRead(out.url!)) throw new BadPluginUi(`${what} needs a read or a server to say its {port}`);
   return out;
 }
@@ -695,6 +710,7 @@ function reachOf(ui: PluginUi): PluginReach[] {
         // Not the yes to a page at a port of the plugin's own choosing, which
         // a later version could then swap this for without asking.
         add('page', [c.id, c.url], `Show the page it serves${c.url.includes('{threadId}') ? ", and tell it which of your threads you're in" : ''}`, c.url);
+        if (c.countAt !== undefined) add('ask', [c.id, c.countAt], `Ask what it started for a count, by itself while it runs, at most every minute${c.countAt.includes('{threadId}') ? ' for each thread in your inbox, and tell it which thread' : ''}:`, countAddress(c.url, c.countAt));
         continue;
       }
       const which = portIsRead(c.url) ? 'Show this page from this computer, at whatever port it picks' : c.url.includes('{threadId}') ? 'Show this page' : 'Show the page';

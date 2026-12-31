@@ -177,6 +177,10 @@ Threadbear. This is a whole `ui.json`:
 - `{port}` has to be somewhere in `run`. Turn off anything that opens a browser or asks a
   question (Storybook's `--ci`), as nobody's there to answer.
 - `npx --no --` runs the project's own copy and never downloads one.
+- For a count on its icon, have the server answer at a path of its own and name it in `badge`:
+  `"server": { "run": [...], "badge": "/{threadId}/count" }`, with `"needs": ["panel.server", "panel.server.badge"]`.
+  It answers `{ "badge": 3, "summary": "3 to look at" }`, and is asked once a minute at most for each
+  thread in the inbox while it's running. This is also how a count can be about one thread, as a script isn't told which it's in.
 - [Storybook's](https://github.com/mikecann/threadbear-storybook) is one of these, with no code.
 
 ## A button that shows only when there's something to do

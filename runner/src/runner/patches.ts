@@ -259,17 +259,29 @@ export const patchesPart = {
 
   // The thread as a plugin may be told of it.
   pluginThreadNow(this: Runner, st: ThreadState): PluginThread {
-    return { ...this.pluginThread(st), live: this.bucket(st.rec) === 'inbox', full: () => this.reach(st.rec) === 'full' };
+    const thread = this.pluginThread(st);
+    const live = () => !st.rt.deleted && this.bucket(st.rec) === 'inbox';
+    const still = () => {
+      const { cwd, folders } = this.pluginThread(st);
+      return live() && JSON.stringify([cwd, folders]) === JSON.stringify([thread.cwd, thread.folders]);
+    };
+    return { ...thread, live: live(), still, full: () => this.reach(st.rec) === 'full' };
   },
 
-  pluginThread(this: Runner, { rec, rt }: ThreadState): Omit<PluginThread, 'live' | 'full'> {
+  pluginThread(this: Runner, { rec, rt }: ThreadState): Omit<PluginThread, 'live' | 'full' | 'still'> {
     return { id: rec.id, cwd: rec.cwd, title: rec.title, projects: this.projects?.titlesFor(rec) ?? [], folders: (this.projects?.foldersFor(rec) ?? []).map((f) => f.folder), ...(rt.waitingChecks ? { waiting: rt.waitingChecks } : {}) };
   },
 
   // A plugin's live panel says something new: the folder's threads read it,
   // the inbox's that have the folder through a project, and those with one of
-  // its panels from a panel button.
-  rereadPluginPanels(this: Runner, folder: string): void {
+  // its panels from a panel button. `only`: it's about that one, so a hundred
+  // threads' counts aren't each a look at all hundred.
+  rereadPluginPanels(this: Runner, folder: string, only?: string): void {
+    if (only !== undefined) {
+      const st = this.threads.get(only);
+      if (st?.rt.patches && !st.rt.deleted) this.rereadPatches(st);
+      return;
+    }
     for (const st of this.threads.values()) {
       if (st.rt.deleted || !st.rt.patches) continue;
       if (st.rec.cwd === folder || st.rec.buttons?.some((b) => b.pressed && b.panel?.cwd === folder) || (this.bucket(st.rec) === 'inbox' && this.pluginPanels?.places(this.pluginThread(st)).includes(folder))) this.rereadPatches(st);

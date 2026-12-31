@@ -6,10 +6,13 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { AgentPluginsStore, agentPluginMethods, loadAgentPlugin, PLUGIN_SCHEMA_V1, type PluginsListResponse } from '../../src/agent-plugins.ts';
 import { createLogger } from '../../src/log.ts';
 import { isLocalPath } from '../../src/platform.ts';
+import { PluginCounts, type Count } from '../../src/plugin-counts.ts';
 import { engineProblem, PluginEngine } from '../../src/plugin-engine.ts';
 import { gitAnswer, runWords } from '../../src/plugin-host.ts';
 import { pluginRepo } from '../../src/plugin-repo.ts';
@@ -2056,6 +2059,224 @@ test("a server is asked for by its own words, and turns off what couldn't work",
     assert.match(ui.contributions[0]!.off ?? '', why);
     assert.deepEqual(ui.reach, []);
   }
+});
+
+test("a panel's own server says each thread's count, asked only for the inbox and only while it's up", { skip: process.platform === 'win32' }, async (ctx) => {
+  const t = setup('ui-server-count');
+  const project = repo(path.join(t.root, 'project'));
+  const says = path.join(project, 'says.json');
+  // Its answers are in a file, by the address it's asked at, and it writes down every ask.
+  write(path.join(project, 'serve.js'), `const fs = require('node:fs');
+require('node:http').createServer((req, res) => {
+  fs.appendFileSync('asked', req.url + '\\n');
+  const { status = 200, headers = {}, body = '{}' } = JSON.parse(fs.readFileSync('says.json', 'utf8'))[req.url] ?? {};
+  res.writeHead(status, headers).end(body);
+}).listen(Number(process.argv[2]), '127.0.0.1');`);
+  const say = (x: Record<string, unknown>) => write(says, JSON.stringify(x));
+  say({});
+  const run = [process.execPath, 'serve.js', '{port}'];
+  plugin(t.dir, { contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://127.0.0.1:{port}/{threadId}', server: { run, badge: '/{threadId}/count' }, needs: ['panel.server', 'panel.server.badge'] }] });
+  t.s.add(t.dir);
+  assert.match(t.view().adds![0]!.detail, /asks it for a count at most every minute for each thread/);
+  t.s.trust('stats', true, t.digest());
+  const servers = new PluginServers({ home: path.join(t.root, 'data'), log: quiet(), changed: () => {} });
+  ctx.after(() => servers.sweep(() => false));
+  let changes = 0;
+  const panels = new PluginPanels({ plugins: t.s, engine, servers, log: quiet(), changed: (cwd, id) => { changes++; told.add(`${path.basename(cwd)} ${id}`); }, now: () => t.clock.now });
+  const told = new Set<string>();
+  const thread = (id: string, live = true) => ({ id, cwd: project, title: 'T', projects: [], live, full: () => false });
+  const shows = (id: string, live?: boolean) => panels.forThread(thread(id, live)).panels.map((p) => [p.badge, p.summary])[0];
+  const asked = () => (fs.existsSync(path.join(project, 'asked')) ? fs.readFileSync(path.join(project, 'asked'), 'utf8').trim().split('\n').filter(Boolean) : []);
+  const settled = async (n: number, id = 'one', now?: [number | undefined, string | undefined]) => {
+    await until(() => asked().length >= n && (!now || JSON.stringify(shows(id, false)) === JSON.stringify(now)));
+    assert.equal(asked().length, n);
+  };
+
+  assert.equal(shows('one'), undefined, 'no panel, so nothing to ask');
+  say({ '/one/count': { body: '{"badge":3,"summary":["3 open"],"show":false}' }, '/two/count': { body: '{"badge":0}' } });
+  const of = { plugin: 'stats', panel: 'book', cwd: project };
+  assert.equal((await servers.start(of, run)).ok, true);
+  // In one that asks first too: it runs nothing.
+  assert.deepEqual([shows('one'), shows('two'), shows('kept', false)], [[undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+  assert.equal(panels.forThread(thread('one')).live, true, 'looked at again by itself');
+  await settled(2, 'one', [3, '3 open']);
+  assert.deepEqual(asked().sort(), ['/one/count', '/two/count'], 'not for one out of the inbox');
+  assert.deepEqual([shows('one'), shows('two'), changes], [[3, '3 open'], [undefined, undefined], 1], "and it can't hide its panel");
+  // Not again until it's old.
+  t.clock.now += 59_000;
+  shows('one');
+  await settled(2);
+  t.clock.now += 1_000;
+  say({ '/one/count': { body: '{"badge":1}' } });
+  assert.deepEqual(shows('one'), [3, '3 open'], 'what it said last, meanwhile');
+  await settled(3, 'one', [1, undefined]);
+  assert.deepEqual([shows('one'), changes], [[1, undefined], 2]);
+  assert.deepEqual(shows('one', false), [1, undefined], 'one that has left the inbox keeps it');
+  // Nothing that isn't an answer is one, and nowhere else is asked for it.
+  let n = 3;
+  for (const answer of [
+    { status: 500, body: '{"badge":9}' },
+    { status: 302, headers: { location: '/two/count' }, body: '{"badge":9}' },
+    { body: 'not json' },
+    { body: '[9]' },
+    { body: JSON.stringify({ badge: 9, more: 'x'.repeat(20_000) }) },
+  ]) {
+    // Never what's shown already, so seeing it is that ask having ended.
+    say({ '/one/count': { body: '{"badge":2}' }, '/two/count': { body: '{"badge":9}' } });
+    t.clock.now += 60_000;
+    shows('one');
+    await settled(++n, 'one', [2, undefined]);
+    say({ '/one/count': answer, '/two/count': { body: '{"badge":9}' } });
+    t.clock.now += 60_000;
+    shows('one');
+    await settled(++n, 'one', [undefined, undefined]);
+  }
+  assert.deepEqual([...told], ['project one'], "only the thread it's about is looked at again");
+  // One that left the inbox while it waited its turn isn't asked, and keeps what it said.
+  t.clock.now += 60_000;
+  say({ '/one/count': { body: '{"badge":8}' }, '/two/count': { body: '{"badge":5}' } });
+  panels.forThread({ ...thread('one'), still: () => false });
+  // One asked after it has been answered, so it would have been too.
+  shows('two');
+  await until(() => shows('two', false)?.[0] === 5);
+  await settled(++n, 'one', [undefined, undefined]);
+  // Nor is it stopped, or turned off.
+  await servers.stop(of);
+  assert.equal(shows('one'), undefined);
+  // Started again, which can be for another thread's work in the same folder, it has nothing of the last one's.
+  assert.equal(shows('two'), undefined);
+  assert.equal((await servers.start(of, run)).ok, true);
+  assert.deepEqual(shows('two'), [undefined, undefined]);
+  await until(() => shows('two', false)?.[0] === 5);
+  n++;
+  t.s.setEnabled('stats', false);
+  assert.equal(shows('one'), undefined);
+  await settled(n);
+});
+
+test('however many counts there are, each is asked once a minute at most, a few at a time', async (ctx) => {
+  const asked = new Map<string, number>();
+  let [now, most, open] = [1_000_000, 0, 0];
+  const server = http.createServer((req, res) => {
+    most = Math.max(most, ++open);
+    asked.set(req.url!, (asked.get(req.url!) ?? 0) + 1);
+    setImmediate(() => { open--; res.end('{"badge":1}'); });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  ctx.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const counts = new PluginCounts(quiet(), () => now);
+  let [changes, answers] = [0, 0];
+  const count = (i: number): Count => ({ key: `k${i}`, address: () => (i === 7 ? undefined : `http://127.0.0.1:${port}/${i}`), read: async (v) => { answers++; return v as { badge: number }; }, changed: () => { changes++; look(); } });
+  // As a folder's threads are all looked at again when one of them changes.
+  const look = () => { for (let i = 0; i < 600; i++) counts.get(count(i), true); };
+  look();
+  await until(() => changes === 599);
+  look();
+  assert.equal(asked.size, 599, 'one with nowhere to ask is left alone');
+  assert.deepEqual(new Set(asked.values()), new Set([1]));
+  assert.ok(most <= 4, `${most} at once`);
+  now += 60_000;
+  look();
+  await until(() => answers === 2 * 599);
+  await tick();
+  assert.deepEqual([changes, new Set(asked.values())], [599, new Set([2])], 'the same count again changes nothing');
+});
+
+test("a server that answers a count with something else, or hangs up, holds up no other's", async (ctx) => {
+  let odd = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/fine') return void res.end('{"badge":1}');
+    odd++;
+    if (req.url === '/switch') req.socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n');
+    else if (req.url === '/half') req.socket.end('HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n{"badge":1');
+    else req.socket.destroy();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  ctx.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const counts = new PluginCounts(quiet(), () => 1_000_000);
+  const get = (key: string, at: string) => counts.get({ key, address: () => `http://127.0.0.1:${port}${at}`, read: async (v) => v as { badge: number }, changed: () => {} }, true);
+  // Each kind takes every place there is.
+  for (const at of ['/switch', '/half', '/gone']) for (let i = 0; i < 4; i++) get(`${at}${i}`, at);
+  await until(() => get('fine', '/fine').badge === 1);
+  assert.equal(odd, 12);
+});
+
+test("a count that's a checkout's is brought up to date in every folder of it", { skip: process.platform === 'win32' }, async (ctx) => {
+  const t = setup('ui-server-count-shared');
+  const project = repo(path.join(t.root, 'project'));
+  write(path.join(project, 'serve.js'), "require('node:http').createServer((req, res) => res.end(req.url === '/count' ? '{\"badge\":4}' : 'hi')).listen(Number(process.argv[2]), '127.0.0.1');");
+  const run = [process.execPath, 'serve.js', '{port}'];
+  plugin(t.dir, { contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://127.0.0.1:{port}/', server: { run, badge: '/count' }, needs: ['panel.server', 'panel.server.badge'] }] });
+  t.s.add(t.dir);
+  t.s.trust('stats', true, t.digest());
+  const h = makeHarness();
+  const servers = new PluginServers({ home: path.join(t.root, 'data'), log: quiet(), changed: (top) => h.runner.rereadPluginServer(top) });
+  ctx.after(() => servers.sweep(() => false));
+  h.runner.pluginPanels = new PluginPanels({ plugins: t.s, engine, servers, log: quiet(), changed: (cwd, id) => h.runner.rereadPluginPanels(cwd, id), now: () => t.clock.now });
+  const ids = ['a', 'b'].map((dir) => {
+    fs.mkdirSync(path.join(project, dir));
+    return h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: path.join(project, dir), permissionMode: 'ask' }).thread.id;
+  });
+  for (const id of ids) h.runner.patchSet(h.runner.mustGet(id));
+  await h.runner.patchesIdle();
+  await servers.start({ plugin: 'stats', panel: 'book', cwd: project }, run);
+  // As each thread has it now, with nothing here asking for another look (the harness's clock never polls).
+  const badges = () => ids.map((id) => h.runner.mustGet(id).rt.patches?.set.panels[0]?.badge);
+  await until(() => badges().every((n) => n === 4));
+});
+
+test("a count that's one thread's has only that thread looked at again", () => {
+  const h = makeHarness();
+  const cwd = fs.realpathSync(tmpDir('only'));
+  const [one, two] = [1, 2].map(() => h.runner.create({ text: 'hi', accountId: 'claude-3', cwd, permissionMode: 'ask' }).thread.id);
+  for (const id of [one!, two!]) h.runner.patchSet(h.runner.mustGet(id));
+  const seen: string[] = [];
+  h.runner.rereadPatches = (st) => void seen.push(st.rec.id);
+  h.runner.rereadPluginPanels(cwd, two);
+  assert.deepEqual(seen.splice(0), [two]);
+  h.runner.rereadPluginPanels(cwd, 'gone');
+  assert.deepEqual(seen, []);
+  h.runner.rereadPluginPanels(cwd);
+  assert.deepEqual(seen, [one, two]);
+});
+
+test('what waited its turn for a thread goes only while it is in the inbox, with the same folders', () => {
+  const h = makeHarness();
+  const cwd = fs.realpathSync(tmpDir('still'));
+  const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd, permissionMode: 'ask' });
+  const st = h.runner.mustGet(thread.id);
+  let folders = [{ folder: '/a', projectId: 'p' }];
+  const projects = h.runner.projects;
+  h.runner.projects = { foldersFor: () => folders, titlesFor: () => [] } as unknown as typeof projects;
+  const { still } = h.runner.pluginThreadNow(st);
+  assert.equal(still!(), true);
+  folders = [];
+  assert.equal(still!(), false, 'it left the project it had the panel from');
+  folders = [{ folder: '/a', projectId: 'p' }];
+  st.rec.cwd = path.dirname(cwd);
+  assert.equal(still!(), false);
+  st.rec.cwd = cwd;
+  assert.equal(still!(), true);
+  h.runner.projects = projects;
+  h.runner.update({ threadId: thread.id, archived: true });
+  assert.equal(still!(), false);
+});
+
+test("where a panel's server is asked for its count is on what you allow, and is only ever on that server", () => {
+  const book = { id: 'book', kind: 'panel', title: 'Book', url: 'http://localhost:{port}/page?a=1' };
+  const read = (server: Record<string, unknown>, over: Record<string, unknown> = {}) => parsePluginUi({ api: 1, ui: 'ui.json' }, () => ({ bytes: Buffer.from(JSON.stringify({ contributions: [{ ...book, server: { run: ['serve', '{port}'], ...server }, ...over }] })) }));
+  const [plain, counts, tells] = [read({}), read({ badge: '/count' }), read({ badge: '/count?of={threadId}' })];
+  assert.deepEqual(newReach(counts, plain.reach.map((r) => r.key)).map((r) => [r.kind, r.text, r.code]), [['ask', 'Ask what it started for a count, by itself while it runs, at most every minute:', 'http://localhost:{port}/count']]);
+  assert.deepEqual(newReach(tells, counts.reach.map((r) => r.key)).map((r) => [r.text, r.code]), [['Ask what it started for a count, by itself while it runs, at most every minute for each thread in your inbox, and tell it which thread:', 'http://localhost:{port}/count?of={threadId}']]);
+  assert.equal(read({ badge: '/count' }, { url: 'http://localhost:{port}?a=1' }).reach.at(-1)!.code, 'http://localhost:{port}/count');
+  for (const badge of [3, '', 'count', '//example.com/count', '@example.com', '/a\\b', '/a b', '/a#b', '/{port}', 'http://example.com/']) {
+    const ui = read({ badge });
+    assert.ok(ui.contributions[0]!.off, String(badge));
+    assert.deepEqual(ui.reach, []);
+  }
+  assert.match(read({ badge: '/count' }, { url: 'https://localhost:{port}' }).contributions[0]!.off ?? '', /only over http/);
 });
 
 test("a plugin that works in one of a thread's project folders is on in the thread, and runs there", { skip: process.platform === 'win32' || engineProblem() }, async () => {
