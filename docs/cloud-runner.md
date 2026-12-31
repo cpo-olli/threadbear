@@ -195,7 +195,8 @@ isn't given an automatic code review, whose reviewer would need the same folder.
 `cloud-sprites.json` in the data folder says which thread each is for:
 
 - **Made** as the thread is asked for, under the prefix and the thread's id: up to 8
-  CPUs and 8 GB, paid for as they're used. It takes about 8 seconds, with the same
+  CPUs and 8 GB, paid for as they're used. Idle, `free` shows about 7 GB of that as taken:
+  Fly holds it back and returns it in a couple of seconds, which its agent is told. It takes about 8 seconds, with the same
   version of Claude Code as Cloud's own and your `CLAUDE.md`, rules, skills, commands
   and agents. If those can't be put in (its disk is full, say) the thread works without. `settings.json` doesn't go, as its hooks and paths are Cloud's.
 - **Asleep** about a minute after its turn ends: the runner closes its Claude after
@@ -332,7 +333,7 @@ is still there.
   once Fly turns it down. If Fly won't, the app says so, with the name to
   remove on fly.io.
 - An answer lost as a key is made can leave one nobody has. An approval ends its own
-  lost ones by name, and says so while Fly's list still has them.
+  lost ones by name before the new key is stored, and names any it can't tell have gone.
 - Nothing from before is ended until the new key is stored. Then every root of this
   Cloud's that was there before it goes, the last key's among them, if the backend says just
   before that it still has the new one. So whatever an approval leaves is ended by the next.
@@ -340,7 +341,8 @@ is still there.
   take, then asks which root it holds. The new one: as if it had answered. Another: the new one
   is ended. If it can't be asked, none is ended, the app says so, and the next approval settles it.
 - An organization without Sprites, or still on the first version of it, gives no
-  such key. Cloud is made all the same, near you, and says why.
+  such key. Cloud is made all the same, near you, and says why. It's found out by asking
+  for the key: Fly's `sprites_enabled` didn't say true to a sign-in for one that has them.
 
 The key is sealed in Convex with the app's. The cloud runner asks for it on
 its own key when it needs it, and keeps it in memory for a minute
@@ -390,7 +392,7 @@ remove it in the organization's Sprites tokens on fly.io.
 | The Sprites key | your Convex deployment, sealed, and the cloud runner's memory | makes, uses and deletes Sprites named for this Cloud |
 | The boot token | the machine's settings | says which key is the runner's, once, before it first checks in |
 | Claude logins you share, and its own to Codex and GitHub | the machine's disk, and for Claude and GitHub the environment of the Claude in each thread's Sprite | those accounts, for every agent on the machine, and the ones a Sprite's thread is on for its agent |
-| The runner key | the machine's disk, where it's made | that runner's own threads and commands, and the Sprites key, by asking for it |
+| The runner key | the machine's disk, where it's made | that runner's own threads and commands, the Sprites key, by asking for it, and, to read, what any computer you add gets: your other computers' threads that are sent for search, and your rules and memory notes ([SECURITY.md](../SECURITY.md)) |
 
 Convex can wake the machine for a year without your Mac. The price is that
 whoever controls the deployment can also create machines in that one app.
@@ -398,7 +400,7 @@ The machine has no key for its own app. Anyone you let into that Fly organizatio
 can reach the machine and its disk, so they can act as the runner.
 
 So can a Full access thread on the shared machine: it runs as the same user, so it can
-read the runner key as it can the logins there, and with it get the Sprites key, which
+read the runner key as it can the logins there, and with it all of that, the Sprites key too, which
 reaches every Sprite of this Cloud's. A thread in a Sprite of its own can't: neither key
 is ever in one.
 

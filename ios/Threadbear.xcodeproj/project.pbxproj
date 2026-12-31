@@ -11,6 +11,10 @@
 		BB0000000000000000000303 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000402 /* Sentry */; };
 		BB0000000000000000000304 /* whisper in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000403 /* whisper */; };
 		BB0000000000000000000302 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000103 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB0000000000000000000305 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000134 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB0000000000000000000306 /* PhotoPrep.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000105 /* PhotoPrep.swift */; };
+		BB0000000000000000000307 /* PushKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000106 /* PushKey.swift */; };
+		BB0000000000000000000308 /* ShareStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000107 /* ShareStart.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -28,6 +32,13 @@
 			remoteGlobalIDString = BB0000000000000000000701;
 			remoteInfo = Threadbear;
 		};
+		BB0000000000000000000D32 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BB0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BB0000000000000000000733;
+			remoteInfo = ShareExtension;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -38,6 +49,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				BB0000000000000000000302 /* NotificationService.appex in Embed Foundation Extensions */,
+				BB0000000000000000000305 /* ShareExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -51,6 +63,11 @@
 		BB0000000000000000000103 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000115 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		BB0000000000000000000104 /* ThreadbearUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ThreadbearUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000134 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000116 /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
+		BB0000000000000000000105 /* PhotoPrep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PhotoPrep.swift; path = ThreadbearKit/Sources/ThreadbearKit/PhotoPrep.swift; sourceTree = SOURCE_ROOT; };
+		BB0000000000000000000106 /* PushKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PushKey.swift; path = ThreadbearKit/Sources/ThreadbearKit/PushKey.swift; sourceTree = SOURCE_ROOT; };
+		BB0000000000000000000107 /* ShareStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShareStart.swift; path = ThreadbearKit/Sources/ThreadbearKit/ShareStart.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -67,6 +84,13 @@
 				Info.plist,
 			);
 			target = BB0000000000000000000702 /* NotificationService */;
+		};
+		BB0000000000000000000606 /* Exceptions for "ShareExtension" folder in "ShareExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = BB0000000000000000000733 /* ShareExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -90,6 +114,14 @@
 		BB0000000000000000000605 /* ThreadbearUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ThreadbearUITests;
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000635 /* ShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				BB0000000000000000000606 /* Exceptions for "ShareExtension" folder in "ShareExtension" target */,
+			);
+			path = ShareExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -119,6 +151,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB0000000000000000000839 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -127,6 +166,10 @@
 			children = (
 				BB0000000000000000000601 /* Threadbear */,
 				BB0000000000000000000603 /* NotificationService */,
+				BB0000000000000000000635 /* ShareExtension */,
+				BB0000000000000000000105 /* PhotoPrep.swift */,
+				BB0000000000000000000106 /* PushKey.swift */,
+				BB0000000000000000000107 /* ShareStart.swift */,
 				BB0000000000000000000605 /* ThreadbearUITests */,
 				BB0000000000000000000504 /* Config */,
 				BB0000000000000000000102 /* ThreadbearKit */,
@@ -139,6 +182,7 @@
 			children = (
 				BB0000000000000000000101 /* Threadbear.app */,
 				BB0000000000000000000103 /* NotificationService.appex */,
+				BB0000000000000000000134 /* ShareExtension.appex */,
 				BB0000000000000000000104 /* ThreadbearUITests.xctest */,
 			);
 			name = Products;
@@ -149,6 +193,7 @@
 			children = (
 				BB0000000000000000000114 /* Threadbear.entitlements */,
 				BB0000000000000000000115 /* NotificationService.entitlements */,
+				BB0000000000000000000116 /* ShareExtension.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -169,6 +214,7 @@
 			);
 			dependencies = (
 				BB0000000000000000000E01 /* PBXTargetDependency */,
+				BB0000000000000000000E32 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				BB0000000000000000000601 /* Threadbear */,
@@ -224,6 +270,26 @@
 			productReference = BB0000000000000000000104 /* ThreadbearUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		BB0000000000000000000733 /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB0000000000000000000A34 /* Build configuration list for PBXNativeTarget "ShareExtension" */;
+			buildPhases = (
+				BB0000000000000000000838 /* Sources */,
+				BB0000000000000000000839 /* Frameworks */,
+				BB000000000000000000080A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				BB0000000000000000000635 /* ShareExtension */,
+			);
+			name = ShareExtension;
+			productName = ShareExtension;
+			productReference = BB0000000000000000000134 /* ShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -238,6 +304,9 @@
 						CreatedOnToolsVersion = 27.1;
 					};
 					BB0000000000000000000702 = {
+						CreatedOnToolsVersion = 27.1;
+					};
+					BB0000000000000000000733 = {
 						CreatedOnToolsVersion = 27.1;
 					};
 					BB0000000000000000000703 = {
@@ -267,6 +336,7 @@
 			targets = (
 				BB0000000000000000000701 /* Threadbear */,
 				BB0000000000000000000702 /* NotificationService */,
+				BB0000000000000000000733 /* ShareExtension */,
 				BB0000000000000000000703 /* ThreadbearUITests */,
 			);
 		};
@@ -288,6 +358,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BB0000000000000000000810 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB000000000000000000080A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -318,6 +395,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB0000000000000000000838 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB0000000000000000000306 /* PhotoPrep.swift in Sources */,
+				BB0000000000000000000307 /* PushKey.swift in Sources */,
+				BB0000000000000000000308 /* ShareStart.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -330,6 +417,11 @@
 			isa = PBXTargetDependency;
 			target = BB0000000000000000000701 /* Threadbear */;
 			targetProxy = BB0000000000000000000D02 /* PBXContainerItemProxy */;
+		};
+		BB0000000000000000000E32 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BB0000000000000000000733 /* ShareExtension */;
+			targetProxy = BB0000000000000000000D32 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -532,6 +624,48 @@
 			};
 			name = Release;
 		};
+		BB0000000000000000000C35 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4DTAZSZL6B;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Threadbear;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mikecann.threadbear.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000C36 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4DTAZSZL6B;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Threadbear;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mikecann.threadbear.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -567,6 +701,15 @@
 			buildConfigurations = (
 				BB0000000000000000000C05 /* Debug */,
 				BB0000000000000000000C06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BB0000000000000000000A34 /* Build configuration list for PBXNativeTarget "ShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB0000000000000000000C35 /* Debug */,
+				BB0000000000000000000C36 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

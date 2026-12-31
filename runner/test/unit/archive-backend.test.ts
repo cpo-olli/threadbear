@@ -121,19 +121,6 @@ test('an upload never named is deleted after a day and given back, the main Mac\
   assert.equal(b.rows('archiveUploads').length, 0, 'their tickets a day old go too');
 });
 
-test("the switch to search the others stands through that computer's heartbeats, and the text it sends", async () => {
-  const b = await setup();
-  await call(b.ctx, archive.allowSearch, { key: OWNER, runnerId: MINI, allowed: true });
-  await letSend(b, MINI, true);
-  const beat = () => call(b.ctx, sync.heartbeat, { key: MINI_KEY, runner: { runnerId: MINI, name: 'mini', version: 'v', startedAt: '2026-12-16T00:00:00.000Z', draining: false, threadCount: 1 } });
-  await beat();
-  await upsert(b, MINI_KEY, M, MINI);
-  assert.equal(await upload(b, MINI_KEY, MINI, 'f1', 1000), true);
-  assert.equal((await add(b, MINI_KEY, MINI, M, 0, 9, [{ storageId: 'f1', sha256: SHA('a') }])).ok, true);
-  await beat();
-  assert.deepEqual([(usage(b, MINI) as { searches?: boolean }).searches, usage(b, MINI).files], [true, 1]);
-});
-
 test("a runner key uploads only once it's allowed, and each only its own runner's threads", async () => {
   const b = await setup();
   await upsert(b, MINI_KEY, M, MINI);
@@ -2815,7 +2802,7 @@ test("S4-2: the main Mac lists each other runner's switch, what it holds and wha
   const list = (key = OWNER) => call(b.ctx, archive.listRunnerArchives, { key });
   const [mini, cloud, ...more] = await list();
   assert.deepEqual(more, [], 'not this Mac');
-  assert.deepEqual({ ...mini, said: undefined }, { runnerId: MINI, name: MINI, live: true, shares: true, searches: false, used: { searches: 0, texts: 0, bytes: 0 }, textBytes: 25_000, indexBytes: 9000, files: 6, allowance: RUNNER_ARCHIVE_BYTES, movedIn: 0, said: undefined });
+  assert.deepEqual({ ...mini, said: undefined }, { runnerId: MINI, name: MINI, live: true, shares: true, used: { searches: 0, texts: 0, bytes: 0 }, textBytes: 25_000, indexBytes: 9000, files: 6, allowance: RUNNER_ARCHIVE_BYTES, movedIn: 0, said: undefined });
   assert.deepEqual([mini.said.says, mini.said.threads, mini.said.gaps], ['all', 0, 0]);
   assert.equal(cloud.shares, true);
   // Text of its taken out since: some may be missing, by how many alone.
@@ -2885,7 +2872,6 @@ test("API 195: a runner key's text is taken once its own heartbeat says its user
     const b = await setup();
     await upsert(b, MINI_KEY, M, MINI);
     if (was !== undefined) await letSend(b, MINI, was);
-    await call(b.ctx, archive.allowSearch, { key: OWNER, runnerId: MINI, allowed: true });
     // An older runner's word, or one's that sends for no choice of its user's.
     for (const threadSearch of ['shared', 'off', 'shared', 'here', undefined] as const) for (const more of [{}, { sendsThreads: false }]) {
       await beatAs(b, MINI_KEY, MINI, { ...(threadSearch ? { threadSearch } : {}), ...more });
@@ -2898,7 +2884,6 @@ test("API 195: a runner key's text is taken once its own heartbeat says its user
     await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared', sendsThreads: true });
     assert.equal(allowedOf(b, MINI), true, 'an earlier no of the main Mac\'s ended too');
     assert.equal(await upload(b, MINI_KEY, MINI, 'f1', 1000), true);
-    assert.equal((usage(b, MINI) as { searches?: boolean }).searches, true, 'what its agents may search is apart');
     assert.equal(b.rows('runners').find((r) => r.runnerId === MINI)!.sendsThreads, undefined, 'acted on, not kept');
     // Gone back to an older runner, it stays as it is.
     await beatAs(b, MINI_KEY, MINI, { threadSearch: 'shared' });

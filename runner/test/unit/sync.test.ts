@@ -554,6 +554,92 @@ test('a heartbeat failure after startup keeps the normal minute interval', async
   await sync.stop();
 });
 
+// What the heartbeats said of thread search, a failed one's too.
+function searchBeats(answer: (n: number) => unknown) {
+  const said: (string | undefined)[] = [];
+  let here: 'off' | 'shared' = 'shared';
+  const { h, sync } = setup({
+    answer: (fn, args) => {
+      if (fn !== 'sync:heartbeat') return null;
+      const { threadSearch, sendsThreads } = args.runner as { threadSearch?: string; sendsThreads?: true };
+      said.push(sendsThreads ? `${threadSearch} sends` : threadSearch);
+      return answer(said.length);
+    },
+    extra: { key: 'tbr_one', threadSearch: { here: () => here, byUser: () => here === 'shared' } },
+  });
+  const turn = (to: 'off' | 'shared') => {
+    here = to;
+    (sync as unknown as { onNotification: (n: unknown) => void }).onNotification({ method: 'settings.updated', params: { settings: {} } });
+  };
+  const pass = async (ms: number) => (h.clock.advance(ms), await tick());
+  return { said, sync, turn, pass };
+}
+
+test('a first start, not knowing the backend yet, says Thread search is on seconds after it does, not at the next minute', async () => {
+  const { said, sync, pass } = searchBeats(() => ({ apiVersion: BACKEND_API_VERSION }));
+  sync.start();
+  await tick();
+  assert.deepEqual(said, [undefined]);
+  await pass(2000);
+  assert.deepEqual(said, [undefined, 'shared sends']);
+  await pass(HEARTBEAT_MS - 1);
+  assert.equal(said.length, 2, 'said once');
+  await pass(1);
+  assert.equal(said.length, 3);
+  await sync.stop();
+});
+
+test('Thread search turned off is told again soon while the heartbeat that says it fails, further apart each time', async () => {
+  let failing = false;
+  const { said, sync, turn, pass } = searchBeats(() => {
+    if (failing) throw new Error('fetch failed');
+    return { apiVersion: BACKEND_API_VERSION };
+  });
+  sync.start();
+  await tick();
+  await pass(2000);
+  said.length = 0;
+  failing = true;
+  turn('off');
+  await pass(2000);
+  assert.deepEqual(said, ['off']);
+  await pass(1000);
+  assert.equal(said.length, 2);
+  await pass(1999);
+  assert.equal(said.length, 2);
+  await pass(1);
+  assert.equal(said.length, 3);
+  for (let i = 0; i < 600; i++) await pass(1000);
+  assert.ok(said.length <= 18, `${said.length} in ten minutes`);
+  failing = false;
+  await pass(HEARTBEAT_MS);
+  said.length = 0;
+  await pass(HEARTBEAT_MS - 1);
+  assert.ok(said.length <= 1, 'back to one a minute');
+  await sync.stop();
+});
+
+test("Thread search off, whose answer was lost, then on again: Convex may have it off, so it's told", async () => {
+  let failing = false;
+  const { said, sync, turn, pass } = searchBeats(() => {
+    if (failing) throw new Error('fetch failed');
+    return { apiVersion: BACKEND_API_VERSION };
+  });
+  sync.start();
+  await tick();
+  await pass(2000);
+  said.length = 0;
+  failing = true;
+  turn('off');
+  await pass(2000);
+  turn('shared');
+  await pass(1000);
+  failing = false;
+  await pass(2000);
+  assert.deepEqual(said, ['off', 'shared sends', 'shared sends'], 'the second failed too');
+  await sync.stop();
+});
+
 test('off without a url, a key or when disabled, and says why', async () => {
   for (const [opts, reason] of [
     [{ config: { url: undefined } }, 'no sync.url in runner.json'],

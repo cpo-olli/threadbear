@@ -304,6 +304,7 @@ export const outsidePart = {
     const { rec, rt } = st;
     const mode = heldMode(rec);
     this.syncRestrictedWindow(st);
+    if (rt.turn && mode !== 'full') delete rt.turn.fullIn;
     // Raised again: the turn counts as having had it.
     if (rt.turn && raises(mode, rt.turn.access ?? 'ask')) rt.turn.access = mode;
     const session = rt.session;

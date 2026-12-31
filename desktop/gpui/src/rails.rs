@@ -67,8 +67,9 @@ fn names_fit(height: f32, views: usize, foot: usize, zoomed: impl Fn(f32) -> f32
             + zoomed(FOOT_PAD)
 }
 
-/// The rail on the right: its buttons, and one at the foot.
-fn right_rail(column: Vec<AnyElement>, foot: Option<AnyElement>, cx: &App) -> AnyElement {
+/// The rail on the right: the thread's buttons, and at the foot those that are
+/// there whatever's open, so they never move.
+fn right_rail(column: Vec<AnyElement>, foot: Vec<AnyElement>, cx: &App) -> AnyElement {
     let hairline = cx.theme().border;
     div()
         .relative()
@@ -1290,10 +1291,10 @@ impl Threadbear {
             )
     }
 
-    /// The column down the right (`PanelRail`): the pane toggle, Highlights, a
-    /// button per panel, Files, the panels that are in no thread, and Setup and
-    /// hooks at the foot when there's any. With no thread open, only the panels
-    /// that are in none.
+    /// The column down the right (`PanelRail`): the pane toggle and Highlights
+    /// at the top, a button per panel and Files, which are the thread's, and at
+    /// the foot the panels that are in no thread. With no thread open, only
+    /// those. Setup and hooks is in the thread's ... menu (header.rs).
     pub(crate) fn render_right_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // On a project's page, the panels it borrows (`pane_thread`), with no
         // Highlights or Files: they're a thread's.
@@ -1301,12 +1302,11 @@ impl Threadbear {
         let thread = self.pane_thread();
         let app_wide = self.app_panel_rail(cx);
         let Some(thread) = thread else {
-            return right_rail(app_wide, None, cx);
+            return right_rail(vec![], app_wide, cx);
         };
         let showing = |panel: &str| self.is_panel_showing(panel, cx);
         let highlights_shown = showing(shell::HIGHLIGHTS);
         let files_shown = showing(shell::FILES);
-        let setup_hooks_shown = showing(shell::SETUP_HOOKS);
         let browser_shown = showing(shell::BROWSER);
         let live_pages_shown = showing(shell::LIVE_PAGES);
         // The accent dot while the last turn's asks aren't all ticked.
@@ -1432,32 +1432,7 @@ impl Threadbear {
                 cx,
             ));
         }
-        // Then the panels that are in no thread, under a line.
-        if !column.is_empty() && !app_wide.is_empty() {
-            column.push(
-                div()
-                    .flex_none()
-                    .w(px(18.))
-                    .h(gpui_kit::px(1.))
-                    .my(px(3.))
-                    .bg(cx.theme().border)
-                    .into_any_element(),
-            );
-        }
-        column.extend(app_wide);
-        let setup_hooks = thread.setup_and_hooks();
-        let foot = (!setup_hooks.is_empty()).then(|| {
-            let mut b = RailButton::new(
-                "rail-setup-hooks",
-                "lock.shield",
-                threadbear_core::highlights::setup_hooks::TITLE,
-                setup_hooks_shown,
-            );
-            // Something waits to be trusted.
-            b.dot = setup_hooks.iter().any(|p| p.can_trust());
-            rail_button(b, |this, _, cx| this.click_rail(shell::SETUP_HOOKS, cx), cx)
-        });
-        right_rail(column, foot, cx)
+        right_rail(column, app_wide, cx)
     }
 
     /// A button for each panel that's in no thread (app_panels.rs).
@@ -1583,14 +1558,8 @@ impl Threadbear {
             if !project_page {
                 right.push(json!({ "title": "Files", "active": showing(shell::FILES) }));
             }
-            let setup_hooks = thread.setup_and_hooks();
-            if !setup_hooks.is_empty() {
-                right.push(json!({ "title": threadbear_core::highlights::setup_hooks::TITLE, "dot": setup_hooks.iter().any(|p| p.can_trust()), "active": showing(shell::SETUP_HOOKS) }));
-            }
         }
-        // As it's drawn: over Setup and hooks, which is at the foot. `tip` is
-        // what it's called, `says` all its tooltip has.
-        let foot = right.pop_if(|b| b["title"] == threadbear_core::highlights::setup_hooks::TITLE);
+        // At the foot. `tip` is what it's called, `says` all its tooltip has.
         for p in self.app_panels.on() {
             right.push(json!({
                 "title": p.title,
@@ -1601,7 +1570,6 @@ impl Threadbear {
                 "appWide": true,
             }));
         }
-        right.extend(foot);
         json!({ "activity": activity, "right": right, "names": NAMES.with(std::cell::Cell::get) })
     }
 }

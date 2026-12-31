@@ -24,6 +24,8 @@ import { allowedLink, PluginPanels, readAnswer } from '../../src/plugin-panels.t
 import { Projects } from '../../src/projects.ts';
 import { groupAlive } from '../../src/proc.ts';
 import { projectHas, repoCheckouts, repoOfPlugin, worksIn } from '../../src/plugin-projects.ts';
+import { SessionNotFoundError } from '../../src/adapters/types.ts';
+import { WorkedProjects } from '../../src/worked-projects.ts';
 import { commandLine, namesOwnFile, waitsForStart, newReach, parsePluginUi, PLUGIN_NAMESPACE, shownLine, whereAdded, type PluginUi } from '../../src/plugin-ui.ts';
 import { globMatch, pathMatch } from '../../src/plugin-words.ts';
 import { CallerGate } from '../../src/rpc-gate.ts';
@@ -3322,6 +3324,220 @@ test("a panel in no thread runs nothing in a project until you press Start, for 
   assert.equal(t.program.ran().length, 1);
 });
 
+test("opening one is its Start where an agent with Full access has worked, and nowhere else", COMMANDS, async () => {
+  const worked = new Set<string>();
+  let over = false;
+  const t = everywhere('app-opens', [appPanel()], { handedOver: () => over, more: { workedIn: (at) => worked.has(at) } });
+  const mine = t.project('northwind');
+  t.folders.push(mine);
+  const shown = () => t.p.list()[0]!;
+  const open = async (more: object = {}) => t.rpc['plugins.startPanel']!({ key: TUBE, digest: shown().digest, folder: shown().folder, commands: shown().start?.commands, opened: true, ...more });
+  // One only just downloaded: it waits for the press, and opening it starts nothing.
+  worked.add(t.project('other', 'x'));
+  assert.deepEqual(shown().start, { commands: [t.program.at] });
+  await assert.rejects(open(), /Press Start to let it run in northwind/);
+  worked.add(mine);
+  assert.deepEqual(shown().start, { commands: [t.program.at], opens: true });
+  // Still nothing till you open it: not by itself, nor by asking what's in it, as a restart or an agent's opening does.
+  await t.look();
+  for (const how of [{}, { opened: true }, { fresh: true }]) assert.deepEqual(Object.keys(await t.ask(how)), ['items', 'nextMs']);
+  // Not while one that asks first is there, which could have edited what it runs, though the app was told otherwise a moment ago.
+  const before = shown();
+  t.asking.in.push(mine);
+  assert.deepEqual(shown().start, { commands: [t.program.at] });
+  await assert.rejects(open({ commands: before.start!.commands }), /Press Start/);
+  t.asking.in.pop();
+  // Everything else a press is held to, it is.
+  await assert.rejects(open({ commands: [] }), /has changed since it was shown/);
+  await assert.rejects(open({ digest: 'x' }), /has changed since it was shown/);
+  over = true;
+  await assert.rejects(open(), /updating/);
+  over = false;
+  assert.deepEqual([t.s.startedIn('stats', mine), t.program.ran()], [false, []]);
+  await open();
+  await t.look();
+  assert.deepEqual([t.s.startedIn('stats', mine), shown().start, shown().badge, t.program.ran().length], [true, undefined, 3, 1]);
+  // Started, as by another window, opening it has nothing to be refused for, though one asks first there by now.
+  t.asking.in.push(mine);
+  await open({ commands: before.start!.commands });
+  t.asking.in.pop();
+  // Turned off it's forgotten, as a press is, and opening it again is another.
+  t.s.setEnabled('stats', false);
+  t.s.setEnabled('stats', true);
+  assert.equal(shown().start!.opens, true);
+});
+
+test('a project counts as worked in once an agent with Full access has finished a turn there', async () => {
+  const root = fs.realpathSync(tmpDir('worked'));
+  const home = path.join(root, 'home');
+  const h = makeHarness();
+  const worked = (h.runner.worked = new WorkedProjects({ home: h.runner.cfg.home, log: quiet(), userHome: home }));
+  const at = (name: string) => repo(path.join(root, name));
+  const last = () => h.adapter.sessions.at(-1)!;
+  const make = async (cwd: string, permissionMode: 'ask' | 'full' = 'full', text = 'hi') => {
+    const { thread } = h.runner.create({ text, accountId: 'claude-3', cwd, permissionMode });
+    await tick();
+    return thread.id;
+  };
+  const says = () => last().text('m1', 'Done.');
+  const end = async (outcome: 'completed' | 'interrupted' | 'failed' = 'completed') => {
+    last().result(outcome);
+    await tick();
+  };
+  const [full, asks, failed, stopped, silent, cost, from, to, wrong, right, early, late, refused, raised, lowered, both, outside] = ['full', 'asks', 'failed', 'stopped', 'silent', 'cost', 'from', 'to', 'wrong', 'right', 'early', 'late', 'refused', 'raised', 'lowered', 'both', 'outside'].map(at) as [string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string];
+  fs.mkdirSync(path.join(full, 'src'), { recursive: true });
+  await make(path.join(full, 'src'));
+  assert.equal(worked.has(full), false, 'not before the turn ends');
+  says();
+  await end();
+  assert.equal(worked.has(full), true, 'a folder of it is it');
+  await make(asks, 'ask');
+  says();
+  await end();
+  await make(failed);
+  says();
+  await end('failed');
+  await make(stopped);
+  says();
+  await end('interrupted');
+  await make(silent);
+  await end();
+  // Moved while its turn went on, it worked where it began. The folder it's in now is only where it'll work next.
+  const moved = await make(from);
+  says();
+  h.runner.update({ threadId: moved, cwd: to });
+  await end();
+  assert.deepEqual([worked.has(from), worked.has(to)], [true, false]);
+  // Moved before its message had gone: a new CLI starts where the thread is now.
+  // One that was up already is still in the first, so it's neither.
+  for (const [up, was, now] of [[false, wrong, right], [true, early, late]] as const) {
+    const id = await make(was, 'ask');
+    says();
+    await end();
+    const { rt } = h.runner.threads.get(id)!;
+    if (!up) last().sink.exited();
+    h.runner.update({ threadId: id, permissionMode: 'full' });
+    let go = (): void => {};
+    rt.preparing = new Promise((done) => (go = done));
+    h.runner.send(id, 'go on');
+    await tick();
+    h.runner.update({ threadId: id, cwd: now });
+    rt.preparing = undefined;
+    go();
+    await tick();
+    assert.equal(last().sent.at(-1)!.text.endsWith('go on'), true);
+    assert.equal(last().opts.cwd, up ? was : now);
+    says();
+    await end();
+    assert.deepEqual([worked.has(was), worked.has(now)], [false, !up]);
+  }
+  // Its answer is Claude Code's own: no agent did anything.
+  await make(cost, 'full', '/cost');
+  says();
+  await end();
+  // Its CLI never went to Full, whatever the thread says.
+  await make(refused);
+  Object.assign(last(), { fullNow: () => false });
+  says();
+  await end();
+  // It asked first until the end.
+  const later = await make(raised, 'ask');
+  says();
+  h.runner.update({ threadId: later, permissionMode: 'full' });
+  await end();
+  const sooner = await make(lowered);
+  says();
+  h.runner.update({ threadId: sooner, permissionMode: 'ask' });
+  await end();
+  const dipped = await make(both);
+  h.runner.update({ threadId: dipped, permissionMode: 'ask' });
+  h.runner.update({ threadId: dipped, permissionMode: 'full' });
+  says();
+  await end();
+  // Something from outside reached it, though you've written since.
+  const mail = await make(outside);
+  says();
+  const inner = h.runner as unknown as { markOutside(st: unknown, source: string): void; liftOutside(st: unknown): void };
+  inner.markOutside.call(h.runner, h.runner.threads.get(mail), 'an email');
+  inner.liftOutside.call(h.runner, h.runner.threads.get(mail));
+  await end();
+  assert.deepEqual([asks, failed, stopped, silent, cost, refused, raised, lowered, both, outside].filter((p) => worked.has(p)), []);
+});
+
+test('a message sent again to a fresh session counts where that one starts', async () => {
+  const root = fs.realpathSync(tmpDir('worked-again'));
+  const [first, second] = [repo(path.join(root, 'first')), repo(path.join(root, 'second'))];
+  const h = makeHarness();
+  const { thread } = h.runner.create({ text: 'hi', accountId: 'claude-3', cwd: first, permissionMode: 'ask' });
+  await tick();
+  h.adapter.last.init();
+  h.adapter.last.text('m1', 'Done.');
+  h.adapter.last.result();
+  await tick();
+  const back = h.restart();
+  const worked = (back.runner.worked = new WorkedProjects({ home: back.runner.cfg.home, log: quiet(), userHome: path.join(root, 'home') }));
+  back.runner.update({ threadId: thread.id, permissionMode: 'full' });
+  back.runner.send(thread.id, 'go');
+  const resumed = back.adapter.last;
+  assert.equal(resumed.opts.resume, true);
+  // Moved as its session turns out to be gone.
+  back.runner.update({ threadId: thread.id, cwd: second });
+  resumed.sink.exited(new SessionNotFoundError('gone'));
+  await tick();
+  const fresh = back.adapter.last;
+  assert.notEqual(fresh, resumed);
+  assert.equal(fresh.opts.cwd, second);
+  fresh.text('m2', 'Done.');
+  fresh.result();
+  await tick();
+  assert.deepEqual([first, second].map((p) => worked.has(p)), [false, true]);
+});
+
+test("the projects worked in are kept, each while it's that same folder", () => {
+  const root = fs.realpathSync(tmpDir('worked-kept'));
+  const [data, home] = [path.join(root, 'data'), path.join(root, 'home')];
+  fs.mkdirSync(data);
+  const open = () => new WorkedProjects({ home: data, log: quiet(), userHome: home });
+  const [mine, other, late] = ['mine', 'other', 'late'].map((n) => repo(path.join(root, n))) as [string, string, string];
+  repo(home);
+  const w = open();
+  // A worktree of it is it, and a folder can say it's one of anything.
+  const side = path.join(root, 'side');
+  execFileSync('git', ['-C', mine, 'worktree', 'add', '-q', side], { stdio: 'pipe' });
+  const claims = path.join(root, 'claims');
+  write(path.join(claims, '.git'), `gitdir: ${path.join(other, '.git', 'worktrees', 'claims')}`);
+  assert.deepEqual([side, claims, home, root, path.join(root, 'gone')].map((p) => w.at(p)?.project), [mine, claims, undefined, undefined, undefined]);
+  // Where a link led as the turn began, not as it ended.
+  const link = path.join(root, 'link');
+  fs.symlinkSync(mine, link, 'junction');
+  const began = w.at(link)!;
+  fs.rmSync(link);
+  fs.symlinkSync(other, link, 'junction');
+  w.note(began);
+  assert.deepEqual([mine, other].map((p) => w.has(p)), [true, false]);
+  // One runner's note is another's to read, as when one takes over.
+  open().note(w.at(other)!);
+  w.note(w.at(late)!);
+  assert.deepEqual([mine, other, late].map((p) => open().has(p)), [true, true, true]);
+  // Another folder put in its place isn't it, whenever that was.
+  fs.rmSync(other, { recursive: true });
+  assert.equal(w.has(other), false);
+  const swapped = w.at(late)!;
+  fs.renameSync(late, path.join(root, 'aside'));
+  for (const p of [other, late]) repo(p);
+  w.note(swapped);
+  assert.deepEqual([other, late].map((p) => w.has(p)), [false, false]);
+  w.note(w.at(other)!);
+  assert.equal(w.has(other), true);
+  // Unreadable, nothing counts, and noting carries on.
+  for (const bad of ['{', '{"projects":["x"]}', 'null']) {
+    fs.writeFileSync(path.join(data, 'worked-projects.json'), bad);
+    assert.equal(w.has(mine), false);
+  }
+  w.note(w.at(mine)!);
+  assert.equal(open().has(mine), true);
+});
+
 test("one's read by itself only while every agent in that checkout has Full access", COMMANDS, async () => {
   const t = everywhere('app-asks', [appPanel()]);
   const mine = t.project('northwind');
@@ -3649,6 +3865,13 @@ test('an agent can show one from any thread, but below Full access none that run
     h.runner.update({ threadId: id, archived: true });
     assert.equal(h.runner.asksIn(mine), false);
   }
+  // Moved out while its turn goes on, it's still at work in there.
+  const inside = await make(mine, 'ask');
+  h.runner.update({ threadId: inside, cwd: elsewhere });
+  assert.equal(h.runner.asksIn(mine), true);
+  h.adapter.sessions.at(-1)!.result();
+  await tick();
+  assert.equal(h.runner.asksIn(mine), false);
   h.runner.update({ threadId: there, permissionMode: 'ask' });
   assert.equal(h.runner.asksIn(mine), true);
   // A project that's no repo is all of its folder.

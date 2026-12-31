@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
 use threadbear_client::runner::{BAD_PARAMS, BUSY, CLOSED, NOT_CONNECTED};
-use threadbear_core::app_panels::{AppPanel, AppPanels, Ask, Line, Offers, Shows};
+use threadbear_core::app_panels::{AppPanel, AppPanels, Ask, Line, Offers, Shows, Start};
 use threadbear_core::plugin_sections::NoAnswer;
 
 /// What a list one shows, in a view of its own that's drawn again when the
@@ -144,18 +144,24 @@ impl Threadbear {
 
     /// Start, pressed in the panel: for exactly what it showed.
     fn start_app_panel(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(start) = self.app_panels.start(key) else {
-            return;
-        };
+        if let Some(start) = self.app_panels.start(key) {
+            self.send_app_start(start, cx);
+        }
+    }
+
+    fn send_app_start(&mut self, start: Start, cx: &mut Context<Self>) {
         cx.notify();
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let params = json!({ "key": start.key, "digest": start.digest, "folder": start.folder, "commands": start.commands });
+            let params = json!({ "key": start.key, "digest": start.digest, "folder": start.folder, "commands": start.commands, "opened": start.opened });
             let answer = call(client, "plugins.startPanel", params).await;
             this.update(cx, |this, cx| {
                 this.app_panels.started(&start.key, answer.as_ref().ok());
                 if let Err(e) = answer {
-                    this.show_error(e.message, cx);
+                    // You pressed nothing: it has its Start again, which says it all.
+                    if !start.opened {
+                        this.show_error(e.message, cx);
+                    }
                     // What it showed may not be how it is now.
                     this.load_plugins_page(cx);
                 }
@@ -177,9 +183,13 @@ impl Threadbear {
         }
     }
 
-    /// Opened by you, which reads it even where an agent asks first.
+    /// Opened by you, which reads it even where an agent asks first, and is
+    /// its Start in a project where one has worked with Full access.
     pub(crate) fn open_app_panel(&mut self, key: &str, cx: &mut Context<Self>) {
         self.app_panels.opened(key);
+        if let Some(start) = self.app_panels.start_opened(key) {
+            self.send_app_start(start, cx);
+        }
         self.show_pane(key, cx);
         cx.notify();
     }
@@ -413,6 +423,17 @@ fn place(panel: &AppPanel) -> &str {
     panel.place().unwrap_or("its project")
 }
 
+/// What one that your opening would have started says when nothing has: it's open
+/// from before a restart, or an agent opened it.
+fn not_started(panel: &AppPanel, of: &[String]) -> String {
+    let does = if of.is_empty() {
+        "reads its git by itself, in its threads too."
+    } else {
+        "runs these there by itself, in its threads too:"
+    };
+    format!("This hasn't started in {} yet. Press Start, or open it again from its button, and the plugin {does}", place(panel))
+}
+
 /// Every command a Start would let it run, whole: it's what you say yes to.
 fn commands(of: &[String], cx: &App) -> Div {
     v_flex()
@@ -447,14 +468,16 @@ fn render_line(
     let p = palette(cx);
     let (words, button, more) = match line {
         Line::Start(of) => (
-            if of.is_empty() {
+            if panel.opens {
+                not_started(panel, of)
+            } else if of.is_empty() {
                 format!(
-                    "Its count waits for Start, which lets it read git in {} by itself.",
+                    "To keep count, it reads git in {} by itself, in its threads too. Press Start if that's all right.",
                     place(panel)
                 )
             } else {
                 format!(
-                    "Its count waits for Start, which lets it run this in {} by itself:",
+                    "To keep count, it runs this in {} by itself, in its threads too. Press Start if you trust what's in there.",
                     place(panel)
                 )
             },
@@ -547,7 +570,9 @@ fn render_start(
     cx: &App,
 ) -> AnyElement {
     let project = place(panel);
-    let words = if of.is_empty() {
+    let words = if panel.opens {
+        not_started(panel, of)
+    } else if of.is_empty() {
         format!(
             "Nothing is read in {project} until you press Start. After that the plugin reads its git by itself, in its threads too."
         )

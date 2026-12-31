@@ -11,7 +11,9 @@ import { checkSummary } from '../helpers/protocol-check.ts';
 import { buildThreadbearTools } from '../../src/threadbear-mcp.ts';
 import { borrowedPanelId } from '../../src/runner/buttons.ts';
 import { engineProblem, PluginEngine } from '../../src/plugin-engine.ts';
+import { PluginAppPanels } from '../../src/plugin-app-panels.ts';
 import { PLUGIN_NAMESPACE } from '../../src/plugin-ui.ts';
+import { createLogger } from '../../src/log.ts';
 import { patiently } from '../helpers/patience.ts';
 import { pluginsFor } from '../helpers/plugins.ts';
 
@@ -146,6 +148,36 @@ test("an agent finds a plugin's panel by its title or the last part of its id, h
   await settle(h);
   assert.equal(asked(h, brief.id)?.panel, borrowedPanelId(yt, panelId));
   assert.equal(h.runner.get(brief.id).panels?.filter((p) => p.from).length, 1);
+});
+
+// The Daily brief asks for "YouTube" every morning, and has buttons from when
+// the panel came with a thread, and from when a patch added it.
+test("a panel button opens a plugin's panel that's in no thread, by any name it has had", async () => {
+  const { h, yt, brief, plugins, id, panelId } = await fixture({ start: false });
+  plugins.store.setEnabled(id, false);
+  const everywhere = plugins.turnOn('youtube', { ...YOUTUBE, contributions: [{ ...YOUTUBE.contributions[0], scope: 'app', url: 'http://127.0.0.1:6427/', needs: ['panel.app', 'panel.url.read', 'where.path'] }] }, { 'count.js': COUNT });
+  h.runner.appPanels = new PluginAppPanels({ plugins: plugins.store, panels: h.runner.pluginPanels!, engine, home: fs.realpathSync(tmpDir()), log: createLogger(null), folders: () => [yt], asksIn: () => false, publish: () => {} });
+  const appId = `plugin.${everywhere}.youtube`;
+  assert.notEqual(appId, panelId);
+  const pressed = async (button: string) => {
+    h.runner.pressButton(brief.id, button);
+    await patiently(() => !!asked(h, brief.id) || !!failure(h, brief.id, button));
+    const got = [failure(h, brief.id, button), asked(h, brief.id)?.panel];
+    if (asked(h, brief.id)) h.runner.panelShown(brief.id, asked(h, brief.id)!.id);
+    return got;
+  };
+  for (const panel of ['YouTube comments', 'YouTube', 'youtube.youtube', appId]) {
+    const made = await addButton(h, brief.id)({ title: 'Go through comments', panel: { folder: yt, panel } });
+    assert.equal(made.error, false, `${panel}: ${made.text}`);
+    assert.deepEqual(await pressed(made.id), [undefined, appId], panel);
+  }
+  for (const old of [appId, 'youtube.youtube']) {
+    const { button } = h.runner.createButton(brief.id, { title: 'Old', panel: { cwd: yt, panelId: old, title: 'YouTube' } });
+    assert.deepEqual(await pressed(button.id), [undefined, appId], old);
+  }
+  // It has its Start in it, so a press opens it and runs nothing.
+  assert.equal(started(yt), 0);
+  assert.equal(h.runner.get(brief.id).panels?.some((p) => p.from), undefined);
 });
 
 test('a panel button is checked when made', async () => {

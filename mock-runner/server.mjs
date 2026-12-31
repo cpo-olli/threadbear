@@ -1463,9 +1463,9 @@ function pluginsNow() {
 // said till its project is started.
 const APP_COMMANDS = { channel: ['node scripts/comments.mjs --waiting', 'node scripts/numbers.mjs'] };
 function appPanelsNow() {
-  return mockPlugins.added.filter((a) => a.enabled && a.mine).flatMap((a) => (mockPlugins.appPanels[a.id] ?? []).filter((p) => !p.hidden).map(({ says: _, hidden: __, badge, summary, ...p }) => {
+  return mockPlugins.added.filter((a) => a.enabled && a.mine).flatMap((a) => (mockPlugins.appPanels[a.id] ?? []).filter((p) => !p.hidden).map(({ says: _, hidden: __, opens, badge, summary, ...p }) => {
     const waits = p.folder && !mockPlugins.appStarted.includes(a.id);
-    return { ...p, key: `plugin.${a.id}.${p.id}`, plugin: a.id, digest: a.mine.runs, everyMs: 5 * 60_000, ...(waits ? { start: { commands: APP_COMMANDS[a.id] } } : { ...(badge ? { badge } : {}), ...(summary ? { summary } : {}) }), ...(mockPlugins.appAgain.has(a.id) ? { again: true } : {}), ...(mockPlugins.appAccounts[a.id] ? { account: mockPlugins.appAccounts[a.id] } : {}) };
+    return { ...p, key: `plugin.${a.id}.${p.id}`, plugin: a.id, digest: a.mine.runs, everyMs: 5 * 60_000, ...(waits ? { start: { commands: APP_COMMANDS[a.id], ...(opens ? { opens: true } : {}) } } : { ...(badge ? { badge } : {}), ...(summary ? { summary } : {}) }), ...(mockPlugins.appAgain.has(a.id) ? { again: true } : {}), ...(mockPlugins.appAccounts[a.id] ? { account: mockPlugins.appAccounts[a.id] } : {}) };
   }));
 }
 // The sections in the thread list now: those of a plugin that's on.
@@ -1666,6 +1666,10 @@ async function pluginsRequest(method, p) {
     case 'plugins.startPanel': {
       const on = appPanelsNow().find((x) => x.key === p.key);
       if (!on?.start || on.digest !== p.digest || on.folder !== p.folder || JSON.stringify(on.start.commands) !== JSON.stringify(p.commands)) throw bad('It changed since it was shown. Look at it again.');
+      if (p.opened && (!on.start.opens || mockPlugins.appAsks)) {
+        for (const x of mockPlugins.appPanels[on.plugin]) delete x.opens;
+        throw bad(`Press Start to let it run in ${on.folderName}.`);
+      }
       mockPlugins.appStarted.push(on.plugin);
       const panels = appPanelsNow();
       broadcast('plugins.panelsUpdated', { panels });
@@ -1680,6 +1684,10 @@ async function pluginsRequest(method, p) {
       if (p.panel) broadcast('plugins.panelsUpdated', { panels: appPanelsNow() });
       return {};
     }
+    // Specs only: one that asks first is at work there, which the app hasn't heard yet.
+    case 'mock.appPanelAsks':
+      mockPlugins.appAsks = true;
+      return {};
     case 'mock.appPanelReads':
       return { count: 0, opened: 0, ...mockPlugins.appReads[p.title] };
     // Specs only: the list says the version you have is blocked.
@@ -2095,6 +2103,7 @@ async function dispatch(client, method, p) {
     case 'mock.sectionReads':
     case 'mock.keepOldPatches':
     case 'mock.appPanelSays':
+    case 'mock.appPanelAsks':
     case 'mock.appPanelReads':
     case 'mock.pluginBlocked':
     case 'mock.pluginFilesChanged':
@@ -4113,6 +4122,7 @@ async function dispatch(client, method, p) {
       return { ok: true };
     // The owner's cloud runner (docs/protocol/connection.md, cloudRunner.*).
     case 'cloudRunner.state':
+      if (cloud.hold?.stateOnly) await cloud.hold.promise;
       if (!cloud.on) throw rpcError(-32060, 'A cloud runner is set up from the main Mac, with its experiment on.');
       return cloud.state;
     case 'cloudRunner.connect':
@@ -4170,7 +4180,9 @@ async function dispatch(client, method, p) {
       else if (p.action === 'codex') codexCode();
       else setCloud({ github: { code: 'WDJB-MJHT', url: 'https://github.com/login/device' } });
       broadcastSummary(p.threadId);
-      return { thread: t.summary };
+      // Like CloudStarts.act, only "here" returns a thread. A snapshot
+      // with the code could overwrite an expiry sent while the app reads Cloud.
+      return p.action === 'here' ? { thread: t.summary } : {};
     }
     // `state` over how Cloud is now; `runner: { state }` makes one or moves it
     // on, null takes it away; `codex` is how signing in to Codex there is, and
@@ -4221,7 +4233,7 @@ async function dispatch(client, method, p) {
     case 'mock.holdCloud': {
       let release;
       const promise = new Promise((r) => { release = r; });
-      cloud.hold = { promise, release };
+      cloud.hold = { promise, release, stateOnly: p.stateOnly };
       return {};
     }
     case 'mock.releaseCloud':
@@ -5454,7 +5466,7 @@ async function cloudAsk(method, params) {
   if (!cloud.on && method !== 'cloudRunner.remove') throw rpcError(-32060, 'A cloud runner is set up from the main Mac, with its experiment on.');
   cloud.calls.push({ method, params });
   await sleep(150);
-  await cloud.hold?.promise;
+  if (!cloud.hold?.stateOnly) await cloud.hold?.promise;
   const { refuse } = cloud;
   cloud.refuse = undefined;
   if (refuse) throw rpcError(-32602, refuse);

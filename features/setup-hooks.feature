@@ -12,14 +12,16 @@ Feature: Setup and hooks waiting for a yes
     Given the app is connected to a runner with the demo threads
 
   @setup.hooks
-  Scenario: Setup and hooks is there only when the thread's folder has some
+  Scenario: Setup and hooks is in the ... menu, only when the thread's folder has some
     When I open the thread "Pick a colour for the new Share button"
-    Then the right rail has a "Setup and hooks" button
-    And the "Setup and hooks" button in the right rail has a dot
+    Then the ... menu has "Setup and hooks: Waiting for you"
+    And the right rail has no "Setup and hooks" button
+    When I choose "Setup and hooks" from the ... menu
+    Then Setup and hooks is open
     # Its Convex panel is built in, so there's nothing to agree to.
     When I open the thread "Add dark mode to the dashboard"
     Then the right rail has a "Convex" button
-    And the right rail has no "Setup and hooks" button
+    And the ... menu has no "Setup and hooks"
 
   # Nightly retro, 20 Nov 2026: asked most days after his own merges, Mike
   # trusted in a second without reading. A re-ask says which file changed,
@@ -33,7 +35,7 @@ Feature: Setup and hooks waiting for a yes
     And "Setup for new threads" shows the changed lines of ".threadbear/setup.sh"
     When I trust "Setup for new threads"
     Then "Setup for new threads" isn't waiting
-    And the "Setup and hooks" button in the right rail has no dot
+    And the ... menu has "Setup and hooks"
 
   @setup.hooks
   Scenario: Claude Code hooks wait until they're trusted, then there's nothing left to show
@@ -41,14 +43,14 @@ Feature: Setup and hooks waiting for a yes
     And I show the "threadbear.patches" section of the pane
     Then "Claude Code settings" is waiting, saying "Hooks, commands and environment settings skipped until you trust them"
     When I trust "Claude Code settings"
-    Then the right rail has no "Setup and hooks" button
-    And the pane is back on Highlights
+    Then the pane is back on Highlights
+    And the ... menu has no "Setup and hooks"
 
   @composer.trust
   Scenario: What's waiting is said above the message box, and its chip opens it to read
     When I open the thread "Pick a colour for the new Share button"
     And I press the chip over the message box saying ".threadbear/setup.sh" changed
-    Then the "Setup and hooks" button in the right rail is lit
+    Then Setup and hooks is open
 
   @setup.hooks
   Scenario: A project's heading in Setup and hooks opens the project

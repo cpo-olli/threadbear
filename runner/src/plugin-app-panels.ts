@@ -3,8 +3,8 @@
 // what each says, from its script.
 //
 // One with `where.files` is for a project, and runs what a thread's panel
-// would there: nothing before Start, and by itself only while every agent in
-// that checkout has Full access. One without is in no project, and gets what
+// would there: nothing before Start, which your opening it is where an agent has
+// worked with Full access, and by itself only while every agent in that checkout has it. One without is in no project, and gets what
 // a section does (plugin-sections.ts).
 import path from 'node:path';
 import type { ActivePluginUi, AgentPluginsStore } from './agent-plugins.ts';
@@ -45,8 +45,8 @@ export type AppPanel = {
   /** The project it's for, and what to call it. */
   folder?: string;
   folderName?: string;
-  /** It waits for Start there: all that would let it run by itself, whole. */
-  start?: { commands: string[] };
+  /** It waits for Start there: all that would let it run by itself, whole. `opens`: your opening it is that Start. */
+  start?: { commands: string[]; opens?: true };
   /** What it said may not hold now (one of its commands was pressed, you signed in): one that's open is asked for again. */
   again?: true;
   /** Changes each time you sign in or out: anything from before was somebody else's to see. */
@@ -75,6 +75,8 @@ type PluginAppPanelsDeps = {
   log: Logger;
   /** The folders of your projects, then of your threads that aren't archived, in an order that stays. */
   folders: () => string[];
+  /** Whether an agent with Full access has finished a turn in this project. Without it, none has. */
+  workedIn?: (project: string) => boolean;
   /** Whether an agent below Full access works on the files of this checkout, or may. */
   asksIn: (checkout: string) => boolean;
   /** Whether anything may be read by itself now: there's an app to see it, and this is the runner it asks. */
@@ -183,7 +185,7 @@ export class PluginAppPanels {
       ...(said?.badge ? { badge: said.badge } : {}),
       ...(said?.summary ? { summary: said.summary } : {}),
       ...(folder === undefined ? {} : { folder, folderName: shownLine(path.basename(folder), 80) ?? folder }),
-      ...(waits ? { start: { commands: runsByItself(plugin.ui, this.platform) } } : {}),
+      ...(waits ? { start: { commands: runsByItself(plugin.ui, this.platform), ...(this.opens(folder!) ? { opens: true as const } : {}) } } : {}),
       ...(k?.triedAt === OVERTAKEN && !this.reading.has(key) ? { again: true as const } : {}),
       ...(account === undefined ? {} : { account }),
     };
@@ -252,11 +254,18 @@ export class PluginAppPanels {
     };
   }
 
-  /** Your Start, for exactly what was shown: a yes to those commands, of that version, in that project. */
-  begin(key: string, shown: { digest: string; folder: string; commands: string[] }): AppPanel[] {
+  // Whether opening one for this project is the Start it waits for: what's in it
+  // could have been run by an agent already, and none that asks first is changing it.
+  private opens(project: string): boolean {
+    return Boolean(this.deps.workedIn?.(project)) && !this.deps.asksIn(project);
+  }
+
+  /** Your Start, for exactly what was shown: a yes to those commands, of that version, in that project. `opened`: you opened it instead. */
+  begin(key: string, shown: { digest: string; folder: string; commands: string[]; opened?: boolean }): AppPanel[] {
     const h = this.mustBeHere(key);
     const same = h.folder !== undefined && shown.folder === h.folder && shown.digest === h.plugin.digest && JSON.stringify(shown.commands) === JSON.stringify(runsByItself(h.plugin.ui, this.platform));
     if (!same) throw new RpcError(ErrorCode.badParams, "That has changed since it was shown, so nothing was started. Look at it again, then press Start.");
+    if (shown.opened && h.waits && !this.opens(h.folder!)) throw new RpcError(ErrorCode.badParams, `Press Start to let it run in ${path.basename(h.folder!)}.`);
     if (h.waits && !this.deps.plugins.startIn(h.plugin.id, h.plugin.digest, h.folder!)) notHere();
     this.look();
     return this.list();
@@ -471,7 +480,7 @@ export function pluginAppPanelMethods(panels: Pick<PluginAppPanels, 'read' | 'be
     'plugins.startPanel': (p) => {
       const { commands } = p;
       if (!Array.isArray(commands) || !commands.every((c): c is string => typeof c === 'string')) throw new RpcError(ErrorCode.badParams, 'commands is what was shown');
-      return { panels: panels.begin(str(p, 'key'), { digest: str(p, 'digest'), folder: str(p, 'folder'), commands }) };
+      return { panels: panels.begin(str(p, 'key'), { digest: str(p, 'digest'), folder: str(p, 'folder'), commands, opened: Boolean(p.opened) }) };
     },
   };
 }

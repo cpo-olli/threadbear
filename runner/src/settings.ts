@@ -392,6 +392,8 @@ export function modelMethods(m: Models): Record<string, (p: Record<string, unkno
       const text = str(p.text, 'text');
       const cwd = p.cwd === undefined ? undefined : str(p.cwd, 'cwd');
       const feature = 'tb';
+      // Refused rather than ignored: the work would run on another pool than asked.
+      if (job !== 'generate' && (p.pool !== undefined || p.model !== undefined)) throw bad('pool and model go with generate');
       switch (job) {
         case 'classify': {
           if (!Array.isArray(p.labels) || p.labels.length < 2 || p.labels.some((l) => typeof l !== 'string')) throw bad('labels must be 2 or more strings');
@@ -407,7 +409,7 @@ export function modelMethods(m: Models): Record<string, (p: Record<string, unkno
         case 'summarize':
           return m.summarize({ feature, cwd, text, maxWords: p.maxWords === undefined ? undefined : num(p.maxWords, 'maxWords') });
         case 'generate':
-          return m.generate({ feature, cwd, prompt: text, system: p.system === undefined ? undefined : str(p.system, 'system'), ...maxTokens(p) });
+          return m.generate({ feature, cwd, prompt: text, system: p.system === undefined ? undefined : str(p.system, 'system'), ...maxTokens(p), pool: p.pool === undefined ? undefined : str(p.pool, 'pool'), model: p.model === undefined ? undefined : modelName(p.model) });
         default:
           throw bad('job must be classify, extract, summarize or generate');
       }
@@ -435,6 +437,14 @@ function isDirectory(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+// models.run's optional Claude model: an alias or a full id, and never
+// something the CLI could read as another option.
+function modelName(v: unknown): string {
+  const model = str(v, 'model');
+  if (!/^[a-z0-9][a-z0-9.[\]-]{0,99}$/i.test(model)) throw bad('model must be a Claude model name, like sonnet');
+  return model;
 }
 
 // models.run's optional output limit, for trying a feature's own call.

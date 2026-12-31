@@ -316,6 +316,10 @@ test('models.run: refuses bad params and says why a call was not sent', async ()
   const s = settingsSetup();
   await assert.rejects(async () => s.methods['models.run']({ job: 'classify', text: 'x', labels: ['one'] }), (e: RpcError) => e.code === ErrorCode.badParams);
   await assert.rejects(async () => s.methods['models.run']({ job: 'dance', text: 'x' }), (e: RpcError) => e.code === ErrorCode.badParams);
+  await assert.rejects(async () => s.methods['models.run']({ job: 'summarize', text: 'x', pool: 'work' }), (e: RpcError) => e.code === ErrorCode.badParams);
+  for (const model of ['--tools', '', 'a b', 5]) {
+    await assert.rejects(async () => s.methods['models.run']({ job: 'generate', text: 'x', model }), (e: RpcError) => e.code === ErrorCode.badParams, String(model));
+  }
   const r = await s.methods['models.run']({ job: 'generate', text: 'x' });
   assert.deepEqual((r as any).reason, 'no-pool');
   assert.equal(s.models.unavailable(), 'Needs a pool to run on');

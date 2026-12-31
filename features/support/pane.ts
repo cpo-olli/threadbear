@@ -43,9 +43,10 @@ export type Pane = {
   folder?: string | null;
 };
 
-type WithPane = Dump & { panels?: { preview?: string | null; highlights?: string | null; fetchingHighlights?: boolean; pane?: Pane | null; items?: { id: string; title: string; kind: string; active: boolean }[] } | null };
+type WithPane = Dump & { panels?: { preview?: string | null; highlights?: string | null; fetchingHighlights?: boolean; pane?: Pane | null; items?: { id: string; title: string; kind: string; active: boolean }[]; /** Each section on show, and what it drew. */ drawn?: { id: string; draws: string }[] } | null };
 
 export const pane = (d: Dump): Pane | undefined => (d as WithPane).panels?.pane ?? undefined;
+export const drawn = (d: Dump): { id: string; draws: string }[] => (d as WithPane).panels?.drawn ?? [];
 // With / between its parts whatever the system: on Windows a path has backslashes.
 export const previewLine = (d: Dump): string | undefined => (d as WithPane).panels?.preview?.replaceAll('\\', '/') ?? undefined;
 // The preview line without " (editing)": code and plain text open with their

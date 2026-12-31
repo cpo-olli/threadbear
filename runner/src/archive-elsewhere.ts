@@ -28,8 +28,8 @@ type Known = { at: number; computers: Other[]; more?: true };
 export type Held = () => Promise<string | undefined>;
 /** Convex as sync has it (sync.ts archiveElsewhere), or why it can't be asked. */
 export type FarBackend = {
-  // On a key of this computer's own, whose agents search only while the user lets them (API 182).
-  keyed?: true;
+  // On a key of this computer's own, which Convex may not take a search from yet: what an agent is told then.
+  keyed?: string;
   search: (a: FarQuery & { asker: Asker; elsewhere: true; withinMs: number }) => Promise<FarAnswer>;
   read: (a: FarRead & { asker: Asker }) => Promise<FarText | null>;
   others: () => Promise<{ computers: Other[]; more?: true; notLet?: true }>;
@@ -47,8 +47,6 @@ const LOOK_MS = 10 * 60_000;
 const ALONE_MS = 60 * 60_000;
 // While Convex isn't answering it's asked again no sooner than this, and nobody waits for it.
 const PROBE_MS = 30_000;
-// While this computer isn't let search, the tick asks about this often: within five minutes, whichever tick that falls on.
-const NOT_LET_MS = 4.5 * 60_000;
 // A call that took longer than this and wasn't answered is a hang, whatever its error: a connection given up on after 10 s, say. Offline fails at once.
 const SLOW_MS = 2_000;
 
@@ -56,7 +54,7 @@ const LEAVE_OUT = 'leave it out to look on other computers too';
 const MISSING = 'Anything on other computers may be missing.';
 
 // Why Convex gave no answer.
-type Failed = { why: 'slow' | 'quiet' | 'away' | 'words' | 'budget' | 'old' | 'outside' | 'notLet' | 'key' | 'broke'; per?: string; again?: number; busy?: true };
+type Failed = { why: 'slow' | 'quiet' | 'away' | 'words' | 'budget' | 'old' | 'outside' | 'notLet' | 'key' | 'broke'; per?: string; again?: number; busy?: true; say?: string };
 
 /** What came of asking the other computers, for writeElsewhere. */
 export type Elsewhere =
@@ -102,10 +100,8 @@ export class ElsewhereSearch {
   private away?: 'query' | 'action';
   // Answers of each kind so far: a call given up on after a later one was answered says nothing.
   private answers = { query: 0, action: 0 };
-  // The user hasn't let this computer's agents search the others, as Convex last said: an agent is told so at once, and who shares is asked again behind it (probe).
-  private notLet = false;
-  // Convex has said who shares, or that this computer may not know, since the start.
-  private heard = false;
+  // Whether Convex takes a search from this computer, as it last said. While it doesn't, each search asks first (hear), so turning Thread search on counts from the next one.
+  private takes?: boolean;
   // Calls on their way that count what they may read (convex/archiveSearch.ts): several at once may leave no room for one more.
   private reading = 0;
   private probing = false;
@@ -121,8 +117,8 @@ export class ElsewhereSearch {
   async look(): Promise<void> {
     const b = this.deps.backend();
     if (typeof b === 'string') return;
-    if (this.notLet && this.within(this.probedAt, NOT_LET_MS)) return;
-    if (this.away === 'query' || this.notLet) return this.probe(b);
+    if (this.takes === false) return;
+    if (this.away === 'query') return this.probe(b);
     if (!this.within(this.known?.at, this.alone() ? ALONE_MS : LOOK_MS)) await this.lookNow(b);
   }
 
@@ -153,7 +149,6 @@ export class ElsewhereSearch {
     });
     const learning = this.ask('query', said)
       .then(({ computers, more }) => {
-        this.heard = true;
         if (this.turn === turn) this.known = { at, computers, ...(more ? { more } : {}) };
         // Nothing to search there, so it's no matter whether a search would be answered.
         if (this.turn === turn && this.noneShares()) this.away = undefined;
@@ -164,10 +159,10 @@ export class ElsewhereSearch {
     return (this.learning = learning);
   }
 
-  // On a key that may not be let, that's heard before anything else is asked:
-  // for 2 s at most, as a computer that isn't let has nothing to wait for.
+  // Whether Convex takes a search from this computer's own key is heard before
+  // anything else is asked: for 2 s at most, as there's nothing to wait for if not.
   private async hear(b: FarBackend): Promise<void> {
-    if (!b.keyed || this.heard) return;
+    if (!b.keyed || this.takes) return;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Slow(true)), this.deps.slowMs ?? SLOW_MS)));
     await Promise.race([this.learn(b), late]).finally(() => clearTimeout(timer));
@@ -199,13 +194,13 @@ export class ElsewhereSearch {
     try {
       if (what === 'action') this.reading++;
       const got = await Promise.race([p, new Promise<never>((_, no) => (timer = setTimeout(() => no(new Slow()), this.deps.answerMs ?? ANSWER_MS)))]);
-      this.notLet = false;
+      this.takes = true;
       this.answered(what);
       return got;
     } catch (e) {
       const { why } = failedBy(e);
       if (why === 'notLet') {
-        this.notLet = this.heard = true;
+        this.takes = false;
         this.forget();
       }
       if (why === 'slow' || (why === 'away' && this.deps.now() - began >= (this.deps.slowMs ?? SLOW_MS))) this.giveUp(what, before);
@@ -253,10 +248,6 @@ export class ElsewhereSearch {
   async search(selfId: string, q: FarQuery, held?: Held): Promise<Elsewhere> {
     const b = this.deps.backend();
     if (typeof b === 'string') return { kind: 'cant', why: b };
-    if (this.notLet) {
-      this.probe(b);
-      return { kind: 'failed', failed: { why: 'notLet' } };
-    }
     const none = (): Elsewhere | undefined => {
       if (!this.noneShares() || !this.fresh()) return undefined;
       if (!this.away && !this.within(this.known!.at, 60_000)) void this.lookNow(b);
@@ -296,7 +287,7 @@ export class ElsewhereSearch {
         clearTimeout(timer);
       });
     } catch (e) {
-      const failed = this.failed(e, 'search');
+      const failed = this.failed(e, 'search', b);
       // The last that's known stands, as what it is: from then.
       return this.noneShares() ? { kind: 'none', ...this.known!, old: failed } : { kind: 'failed', failed };
     } finally {
@@ -318,24 +309,21 @@ export class ElsewhereSearch {
   async read(selfId: string, a: FarRead, held?: Held): Promise<FarText | null> {
     const b = this.deps.backend();
     if (typeof b === 'string') throw cantRead(CANT[b]);
-    if (this.notLet) {
-      this.probe(b);
-      throw cantRead(NOT_LET);
-    }
     const asker = await askerOf(selfId, held);
     try {
       await this.hear(b);
       // There's nothing to give without it, so it's tried whether Convex answered the last or not.
       return await this.ask('action', b.read({ ...a, asker }));
     } catch (e) {
-      const failed = this.failed(e, 'read');
-      if (failed.why === 'notLet') throw cantRead(NOT_LET);
+      const failed = this.failed(e, 'read', b);
+      if (failed.why === 'notLet') throw cantRead(notLet(failed.say));
       throw Object.assign(new Error(`That thread isn't on this computer, and couldn't be read from Convex: ${because(failed, this.deps.now())}.`), failed.why === 'outside' ? { refused: true } : {});
     }
   }
 
-  private failed(e: unknown, what: string): Failed {
+  private failed(e: unknown, what: string, b: FarBackend): Failed {
     const failed = failedBy(e);
+    if (failed.why === 'notLet') failed.say = b.keyed;
     if (failed.why === 'budget' && this.reading > 0) failed.busy = true;
     // Once for each that waited, not for each that didn't; and a switch that's off is no fault.
     if (failed.why !== 'quiet' && failed.why !== 'notLet') this.deps.log.warn("other computers' threads weren't searched or read", { what, why: failed.why });
@@ -394,7 +382,7 @@ function because(f: Failed, now: number): string {
     case 'outside':
       return "this thread is held back by something from outside";
     case 'notLet':
-      return NOT_LET;
+      return notLet(f.say);
     case 'key':
       return "Convex didn't take this computer's key";
     case 'broke':
@@ -407,7 +395,7 @@ const CANT: Record<Cant, string> = {
   away: "Convex can't be reached",
   tooOld: 'the backend is to be updated first',
 };
-const NOT_LET = "it isn't allowed to search the others, which the user can change on the main computer (tb runner archive)";
+const notLet = (say = "Convex doesn't take its searches yet") => say;
 
 type Blocks = { head: string; lines: string[] }[];
 export type Writing = {
@@ -447,7 +435,7 @@ export function writeElsewhere(e: Elsewhere, o: Writing): Written {
       return nothing([`Only this computer was searched: ${CANT[e.why]}. ${MISSING}`]);
     case 'failed':
       if (e.failed.why === 'away') return nothing([`Only this computer was searched: ${CANT.away}. ${MISSING}`]);
-      if (e.failed.why === 'notLet') return nothing([`Only this computer was searched: ${NOT_LET}. ${MISSING}`]);
+      if (e.failed.why === 'notLet') return nothing([`Only this computer was searched: ${notLet(e.failed.say)}. ${MISSING}`]);
       if (e.failed.why === 'old') return nothing([`Other computers can't be searched until the backend is updated. ${MISSING}`]);
       return nothing([`Other computers weren't searched: ${because(e.failed, o.now)}. ${MISSING}`]);
     case 'none': {

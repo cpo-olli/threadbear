@@ -593,6 +593,40 @@ describe('default-mode', () => {
     assert.equal(h.runner.get(startOwnThread(h.runner, { text: 'x', title: 'x', why: 'x' }, undefined)).permissionMode, 'full');
     assert.equal(h.runner.get(h.runner.noticeOnMac(undefined, 'A dialog', 'x')).permissionMode, 'full');
   });
+
+  // The What's new tour's late check (whats-new-tour.ts) asks one again.
+  test('a failed thread of its own may be asked again until the user touches it', async () => {
+    const h = makeHarness();
+    const id = startOwnThread(h.runner, { text: 'Check', title: 'x', why: 'x' }, undefined);
+    const fail = async () => {
+      h.adapter.last.init();
+      h.adapter.last.result('failed', undefined, 'boom');
+      await tick();
+      assert.equal(h.runner.get(id).status, 'error');
+    };
+    assert.equal(h.runner.ownThreadFailed(id), false, 'still working');
+    await fail();
+    assert.equal(h.runner.ownThreadFailed(id), true);
+    assert.equal(h.runner.ownThreadFailed(id, 60_000), false, 'only just');
+    h.runner.update({ threadId: id, snoozedUntil: new Date(h.clock.now() + 3_600_000).toISOString() });
+    assert.equal(h.runner.ownThreadFailed(id), false, 'snoozed');
+    h.runner.update({ threadId: id, snoozedUntil: null });
+    h.runner.send(id, 'Again', [], { queue: true, origin: 'runner' });
+    await fail();
+    assert.equal(h.runner.ownThreadFailed(id), true, "the runner's own message isn't the user's");
+    h.runner.send(id, 'What is this?');
+    await fail();
+    assert.equal(h.runner.ownThreadFailed(id), false, 'the user wrote in it');
+    const kept = startOwnThread(h.runner, { text: 'Check', title: 'x', why: 'x' }, undefined);
+    h.adapter.last.init();
+    h.adapter.last.result('failed', undefined, 'boom');
+    await tick();
+    assert.equal(h.runner.ownThreadFailed(kept), true);
+    h.runner.update({ threadId: kept, archived: true });
+    h.runner.update({ threadId: kept, archived: false });
+    assert.equal(h.runner.ownThreadFailed(kept), false, 'the user brought it back');
+    assert.equal(h.runner.ownThreadFailed('nope'), false);
+  });
 });
 
 describe('fix-update-read', () => {

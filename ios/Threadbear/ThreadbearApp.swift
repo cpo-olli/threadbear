@@ -31,6 +31,7 @@ struct ThreadbearApp: App {
                         WhisperEngine.shared.wentToBackground()
                     case .active:
                         model.comingBack()
+                        model.openShared()
                         WhisperEngine.shared.cameBack()
                         Dictation.prepare()
                     default: break

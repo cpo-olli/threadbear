@@ -708,8 +708,8 @@ export const appSchema = defineSchema({
     byOwner: v.optional(v.boolean()),
     // Whether this runner gets the main Mac's memory (API 144, memorySync.ts):
     // the owner's word alone (sync:setRunnerMemoryAccess), never the
-    // runner's. Absent: never chosen, which gets nothing. A heartbeat keeps
-    // it; a new or revoked key of its own clears it.
+    // runner's. Absent, memoryOff says (API 202). A heartbeat keeps it, and so
+    // does a new key. Written so a backend rolled back to before that has it.
     memoryAccess: v.optional(v.union(v.literal('on'), v.literal('off'))),
   })
     .index('by_runnerId', ['runnerId']),
@@ -819,9 +819,7 @@ export const appSchema = defineSchema({
     slug: v.optional(v.string()),
   })
     .index('by_threadId', ['threadId'])
-    .index('by_slug', ['slug'])
-    // pruneOld: thread tombstones (no slug) go after TOMBSTONE_DAYS.
-    .index('by_slug_at', ['slug', 'at']),
+    .index('by_slug', ['slug']),
 
   // Upload URLs handed to a runner key (sync:iconUploadUrl): one use each,
   // redeemed by convex/http.ts /runner/upload, which records the file in
@@ -1192,8 +1190,8 @@ export const appSchema = defineSchema({
     // Whether a runner key's text is taken: its runner's user switched that on
     // there (archiveFiles.ts allowArchive), or before API 195 the owner let it.
     allowed: v.optional(v.boolean()),
-    // Whether its agents may search and read the others' (API 182,
-    // archive:allowSearch), sharing or not. Its key's, as `allowed` is: gone with it.
+    // Not written since API 202: whether the owner let its agents search the others'
+    // (182 to 201). A `false` there was the user's no, so it stands until the key is replaced.
     searches: v.optional(v.boolean()),
     // How many times text of its that could be found was taken out of reach
     // (API 178, archiveFiles.ts noteTaken), or a thread of its was made
@@ -2172,6 +2170,14 @@ export const appSchema = defineSchema({
   memoryOfferCounts: defineTable({
     runnerId: v.string(),
     count: v.number(),
+  }).index('by_runnerId', ['runnerId']),
+
+  // The runners the user keeps the main Mac's memory from (API 202), a row
+  // each, whether or not one has connected. Only the user switching it on
+  // takes one out (sync:setRunnerMemoryAccess): not a purge, nor a key
+  // revoked or replaced, by an older backend either, which knows no such table.
+  memoryOff: defineTable({
+    runnerId: v.string(),
   }).index('by_runnerId', ['runnerId']),
 });
 export default appSchema;

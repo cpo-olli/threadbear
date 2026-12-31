@@ -32,7 +32,7 @@ which files a check is about, and there's nothing to press.
 
 A [section in the thread list](#a-section-in-the-thread-list) isn't in a thread, so none of that is
 for it: it's there while the plugin is on, with no `where` but `platform` and no Start. A
-[panel that's in no thread](#a-panel-thats-in-no-thread) is beside every thread, and has its Start in it.
+[panel that's in no thread](#a-panel-thats-in-no-thread) is beside every thread. Opening it starts it in most projects, and it has its Start in it for the rest.
 
 ## Where to put it
 
@@ -327,8 +327,9 @@ beside that for a count.
 
 - **With `where.files` it's for one project**, the first with a file like that among your Threadbear
   projects and threads, wherever you are. Its commands and `git()` run in that project's main
-  checkout. The panel says whose it is and shows Start with every command it would run. Press it there, or on
-  **Start <your plugin>** in one of that project's threads: it's the same one.
+  checkout. The panel says whose it is. Opening it is what starts it, in a project where an agent has worked with
+  Full access and none that's there now asks first. Anywhere else it shows Start with every command it would run: press it there, or on
+  **Start <your plugin>** in one of that project's threads, which is the same one.
 - **Without, it's in no project**, and its commands are a section's: by name in the panel's own `run`
   rather than `reach.run`, each naming the program that does the work, in an empty folder, with no `git()` and
   `cacheMs` in whole minutes. There's no Start, so the user says yes to how often as well.
@@ -366,7 +367,8 @@ beside that for a count.
 
 ## Turning an old patch into a plugin
 
-Threadbear ran patches, the code in `.threadbear/patches/`, until 29 Dec 2026. It doesn't now,
+Threadbear ran patches, the code in `.threadbear/patches/`, until 29 Dec 2026. It doesn't now
+([why](https://threadbear.mikecann.app/docs/plugins#what-happened-to-patches)),
 and the Plugins page lists any that are left. One that isn't worth having can just be deleted.
 For the rest:
 

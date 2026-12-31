@@ -103,21 +103,56 @@ export async function findTour(options: Options): Promise<ReleaseTour | undefine
   return { tag, link: SITE + '/changelog#' + date, highlights, threadId, offer: true };
 }
 
+// How often a check that failed is tried again: a login that had run out or
+// a site that was down may be back by a later release check, but not at once.
+const LATE_TRIES = 3;
+const LATE_RETRY_MS = 60 * 60_000;
+type Asked = { date: string; commit: string; tries: number; at: number; threadId?: string };
+export type LateThreads = {
+  start: (r: { text: string; title: string; why: string }) => string;
+  // Whether that thread's last turn failed at least this long ago and nobody
+  // has touched it since (Runner.ownThreadFailed).
+  failed: (threadId: string, quietMs: number) => boolean;
+  archive: (threadId: string) => void;
+  // The newest thread the runner started under that title since then.
+  find: (title: string, since: number) => string | undefined;
+  now: number;
+};
+
 // Starts one thread per landed release to say which late cards this copy
 // kept. A new one: the thread that merged it may have a question open, or be
 // asleep, moved or archived, and a turn there would lose that. Written down
 // first, so a disk that can't keep it doesn't start another at every check.
-export function askAboutLateCards(cards: LateCards, home: string, start: (r: { text: string; title: string; why: string }) => string): string | undefined {
+// One whose turn failed gives way to a fresh one, on whatever login and folder
+// new threads use now, and is put away, so there's never a second in the
+// inbox. Not a message in the failed one: if its first never reached the
+// agent, anything the runner adds waits behind it for the user (Codex's and
+// Gemini's reviews, 30 Dec 2026). Returns the thread started, if one was.
+export function askAboutLateCards(cards: LateCards, home: string, threads: LateThreads): string | undefined {
   const file = path.join(home, 'tour-asked.json');
-  const asked = readJsonSync<{ date?: unknown; commit?: unknown }>(file);
-  if (asked?.date === cards.date && asked.commit === cards.commit) return undefined;
-  atomicWriteFileSync(file, JSON.stringify({ date: cards.date, commit: cards.commit }), 0o600);
+  const was = readJsonSync<Partial<Asked>>(file);
+  const again = was?.date === cards.date && was.commit === cards.commit;
+  const title = `What's new tour for ${TAG_PREFIX}${cards.date}`;
+  const { tries = 1, at = 0 } = again ? was : {};
+  let failed: string | undefined;
+  if (again) {
+    if (tries >= LATE_TRIES || threads.now - at < LATE_RETRY_MS) return undefined;
+    // No id: written before retries, or the runner stopped as it started
+    // one, which may be there all the same.
+    failed = was.threadId ?? threads.find(title, at);
+    if (failed ? !threads.failed(failed, LATE_RETRY_MS) : was.tries === undefined) return undefined;
+  }
+  const asked: Asked = { date: cards.date, commit: cards.commit, tries: again ? tries + 1 : 1, at: threads.now };
+  atomicWriteFileSync(file, JSON.stringify(asked), 0o600);
   try {
-    return start({ text: lateMessage(cards), title: `What's new tour for ${TAG_PREFIX}${cards.date}`, why: "the pictures for a release you brought in" });
+    asked.threadId = threads.start({ text: lateMessage(cards), title, why: 'the pictures for a release you brought in' });
   } catch (e) {
-    atomicWriteFileSync(file, JSON.stringify(asked ?? {}), 0o600);
+    atomicWriteFileSync(file, JSON.stringify(was ?? {}), 0o600);
     throw e;
   }
+  atomicWriteFileSync(file, JSON.stringify(asked), 0o600);
+  if (failed) threads.archive(failed);
+  return asked.threadId;
 }
 
 function lateMessage({ date, commit, threadId }: LateCards): string {

@@ -237,16 +237,14 @@ const HELP = `tb: talk to the Threadbear runner
                                   usage readings of (only your word counts, not what that Mac says)
   tb runner memory [<runnerId> on|off]
                                   on the main Mac: which other runners get this Mac's rules and
-                                  memory notes (off: it gets none and removes its copy)
+                                  memory notes: each does, unless off (then it removes its copy)
   tb runner pictures [<size>|default]
                                   on the main Mac: how much each other computer keeps in Convex in
                                   pictures and other files, and how much each may (e.g. 1G)
   tb runner archive               on the main Mac: which other computers send their threads for
-                                  search (each does, with Thread search on there), how much each
-                                  has sent and what may be missing
-  tb runner archive <runnerId> search on|off [--yes]
-                                  whether agents there may search and read every other computer's
-                                  threads, this Mac's too (on says so first, and needs --yes)
+                                  search (each does, with Thread search on there, and its agents
+                                  search the others' then), how much each has sent and what may
+                                  be missing
   tb runner archive <runnerId> clear [--yes]
                                   takes what it sent out of Convex, and nothing else, once Thread
                                   search is off there: says what first, and needs --yes

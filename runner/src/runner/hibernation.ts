@@ -473,6 +473,22 @@ export const hibernationPart = {
     return !laterQueued.some((q) => fromMike(q.text, q));
   },
 
+  // Whether a thread the runner started by itself (own-threads.ts) failed at
+  // least quietMs ago and may be put away for another try: in the inbox, not
+  // starred or brought back by hand, not carrying on by itself once there's room or a network (or told
+  // not to), not on its way to another machine, and with nothing said in it by
+  // the user, whose conversation it is from then on.
+  ownThreadFailed(this: Runner, threadId: string, quietMs = 0): boolean {
+    const st = this.threads.get(threadId);
+    if (!st || st.rt.deleted || st.rt.turn || st.rt.moving || st.rt.editing || st.rt.holds?.size || this.bucket(st.rec) !== 'inbox') return false;
+    const { rec } = st;
+    if (rec.status !== 'error' || rec.startedBy?.kind !== 'runner' || rec.waitingForRoom || rec.waitingForNetwork || rec.carryOnAtReset === false || rec.starredAt || rec.keptOut || rec.queue.length) return false;
+    if (this.clock.now() - Date.parse(rec.lastActivityAt) < quietMs) return false;
+    const log = this.store.log(rec.id);
+    const said = log.read(1, log.lastSeq).filter((e) => e.type === 'user.message');
+    return !said.slice(1).some((m) => (!m.origin || m.origin === 'phone') && !m.notOwner && !sentByAgent(m.text));
+  },
+
   // Drops an in-flight lab review (Mike wrote to the thread, or the thread was
   // archived or deleted) and archives its untouched reviewer thread(s) cleanly
   // so no Review: thread is ever stranded in the inbox, while respecting

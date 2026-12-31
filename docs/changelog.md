@@ -68,7 +68,7 @@ that has no file yet (`git tag -l 'release/*'` against `ls site/changelog`).
      `git ls-tree --name-only release/YYYY-MM-DD:runner/src/experiments` and the feature’s
      entry point. Add `"audience": "public"` to that highlight only after confirming a standard
      install has the change. A switch enabled on the machine filming the clip proves nothing
-     about another copy. Leave out anything still in trial, including the tour itself.
+     about another copy. Leave out anything still in trial.
      Without a public decision the card cannot enter the tour.
    - `added` / `changed` / `fixed`: every other change a user would notice, one plain line each,
      several commits about one thing as one line. Leave out tests, refactors, docs, CI, agent
@@ -77,6 +77,9 @@ that has no file yet (`git tag -l 'release/*'` against `ls site/changelog`).
    - Plain words for someone who's never seen the code: no file or function names, no em or en
      dashes (the build refuses them), no marketing words, Australian spelling. Check it against
      `~/.claude/skills/mike-voice/references/ai-tells.md`.
+   - A card can end with a link to more on this site: `"link": { "text": "Read more", "url":
+     "/docs/plugins#the-plugins-page" }`. The guide on the live site comes from main at the last
+     deploy, so check the heading is there after deploying.
 3. Pictures for the highlights (below), then their `media` fields.
 4. `cd site && npm run build`, look at `/changelog` with `npm run serve`, then
    `npm run media -- upload <this>`, land the commit, `npm run deploy` from the main checkout

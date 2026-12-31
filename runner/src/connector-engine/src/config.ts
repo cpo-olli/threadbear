@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { isFilesServer } from "./google/files.ts";
 import { type Logger, silentLogger } from "./log.ts";
 import { SEPARATORS } from "./naming.ts";
 import { isLoopbackHost } from "./settings.ts";
@@ -47,6 +48,10 @@ const httpAuthSchema = z.discriminatedUnion("type", [
     // "static" reads secrets/clients/<id>.json instead of registering.
     client: z.enum(["static", "dynamic"]).optional(),
   }),
+  // Google's own Drive, Docs and Sheets servers (google/files.ts), signed in
+  // with the user's own Google OAuth client. Upstreams with the same account
+  // share one sign-in, in the same files as googleUpstreamSchema's.
+  z.strictObject({ type: z.literal("google"), account: idSchema.default("google-drive") }),
 ]);
 
 const httpUpstreamSchema = z.strictObject({
@@ -90,6 +95,12 @@ export type UpstreamConfig = z.infer<typeof upstreamSchema>;
 export type HttpUpstreamConfig = z.infer<typeof httpUpstreamSchema>;
 export type StdioUpstreamConfig = z.infer<typeof stdioUpstreamSchema>;
 export type GoogleUpstreamConfig = z.infer<typeof googleUpstreamSchema>;
+
+/** The Google sign-in an upstream uses, or undefined if it has none. */
+export function findGoogleAccount(upstream: UpstreamConfig): string | undefined {
+  if (upstream.type === "google") return upstream.account;
+  return upstream.type === "http" && upstream.auth.type === "google" ? upstream.auth.account : undefined;
+}
 
 // The MCP clients scripts/install-clients.sh knows how to wire.
 const CLIENT_TYPES = ["claude", "codex", "grok", "muse"] as const;
@@ -204,15 +215,26 @@ function parseUpstreams(
       if (url.username || url.password) {
         fail(file, `${upstream.id}: put credentials in secrets/, not in the URL.`);
       }
+      if (upstream.auth.type === "google") {
+        if (!isFilesServer(upstream.url)) {
+          fail(file, `${upstream.id}: a Google sign-in goes only to https://drivemcp.googleapis.com/mcp/v1self and its docsmcp and sheetsmcp twins.`);
+        }
+        if (upstream.scopes) fail(file, `${upstream.id}: a Google sign-in's scopes are fixed, so leave "scopes" out.`);
+      }
     }
   }
   // A Google account's files are secrets/oauth/<account>.json and
   // secrets/clients/<account>.json, so it can't share an id with an
   // upstream that keeps its own files there.
   for (const upstream of upstreams) {
-    if (upstream.type !== "google") continue;
-    const clash = upstreams.find((other) => other.type !== "google" && other.id === upstream.account);
-    if (clash) fail(file, `${upstream.id}: the Google account "${upstream.account}" has the same id as another upstream.`);
+    const account = findGoogleAccount(upstream);
+    if (!account) continue;
+    const clash = upstreams.find((other) => !findGoogleAccount(other) && other.id === account);
+    if (clash) fail(file, `${upstream.id}: the Google account "${account}" has the same id as another upstream.`);
+    // Drive's token goes to other servers than Gmail's, with less access.
+    if (upstream.type === "http" && upstreams.some((other) => other.type === "google" && other.account === account)) {
+      fail(file, `${upstream.id}: Drive, Docs and Sheets need a sign-in of their own, not the one Gmail or Calendar uses ("${account}").`);
+    }
   }
   return upstreams;
 }

@@ -136,6 +136,7 @@ test('a Mac whose runner has no id yet gets one this Mac picks, written into its
   assert.equal(await runnerKeysCommand(s.cfg, ['add', 'new'], { ssh: 'new' }, s.deps), 0);
   const [id] = minted(s) as string[];
   assert.match(id!, /^[0-9a-f]{12}$/);
+  assert.match(s.printed.join('\n'), new RegExp(`memory notes as it starts, unless you say no\\. To say no, before you start it: tb runner memory ${id} off$`, 'm'));
   const json = s.sshCalls.find((c) => c.command.includes('runner.json.new'))!;
   assert.deepEqual(JSON.parse(json.input!), { sync: { name: 'new', url: URL_, runnerId: id }, port: 8797 });
 });
@@ -715,8 +716,8 @@ test('tb runner pictures says how full each other computer is, and sets how much
 });
 
 // 16 Dec 2026: which runners get this Mac's memory is its word, set here or
-// in Settings > Runners. Never chosen gets nothing; `off` also removes the
-// copy a runner has, which is how one that was never chosen is cleared.
+// in Settings > Runners. `off` also removes the copy a runner has. Never
+// chosen (`cloud` here) is a backend's from before API 202, which gave it nothing.
 test("tb runner memory lists each keyed runner's switch and sets one on or off", async () => {
   const s = setup();
   assert.equal(await runnerKeysCommand(s.cfg, ['memory', 'cb921b2447ea', 'on'], {}, s.deps), 0);
@@ -738,5 +739,6 @@ test("tb runner memory lists each keyed runner's switch and sets one on or off",
   assert.match(out, /cb921b2447ea {2}mac-mini.* {2}on\n/);
   assert.match(out, /c10udc10udc1 {2}cloud {2}not chosen \(gets nothing/);
   assert.match(out, /de5kde5kde5k {2}desk {2}off\n/);
+  assert.match(out, /Each gets this Mac's rules and memory notes unless you say otherwise/);
   assert.equal(out.includes('\u001b'), false, 'what that Mac wrote prints with no escapes');
 });

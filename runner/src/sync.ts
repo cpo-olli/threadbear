@@ -311,7 +311,7 @@ const SPEND_LIMIT_API_VERSION = 139;
 // API 200: the owner's cloud runner can use Sprites, and moves
 // (CLOUD_SPRITES_API_VERSION).
 // API 201: a runner key's storage being full, said (storage-full.ts).
-export const BACKEND_API_VERSION = 201;
+export const BACKEND_API_VERSION = 202;
 // sync:finishCommand takes `rowsSent`, and a thread's row `newsAt` (convex/cloudTidy.ts).
 export const TIDY_API_VERSION = 199;
 const ARCHIVE_MARKS_SINCE_API_VERSION = 192;
@@ -359,9 +359,12 @@ const ARCHIVE_FIND_API_VERSION = 178;
 // (archive:search `elsewhere`), a hit's thread read there (archive:readText),
 // and which computers share (archive:others).
 const ARCHIVE_ELSEWHERE_API_VERSION = 181;
-// API 182: the same from a runner on a key of its own, once the owner lets it
-// (archive:allowSearch). Before it only the owner key may.
+// API 182: the same from a runner on a key of its own. Before it only the
+// owner key may.
 const ARCHIVE_KEYED_SEARCH_API_VERSION = 182;
+// API 202: for each that sends its own threads. Before it, only for one the
+// main Mac let.
+const ARCHIVE_ONE_SWITCH_API_VERSION = 202;
 const TASK_BADGE_API_VERSION = 148;
 // The heartbeat's taskBadges (docs/protocol/task-workspace.md, "The Tasks badge").
 export const TASK_BADGES_API_VERSION = 164;
@@ -3920,7 +3923,8 @@ export class ConvexSync {
   /**
    * The other computers' archive for this one's agents (API 181,
    * archive-elsewhere.ts), or why it can't be asked. On a key of its own
-   * (API 182) whether its agents may is Convex's to say, each time. Nothing
+   * (API 182) whether its agents may is Convex's to say, each time, and
+   * `keyed` is what to tell them should it not. Nothing
    * is sent to a backend that hasn't said its version since the start: an
    * older one refuses what it doesn't know, and its log then has the words
    * asked for.
@@ -3931,8 +3935,11 @@ export class ConvexSync {
     if (this.backendApiVersion < (this.ownerKey() ? ARCHIVE_ELSEWHERE_API_VERSION : ARCHIVE_KEYED_SEARCH_API_VERSION)) return 'tooOld';
     // Its errors as they come: archive-elsewhere.ts goes by their kind.
     const call = (kind: 'action' | 'query', fn: string, a: Record<string, unknown>) => (this.post as (k: string, f: string, x: Record<string, unknown>) => Promise<unknown>)(kind, fn, { key: this.deps.key, runnerId: this.runnerId, ...a });
+    const keyed = this.backendApiVersion < ARCHIVE_ONE_SWITCH_API_VERSION
+      ? 'the backend is to be updated first'
+      : `${this.deps.threadSearch?.byUser() ? "Convex hasn't heard yet that Thread search is on here. Try again in half a minute" : 'the user has to turn Thread search off and on here first (Settings > Advanced > Experiments)'}; if it's still so then, tb runner archive on the main computer says why`;
     return {
-      ...(this.ownerKey() ? {} : { keyed: true as const }),
+      ...(this.ownerKey() ? {} : { keyed }),
       search: async (a: Record<string, unknown>) => (await call('action', 'archive:search', a)) as FarAnswer,
       read: async (a) => (await call('action', 'archive:readText', a)) as FarText | null,
       others: async () => (await call('query', 'archive:others', {})) as Awaited<ReturnType<FarBackend['others']>>,
@@ -6449,8 +6456,8 @@ export class ConvexSync {
     if ((this.backendApiVersion ?? 0) >= TASK_BADGE_API_VERSION) this.newsSoon();
   }
 
-  // What the last heartbeat said of thread search.
-  private sentSearch: ReturnType<ConvexSync['searchNow']> = {};
+  // What Convex last took of thread search. Undefined: one that said otherwise failed, and may have got there.
+  private sentSearch?: ReturnType<ConvexSync['searchNow']> = {};
 
   private searchNow(): { threadSearch?: 'off' | 'here' | 'shared'; sendsThreads?: true } {
     const search = this.deps.threadSearch;
@@ -6519,6 +6526,7 @@ export class ConvexSync {
           },
         }
       : {};
+    const search = this.searchNow();
     const runner = {
       runnerId: this.runnerId,
       name: this.name,
@@ -6550,7 +6558,7 @@ export class ConvexSync {
       ...((this.backendApiVersion ?? 0) >= TASK_WORKSPACE_API_VERSION && this.deps.taskWorkspace?.() ? {taskWorkspace:true} : {}),
       // The website offers saved views in words only to a runner that says so.
       ...((this.backendApiVersion ?? 0) >= PARSE_VIEW_API_VERSION && this.deps.taskWorkspace?.() && this.deps.commands?.parseView ? { parseView: true } : {}),
-      ...(this.sentSearch = this.searchNow()),
+      ...search,
       ...((this.backendApiVersion ?? 0) >= PR_STATES_API_VERSION && this.deps.commands?.prStates ? { prStates: true } : {}),
       ...((this.backendApiVersion ?? 0) >= ASK_TASK_API_VERSION && this.deps.taskWorkspace?.() && this.deps.commands?.askTask ? { askTask: true } : {}),
       ...(() => {
@@ -6567,6 +6575,10 @@ export class ConvexSync {
       (r) => {
         if (!this.backendHeard && this.startupHeartbeatRetryMs > 1000) this.deps.log.info('convex startup heartbeat recovered');
         this.sawBackend(r);
+        this.startupHeartbeatRetryMs = 1000;
+        // The first one can't say it, not knowing the backend's version yet.
+        this.sentSearch = search;
+        if (!isDeepStrictEqual(this.searchNow(), search)) this.newsSoon();
         const cloudIdle = (r as { cloudIdle?: { changing?: unknown } } | null)?.cloudIdle;
         this.cloudIdleMs = cloudDelay(this.deps.cloudMachineId, cloudIdle);
         if (this.cloudIdleMs && !cloudIdle?.changing && !this.queueRead) void this.readQueue();
@@ -6605,11 +6617,13 @@ export class ConvexSync {
         // Only that: while a network blip lasted, this would leave `turn` and
         // the like off message rows, and they're never written again.
         if (!this.backendHeard && /validat/i.test(String(e))) this.backendApiVersion = undefined;
+        if (!isDeepStrictEqual(search, this.sentSearch)) this.sentSearch = undefined;
         // Schedules and the other runners' index wait for this handshake.
         // A single failed request at startup used to leave them unavailable
-        // for a whole minute, even after the connection had recovered.
-        if (this.running && !this.backendHeard && !this.keyRejected && !refused && !refusedForGood(e) && !retryLater(e)) {
-          if (this.startupHeartbeatRetryMs === 1000) this.deps.log.info('convex startup heartbeat failed; retrying', { error: String(e) });
+        // for a whole minute, even after the connection had recovered. So does
+        // Thread search turned on or off here, till Convex has heard.
+        if (this.running && (!this.backendHeard || !isDeepStrictEqual(this.searchNow(), this.sentSearch)) && !this.keyRejected && !refused && !refusedForGood(e) && !retryLater(e)) {
+          if (!this.backendHeard && this.startupHeartbeatRetryMs === 1000) this.deps.log.info('convex startup heartbeat failed; retrying', { error: String(e) });
           this.heartbeatTimer?.cancel();
           this.heartbeatTimer = this.deps.clock.setTimeout(() => this.heartbeat(), this.startupHeartbeatRetryMs);
           this.startupHeartbeatRetryMs = Math.min(this.startupHeartbeatRetryMs * 2, HEARTBEAT_MS);

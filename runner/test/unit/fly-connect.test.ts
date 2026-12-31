@@ -294,10 +294,10 @@ test('the same approval makes the Sprites key, which outlives the sign-in, and C
 
 test('without Sprites, or with a key too wide or that ends with the login, Cloud is still made, near its owner', async (t) => {
   for (const [over, why] of [
-    [{ enabled: false }, /isn't turned on/],
+    [{ enabled: false }, /answered 403 \(sprites_not_enabled\), then 401\. If Sprites is off/],
     [{ opaque: true }, /Sprites 2 isn't turned on/],
     [{ child: (k) => { k.mintTtl = 9; } }, /isn't the narrow one/],
-    [{ status: () => 500 }, /answered 500/],
+    [{ status: () => 500 }, /answered 500, then 500/],
   ] as [Parameters<typeof pretendSprites>[1], RegExp][]) {
     const f = pretendFly(t, { sprites: over });
     await picked(f);
@@ -306,7 +306,9 @@ test('without Sprites, or with a key too wide or that ends with the login, Cloud
     assert.match(made.spritesProblem!, why);
     assert.deepEqual([made.region, made.key, made.revoked], ['sin', LIMITED, true]);
     assert.equal(f.sprites.live().length, 0);
-    assert.equal(await made.settle(async () => true), undefined);
+    // What may be left is said by settle alone, stored or not.
+    assert.doesNotMatch(made.spritesProblem!, /may still have/);
+    for (const kept of [undefined, async () => true]) assert.equal(/may still have made keys/.test((await made.settle(kept)) ?? ''), Boolean(over?.status));
   }
   let over = false;
   const f = pretendFly(t, { sprites: { diesWithLogin: () => over } });
@@ -337,7 +339,8 @@ test("keys Fly won't end once they aren't wanted are said, with where to remove 
   await picked(f);
   f.fly['revoke'] = (async () => (over = true)) as never;
   const made = await f.fly.createApp('o1', 'cloud', URL_, { prefix: PREFIX });
-  assert.match(made.spritesProblem!, /stopped working .* remove “Threadbear Cloud tb-1a2b3c4d- \([0-9a-f]{8}-[0-9a-f]{8}\)” in Personal's Sprites tokens/);
+  assert.match(made.spritesProblem!, /stopped working/);
+  assert.match((await made.settle())!, /remove “Threadbear Cloud tb-1a2b3c4d- \([0-9a-f]{8}-[0-9a-f]{8}\)” in Personal's Sprites tokens/);
 });
 
 test('new keys for a Cloud that is there never make it a second app', async (t) => {

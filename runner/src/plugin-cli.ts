@@ -217,6 +217,7 @@ function checkPlugin(dir: string, json: boolean): number {
       if (p.ui.contributions.some((c) => c.kind === 'section' && !c.off)) console.log('\nA section is in your thread list, not in a project: it is read by itself while the plugin is on, with no Start to press.');
       for (const c of p.ui.contributions) if (c.app && !c.off) console.log(`\n“${c.title}” is on the right whichever thread is open. ${inNoProject(c) ? 'It is in no project, so there is no Start to press.' : `It is for the project with ${c.files!.join(' or ')} in it.`}`);
       if (waitsForStart(p.ui, process.platform)) console.log('\nIt runs commands by itself, so in each project it waits until you press Start there, once.');
+      if (waitsForStart(p.ui, process.platform) && p.ui.contributions.some((c) => c.app && !c.off && !inNoProject(c) && c.read)) console.log('Opening its panel that is on the right whichever thread is open counts as that Start where an agent with Full access has finished a turn, and none there asks first.');
       if (!p.uiOnly) console.log('\nIt has skills or MCP servers too, so it needs Full access: every change to it waits for a click.');
     }
     const unlisted = neverSuggested(dir);

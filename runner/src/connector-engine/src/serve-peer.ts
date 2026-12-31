@@ -52,29 +52,43 @@ async function checkServePeer(socket: Socket): Promise<boolean> {
     return isLinuxServePeer(stdout, pair);
   }
   if (process.platform !== 'darwin') return false;
-  const { stdout } = await run('/usr/sbin/netstat', ['-anv', '-p', 'tcp'], options);
-  const pid = findMacPeerPid(stdout, pair);
+  // Started by the Threadbear Runner app, netstat gets an empty table with no
+  // error (macOS 27.3). nettop still answers there.
+  const nettop = ['-L', '1', '-n', '-x', '-m', 'tcp', '-J', 'state'];
+  const all = await run('/usr/bin/nettop', nettop, options);
+  const pid = findMacPeerPid(all.stdout, pair);
   if (!pid) return false;
-  const owner = await run('/bin/ps', ['-ww', '-p', pid, '-o', 'uid=,comm='], options);
+  // A process's name can hold a line break, so it can pass its connections off
+  // as another's in the whole table. Asked about that one process, nettop
+  // prints no other's name.
+  const own = await run('/usr/bin/nettop', ['-p', pid, ...nettop], options);
+  if (findMacPeerPid(own.stdout, pair) !== pid) return false;
+  const owner = await run('/bin/ps', ['-ww', '-p', pid, '-o', 'uid=,ruid=,ucomm=,comm='], options);
   return isMacServeProcess(owner.stdout, process.getuid?.());
 }
 
+// nettop prints each process as name.pid,, with its connections under it.
 export function findMacPeerPid(table: string, pair: Pair): string | undefined {
-  const matches = table.split('\n').map(line => line.trim().split(/\s+/)).filter(f =>
-    (f[0] === 'tcp4' || f[0] === 'tcp6') && f[3] === pair.client + '.' + pair.clientPort &&
-    f[4] === pair.server + '.' + pair.serverPort && f[5] === 'ESTABLISHED');
-  if (matches.length !== 1) return;
-  // macOS added rxbytes and txbytes before the pid and now prints process:pid.
-  const header = table.split('\n').find(line => /^Proto\s/.test(line));
-  const column = header ? header.replace(/(Local|Foreign) Address/g, '$1').split(/\s+/).findIndex(f => f === 'pid' || f === 'process:pid') : 10;
-  if (column !== 8 && column !== 10) return;
-  return /^(?:[^:]+:)?([1-9]\d*)$/.exec(matches[0][column])?.[1];
+  const endpoint = (host: string, port: number) => host + (host.includes(':') ? '.' : ':') + port;
+  const row = ` ${endpoint(pair.client, pair.clientPort)}<->${endpoint(pair.server, pair.serverPort)},Established,`;
+  const found: (string | undefined)[] = [];
+  let pid: string | undefined;
+  for (const line of table.split('\n')) {
+    const text = line.trimEnd();
+    if (text === 'tcp4' + row || text === 'tcp6' + row) found.push(pid);
+    else if (!/^tcp[46] /.test(text)) pid = /\.([1-9]\d*),,$/.exec(text)?.[1];
+  }
+  return found.length === 1 ? found[0] : undefined;
 }
 
+// comm is whatever started the process says it is: anyone can run su, which
+// is root, under Tailscale's path. ucomm is the file's own name (its first 16
+// letters), and ruid is who started it.
 export function isMacServeProcess(output: string, owner?: number): boolean {
-  const result = /^(\d+)\s+([^\r\n]+)$/.exec(output.trim());
+  const result = /^(\d+)\s+(\d+)\s+(\S+)\s+(\/[^\r\n]+)$/.exec(output.trim());
   if (!result) return false;
-  const [, uid, file] = result;
+  const [, uid, ruid, name, file] = result;
+  if (ruid !== uid || name !== file.slice(file.lastIndexOf('/') + 1).slice(0, 16)) return false;
   if (Number(uid) === owner && file === '/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension') return true;
   return uid === '0' && (
     /^\/Library\/SystemExtensions\/[\da-f-]+\/io\.tailscale\.ipn\.macsys\.network-extension\.systemextension\/Contents\/MacOS\/io\.tailscale\.ipn\.macsys\.network-extension$/i.test(file) ||

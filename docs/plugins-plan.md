@@ -534,8 +534,19 @@ other way. How it works is docs/protocol/plugins.md, "A panel in no thread". Wha
   has. A worktree isn't one: it would change from day to day, and an agent is usually in it.
 - **Where's the Start?** In the panel, with the project's name, its folder and every command. Otherwise you'd have to find a
   thread of that project's to press it in, which is what the panel is there to save.
+- **Why does it need a Start at all?** Mike, 30 Dec 2026, of the bar over his YouTube comments: "Why can't the YouTube
+  plugin just work?" You've said yes to the commands by then, so Start only asks about the project's files,
+  and one where an agent with Full access has worked could have had them run already. There, opening the
+  panel is the Start. Turning the plugin on being a yes for every such project was the other way, and Gemini found
+  what's wrong with it: the switch that turns one back on shows nothing, "the projects you have" is a list agents can add to,
+  and nobody reads a list of forty. Opening it is one project, and it's you. Start is still there for a project no
+  such agent has been in, and for a panel in a thread: moving between threads shows it too, so it's no word from you.
 - **The agents there still count.** With no thread to have an access of its own, it's by every agent in that
   checkout: while one asks before it runs things, it could have changed the script, so nothing's read by itself.
+- **Where's its button?** At the foot of the rail on the right (Mike, 30 Dec 2026: "Should the permanent kind of
+  icons be down the bottom right?"). After the thread's own under a line, its place depended on how many of those
+  the thread had, so it moved with every thread you opened. Setup and hooks, which was at the foot, is a thread's, and
+  went into the thread's ... menu. He passed over keeping it among the thread's icons, and the left bar.
 - **The runner reads live ones, not the app**, so a count on the rail is right with the panel closed. Only
   while an app is connected, and once for all of them, where a thread's panel is once per thread.
 - **It's asked for apart.** What a plugin was allowed to do in a thread's panel or a section isn't what it's

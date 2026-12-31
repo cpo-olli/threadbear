@@ -80,6 +80,17 @@ Feature: The thread's bar, banners and notes
     When I click "Put this thread's pictures on the page and the link's preview" in the share popover
     Then the share popover says its pictures are included
 
+  # It copied, but the button never said so, so it looked broken (Mike, 30 Dec
+  # 2026).
+  @header.share
+  Scenario: Copy link in the share popover says it copied
+    When I open the thread "Morning brief"
+    And I click the share button
+    And I click "Anyone with the link" in the share popover
+    And I click "Copy the link to paste anywhere" in the share popover
+    Then the share popover's Copy link says Copied, then Copy link again
+    And the clipboard holds the thread's share link
+
   # The relay answers Share for another Mac's thread, and its reply names no
   # runner: stored as it came, the thread turned into one of this Mac's
   # ("Thread not found" on every send), and that Mac's next list, which says

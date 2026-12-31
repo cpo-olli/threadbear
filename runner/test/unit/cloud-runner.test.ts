@@ -48,7 +48,7 @@ function make(over: { on?: boolean; canSeal?: boolean; state?: string; published
       start: async () => ({ url: 'https://fly.io/x' }),
       cancel: async () => (did.push('cancel'), !over.stays),
       orgOf: async (app: string) => (app === APP ? 'o1' : undefined),
-      createApp: async (orgId: string, _id: string, _url: string, o: object) => (did.push('createApp ' + orgId), (asked = o), over.unmade ? Promise.reject(new LeftOnFly('Fly said no.', over.unmade)) : { app: 'threadbear-x', org: { id: orgId, name: 'Personal' }, region: 'syd', key: 'FlyV1 fm2_k', keyExpiresAt: 9, revoked: !over.kept, settle: async (kept?: () => Promise<boolean>) => (did.push(`settle ${kept ? await kept().catch(() => 'unknown') : 'ended'}`), over.left), ...(over.sprited ? { sprites: SPRITES } : {}), ...(over.spritesProblem ? { spritesProblem: over.spritesProblem } : {}) }),
+      createApp: async (orgId: string, _id: string, _url: string, o: object) => (did.push('createApp ' + orgId), (asked = o), over.unmade ? Promise.reject(new LeftOnFly('Fly said no.', over.unmade)) : { app: 'threadbear-x', org: { id: orgId, name: 'Personal' }, region: 'syd', key: 'FlyV1 fm2_k', keyExpiresAt: 9, revoked: !over.kept, settle: async (kept?: () => Promise<boolean>) => (did.push(`settle ${kept ? await kept().catch(() => 'unknown') : 'ended'}`), over.left), ...(over.left ? { left: over.left } : {}), ...(over.sprited ? { sprites: SPRITES } : {}), ...(over.spritesProblem ? { spritesProblem: over.spritesProblem } : {}) }),
     } as unknown as FlyConnect,
     runnerId: 'm5', url: over.url ?? 'https://x.convex.cloud', commit: () => 'a'.repeat(40),
     setSealKey: async () => void did.push('setSealKey'),
@@ -309,6 +309,12 @@ test('an answer from the backend that never came is not a no: what it has now sa
   assert.match(JSON.stringify(await unknown.ends()), /none.* ended on Fly.*10 minutes/);
   assert.deepEqual(settled(unknown.s.did), []);
   assert.ok(unknown.s.turns.filter((x) => x.done).length > 3, 'asked more than once');
+  // What Fly may have made on the way is said here or nowhere, with a Sprites key or none.
+  for (const over of [{ spritesProblem: 'No Sprites.', sprited: undefined }, {}] as const) {
+    const stray = await allowed({ ...over, left: 'Remove “x”.', lost: true, has: 'unknown' });
+    assert.match(JSON.stringify(await stray.ends()), /10 minutes.*Remove “x”/);
+    assert.deepEqual(settled(stray.s.did), []);
+  }
   // Even a plain no is checked.
   const no = await allowed({ refuse: true, has: { there: true, root: 'r2' } });
   assert.equal(await no.ends(), undefined);

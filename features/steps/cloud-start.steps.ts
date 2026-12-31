@@ -98,6 +98,10 @@ When('the cloud experiment is turned off', async function (this: ThreadbearWorld
   await mock(this, 'cloud', { on: false });
 });
 
+When('the runner holds the Cloud status read', async function (this: ThreadbearWorld) {
+  await mock(this, 'holdCloud', { stateOnly: true });
+});
+
 When('the runner holds Cloud\'s answers', async function (this: ThreadbearWorld) {
   await mock(this, 'holdCloud');
 });

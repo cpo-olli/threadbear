@@ -113,8 +113,14 @@ export function step(name, cmd, args, opts, io = {}) {
   fs.appendFileSync(logFile, `\n[deploy] ${why}\n`);
   say(`failed (${secs}): ${why}`);
   error(tail(logFile));
-  // Not a StepFailed, so unitTests doesn't rerun it either.
-  checkSlept(sleepsBefore, slept(), `${name} (${why}; the output is in ${logFile})`);
+  // Not a StepFailed: only unitTests goes on after one, by its logFile.
+  try {
+    checkSlept(sleepsBefore, slept(), `${name} (${why}; the output is in ${logFile})`);
+  } catch (e) {
+    // Only a run that got to its end says which files failed.
+    if (e instanceof SleptThrough && r.status === 1) e.logFile = logFile;
+    throw e;
+  }
   throw new StepFailed(`${name} failed (${why}); the whole output is in ${logFile}`, logFile, r.status);
 }
 
@@ -235,15 +241,26 @@ export function unitTests(c, opts, io = {}) {
   try {
     step('Unit tests', ...suite, opts, io);
   } catch (e) {
-    if (!(e instanceof StepFailed)) throw e;
+    const slept = e instanceof SleptThrough;
+    if (!(e instanceof StepFailed) && !slept) throw e;
     const files = failedTestFiles(readOr(e.logFile));
+    // After a sleep too, the files that failed get their go alone: a laptop
+    // whose lid shut once in an hour's run threw away every pass each time
+    // and never got onto main (28 Dec 2026). With no file named, the whole
+    // suite waits for later, as it does if they fail alone: the first run,
+    // slept through, didn't count, so that's one failure and not two.
+    if (slept && !files.length) throw e;
     if (!files.length) {
       say(`The unit tests failed without naming a test file; running them once more.`);
       step('Unit tests, again', ...suite, opts, io);
       say(`The second run passed (first run's output: ${e.logFile})`);
       return;
     }
-    step(`Rerunning ${files.join(', ')}`, c.node ?? process.execPath, ['--import=./test/helpers/clean-env.ts', '--test', '--test-reporter=spec', '--test-concurrency=1', ...TEST_LIMITS, ...files], opts, io);
+    try {
+      step(`Rerunning ${files.join(', ')}`, c.node ?? process.execPath, ['--import=./test/helpers/clean-env.ts', '--test', '--test-reporter=spec', '--test-concurrency=1', ...TEST_LIMITS, ...files], opts, io);
+    } catch (again) {
+      throw slept ? e : again;
+    }
     say(`Flaky: ${files.join(', ')} failed in the full run and passed alone (first run's output: ${e.logFile})`);
   }
 }

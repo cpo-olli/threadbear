@@ -697,6 +697,8 @@ test('local vault pauses both memory transports, including a switch between uplo
 // 16 Dec 2026: which runners get the main Mac's memory is its own switch for
 // each (Settings > Runners), not each runner's experiments alone. Mike's
 // cloud server held his whole vault with shared memory left off there.
+// 30 Dec 2026: from API 202 a backend says `on` for one nobody has chosen for,
+// so `unset` below is an older backend's word.
 
 const manifestOf = (m: Mac) => JSON.parse(fs.readFileSync(path.join(m.data, 'memory-sync.json'), 'utf8')) as { after: number; files: Record<string, string>; wrote: Record<string, { path: string; hash: string }>; adopted: Record<string, true>; vaultPulled?: boolean; vaultRows?: boolean; removal?: 'unfinished' | 'done'; wasMain?: true };
 const cached = (m: Mac) => fs.existsSync(path.join(m.data, 'memory-cache'));
@@ -1345,6 +1347,24 @@ test('nothing goes up until a computer is switched on; the first one switched on
   assert.equal(backend.files.get(GLOBAL_PATH)?.text, 'mike global\n');
   assert.equal(read(path.join(bruce.home, '.claude', 'CLAUDE.md')), 'mike global\n');
   assert.equal(read(path.join(there(), 'MEMORY.md')), 'index v1\n');
+});
+
+test('a Mac with no other computer puts nothing up; one added gets it all on the next pass, with no restart and nothing to switch', async () => {
+  const backend = new FakeBackend();
+  const m5 = mac('m5mike');
+  const owner = syncFor(m5);
+  owner.attach(backend.as(true, 'm5'));
+  write(path.join(m5.home, '.claude', 'CLAUDE.md'), 'mike global\n');
+  await owner.tick();
+  await owner.tick();
+  assert.deepEqual([backend.files.size, backend.seq], [0, 0]);
+
+  const bruce = mac('bruce');
+  const other = syncFor(bruce);
+  other.attach(backend.as(false, 'bruce'));
+  await owner.tick();
+  await other.tick();
+  assert.equal(read(path.join(bruce.home, '.claude', 'CLAUDE.md')), 'mike global\n');
 });
 
 test("switching the last computer off stops puts and keeps the backend's copy; one never chosen doesn't count; switched on again what changed meanwhile goes", async () => {

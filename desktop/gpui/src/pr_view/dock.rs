@@ -842,11 +842,14 @@ impl SidePane {
                             words_button("pr-update-gh", UPDATE_GH, "Copy this command", p)
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .child(icon("doc.on.doc", 10., p.secondary))
-                                .on_click(|_, _, cx| {
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         UPDATE_GH.to_owned(),
-                                    ))
-                                }),
+                                    ));
+                                    this.app
+                                        .update(cx, |app, cx| app.flash_done("Command copied", cx))
+                                        .ok();
+                                })),
                         )
                     })
                     .child(div().flex_1())

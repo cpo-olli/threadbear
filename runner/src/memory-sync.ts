@@ -6,18 +6,18 @@
 // Tinker Desk started knowing nothing about him (17 Nov 2026).
 //
 // The main Mac (the owner key) puts its files up (sync:putMemory), only while
-// it has at least one other runner switched on (21 Dec 2026). With none, it
+// at least one other runner gets them (21 Dec 2026). With none, it
 // puts nothing more up, and the backend keeps the copy it already had until
-// one is switched on again. Claude's memory folders go up only until the
+// one does again. Claude's memory folders go up only until the
 // memory vault has taken them in: from then on the vault's notes are the
 // memory, and the folders' files go from the backend and the other runners
 // (22 Dec 2026; `foldersDone`). Every other
-// runner it has switched on (Settings > Runners, memory-access.ts; API 144)
+// runner with a live key, unless it has switched that one off (Settings >
+// Runners, memory-access.ts; API 144, and before 202 only those switched on),
 // keeps a copy of them (memory-cache/ in its data dir, from
 // sync:memorySince) and, each pass, makes every one of its Claude logins (and
 // Codex's AGENTS.md, for the global file) match it. One it has switched off
-// removes its copy (the vault's snapshot views too), and one never chosen
-// gets nothing and keeps what it has: that switch is the only gate.
+// removes its copy (the vault's snapshot views too): that switch is the only gate.
 // Before it, any runner with the sharedMemory experiment on took them, and
 // Mike's cloud server held his whole vault with shared memory left off
 // there (16 Dec 2026). A file someone changed
@@ -62,7 +62,8 @@ export type MemoryRow = { path: string; hash: string; text: string; gone?: true;
 export type MemoryOffer = { id: string; runnerId: string; path: string; hash: string; text: string; at: number };
 // What the main Mac has said about a runner getting its memory: `on` (it
 // gets the files), `off` (it doesn't, and removes the copy it has) or `unset`
-// (never chosen: it gets nothing, and what it has stays as it is).
+// (never chosen, from a backend before API 202 alone: it gets nothing, and
+// what it has stays as it is).
 export type MemoryAccess = 'on' | 'off' | 'unset';
 
 /**
@@ -77,8 +78,8 @@ export function memoryAccessFrom(sent: unknown): MemoryAccess | undefined {
 }
 
 /**
- * The main Mac: whether it has switched any other runner on (owner only,
- * sync:listRunnerMemoryAccess, API 144). False for a backend from before the
+ * The main Mac: whether any other runner gets its memory (owner only,
+ * sync:listRunnerMemoryAccess, API 144, which lists those with a live key). False for a backend from before the
  * switch, which chooses nobody; undefined for an answer that can't be read or
  * an API not known yet, which is never taken as "none". A failed call throws.
  */
@@ -98,7 +99,7 @@ export type MemoryBackend = {
   readonly owner: boolean;
   // Backend accepts `vault/...` paths (API 116).
   readonly vaultSync?: boolean;
-  // The owner only: whether any other runner is switched on (memoryAnyOn).
+  // The owner only: whether any other runner gets it (memoryAnyOn).
   anyOn(): Promise<boolean | undefined>;
   // Whether the backend has the switch (API 144): false for one known to be
   // older, undefined while its API isn't known. A runner that isn't the main
@@ -541,10 +542,9 @@ export class MemorySync {
           this.manifest.wasMain = true;
           this.save();
         }
-        // Memory goes up only while the main Mac has a computer switched on
-        // to get it. None, or no clear answer: nothing more goes up, and
-        // what the backend already has stays as it is until one is switched
-        // on again, when putUp sends what changed meanwhile. Never taken
+        // Memory goes up only while there's another computer that gets it. None, or no clear answer: nothing more goes up, and
+        // what the backend already has stays as it is until there is one
+        // again, when putUp sends what changed meanwhile. Never taken
         // down from here: a switch flipped mid-pass, or an outgoing runner's
         // late batch in a handover, would make that wipe a copy someone gets.
         if ((await this.anyOn()) === true) await this.putUp();
@@ -614,7 +614,7 @@ export class MemorySync {
     }
     this.live();
     if (on === undefined) {
-      if (!this.anyOnSaid) this.deps.log.warn('memory sync could not learn whether any computer is switched on to get memory; nothing put up until it can', { ...(error ? { error } : {}) });
+      if (!this.anyOnSaid) this.deps.log.warn('memory sync could not learn whether any other computer gets memory; nothing put up until it can', { ...(error ? { error } : {}) });
       this.anyOnSaid = true;
       return undefined;
     }

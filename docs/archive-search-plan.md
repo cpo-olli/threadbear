@@ -335,14 +335,13 @@ inside the storage cap: 0.54 GB of text and 0.26 GB of index for Mike's
 
 ## Who may search
 
-Today a runner key reads nothing of another runner's threads
-(`convex/runnerAccess.ts`), on purpose. This plan changes that, so it is
-a grant and not a default:
+Every computer the user adds is trusted (30 Dec: "Every computer is
+trusted" below; until then the main Mac let each one search, off by
+default):
 
 - The owner key (the main Mac) may search everything.
-- A runner key may only after the owner turns it on for that runner, as
-  "Get this Mac's memory" works (`memoryAccess`). The grant can be taken
-  away and searches are logged.
+- A runner key may while Thread search is on at its computer, which also
+  sends its own threads. Revoking the key ends it. Searches are logged.
 - A runner may publish index entries only for its own threads. Convex
   checks every thread id in an uploaded segment against the caller and
   caps its size and word count.
@@ -3236,22 +3235,14 @@ one that's gone quiet isn't said to have; as much fast, and all of them are.
 ## Stage 4, piece 5 (24 Dec, API 182): other computers' agents search too
 
 An agent on another computer can search and read what every other computer
-shares, the main Mac included, once you say so for that computer on the main
-Mac: `tb runner archive <runnerId> search on`, which says "Agents on <name> can
-read full tool output from every other computer that shares, without asking
-you." and needs `--yes`. Off for every computer until then. There is nothing in
-the app yet. No thread may set it, Full access or not.
+shares, the main Mac included. (Until 30 Dec only once the main Mac had let that
+computer, `tb runner archive <runnerId> search on`. That switch is gone: "Every
+computer is trusted" below.)
 
-- **A switch of its own**, a field on `archiveUsage` beside the one for
-  sharing. Neither changes the other, and a computer that shares nothing may
-  search. Sharing says where that computer's text goes, searching what its
-  agents may read, and tying them would make somebody who wants only the
-  second send a computer's threads to Convex for it. `tb runner archive` shows
-  both.
 - **It's the key's.** A key replaced, revoked, removed by the audit or purged
-  takes it along, and the next key starts off.
-- **Asked at the start and in the last query before the answer**: the key, the
-  switch, and whether outside content started the thread that asks. Any of them
+  ends it.
+- **Asked at the start and in the last query before the answer**: the key,
+  Thread search on at that computer, and whether outside content started the thread that asks. Any of them
   gone meanwhile gives a refusal and none of what was found. The main Mac's
   own searches go through the same check.
 - **The same rules as the main Mac's agents**, by the same code: other
@@ -3266,13 +3257,11 @@ the app yet. No thread may set it, Full access or not.
   in a row they never write, so however many loop, its searches go on.
   `tb status` says how many searches and reads each made today, how much they
   read, and when one has stopped at its limit.
-- **While the switch is off no word of a search leaves that computer**, but for
-  the first after it's turned off, which Convex refuses. Its
+- **While Convex doesn't take its searches no word of one leaves that
+  computer**, but for the first after that ends, which Convex refuses. Its
   runner asks Convex who shares first, is told it may not, and the agent reads
-  that only its own computer was searched, and that you can change that. From
-  then on agents there are told so at once, whether Convex answers or not, and
-  the runner asks again every five minutes, and within half a minute of an agent
-  trying, so a switch turned on is known by then. One that has heard nothing since its start waits 2 s at most.
+  that only its own computer was searched, and why. The next search asks
+  afresh, waiting 2 s at most, so Thread search turned on counts from then.
 - **Older versions.** An older runner on this backend never asks. A runner of
   this version asks nothing with its own key of a backend before 182, and says
   the backend is to be updated. `tb runner archive` there is as it was.
@@ -3455,8 +3444,8 @@ the second experiment and the main Mac's `share on|off` are gone.
 - **`clear` is refused while that computer sends**, in Convex, as it would all go
   again. Turn Thread search off there, or revoke the key of one that's gone. It
   ends `allowed`, so an older runner there sends nothing after it either.
-- **Whether another computer's agents may search the rest** is as it was: off,
-  and only the user's to change (`tb runner archive <runnerId> search on`).
+- **Whether another computer's agents may search the rest** went the same way a
+  day later: the next section.
 - **A roll-out in either order.** Before both sides are updated nothing starts:
   an older runner never says `sendsThreads`, and a newer one says it to 195 or
   later alone. One whose user turned it on against an older Convex waits, asking
@@ -3468,6 +3457,32 @@ the second experiment and the main Mac's `share on|off` are gone.
   update. Thread search turned off there isn't in `archiveShareByUser`, so updated
   again, a thread turning it on may send. And a `share off` or `clear` an older Convex takes after the
   user turned it on is ended by its update.
+
+## Every computer is trusted (30 Dec, API 202)
+
+The user adds only computers they trust, so there's nothing left to allow, for
+search or for the main Mac's memory (docs/protocol/settings.md, "Which runners
+get it"). SECURITY.md says what that lets somebody who breaks into one read.
+
+- **Thread search is the one switch, for sending and for searching.** Convex
+  takes a runner key's search and read (`archiveSearch.ts maySearch`) while its
+  `archiveUsage` row has `allowed: true`, which only that key's own heartbeat
+  sets, and its last heartbeat said `threadSearch: "shared"`. The second is
+  what ends it as Thread search goes off, a couple of seconds after: `allowed`
+  stays then. `here`, where a thread or a recipe turned it on, sends nothing and
+  searches nothing elsewhere.
+- **An earlier no stands.** `search off` on the main Mac wrote `searches: false`.
+  Nothing writes it now, and one that's there still refuses until that computer
+  has a new key. `tb runner archive` says so.
+- **Told plainly.** The seconds between turning it on and Convex hearing are said
+  as that, with when to try again, never as something the user has to allow.
+- **Gone:** `archive:allowSearch`, `runners.setArchiveSearch`, `tb runner archive
+  <runnerId> search on|off`.
+- **Old and new.** An older runner (183 to 201) on this backend searches once it
+  sends. One from before 183 doesn't say how its Thread search is, and is
+  refused. This runner on a backend of 182 to 201 searches where the main Mac
+  let it, and otherwise says the backend is to be updated. An older main Mac's
+  `search on` fails with an error and changes nothing.
 
 ## Stage 5, the Mac app (28 Dec): Inside threads
 

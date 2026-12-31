@@ -665,7 +665,8 @@ test('Thread search switched: Convex is told in seconds, once, and by no other s
   const changed = () => r.h.runner.publish({ method: 'settings.updated', params: { settings: {} } } as never);
   r.sync.start();
   await tick();
-  await r.h.clock.advance(60_000);
+  // Told once the first heartbeat has said which backend it is.
+  await r.h.clock.advance(2000);
   await tick();
   const n = beats().length;
   changed();

@@ -111,6 +111,7 @@ export const ceilingPart = {
     if (held !== 'full') {
       delete turn.raisedFull;
       delete turn.fullSeen;
+      delete turn.fullIn;
       return;
     }
     if (!raises(held, was) || notMike || !turn.dispatched || turn.local || turn.housekeeping || turn.precompact) return;

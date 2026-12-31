@@ -932,7 +932,7 @@ test("a runner key's plan row goes whole up to a plan's cap, only an agent's tex
   assert.ok(bytes(row(3)) <= 84_000 + 1_000);
 });
 
-test('den threads and pushes have per-key budgets, and old thread tombstones go', async () => {
+test('den threads and pushes have per-key budgets', async () => {
   const s = await setup();
   const before = s.scheduled.length;
   for (let i = 0; i < 30; i++) {
@@ -941,9 +941,35 @@ test('den threads and pushes have per-key budgets, and old thread tombstones go'
   }
   const pushes = s.scheduled.length - before;
   assert.ok(pushes > 0 && pushes <= 10, `${pushes} pushes in a minute`);
-  await s.ctx.db.insert('threadTombstones', { threadId: 'old', runnerId: LAPTOP, at: Date.now() - 60 * 86_400_000 });
+});
+
+test('cleanup keeps deleted thread ids with their runners even after 60 days', async () => {
+  const s = await setup();
+  await s.owner.upsert(thread('removed', LAPTOP), thread('pruned', LAPTOP));
+  await call(s.ctx, sync.removeThreads, { key: OWNER, threadIds: ['removed'] });
+  await call(s.ctx, sync.prune, { key: OWNER, runnerId: LAPTOP, keep: [] });
+  await s.mini.upsert(thread('mine', MINI));
+  await call(s.ctx, sync.removeThreads, { key: MINI_KEY, threadIds: ['mine'] });
+  const at = Date.now() - 60 * 86_400_000;
+  for (const t of s.rows('threadTombstones')) await s.ctx.db.patch(t._id, { at });
+  for (const t of s.rows('threadGone')) await s.ctx.db.patch(t._id, { at });
   await call(s.ctx, sync.pruneOld, {});
-  assert.ok(!s.rows('threadTombstones').some((t) => t.threadId === 'old'));
+  assert.equal(s.rows('threadGone').length, 0);
+
+  const token = 'phone';
+  await s.ctx.db.insert('tokens', { hash: await sha256(token), name: 'phone', expiresAt: Date.now() + 100_000, createdAt: 1 });
+  for (const threadId of ['removed', 'pruned']) {
+    assert.equal(await outcome(s.mini.upsert(thread(threadId, MINI))), 'forbidden');
+    await call(s.ctx, sync.setThreadIndex, { key: MINI_KEY, runnerId: MINI, rows: [indexRow(threadId)], removed: [] });
+    assert.equal(await outcome(call(s.ctx, phone.send, { token, threadId, text: 'late reply' })), 'notFound');
+  }
+  assert.equal(s.rows('threadIndex').length, 0);
+  assert.equal(s.rows('commands').length, 0);
+  await s.mini.upsert(thread('mine', MINI), thread('fresh', MINI));
+  assert.deepEqual(s.rows('threads').filter((t) => t.runnerId === MINI).map((t) => t.threadId).sort(), ['fresh', 'mine']);
+  await s.owner.upsert(thread('removed', LAPTOP));
+  await call(s.ctx, phone.send, { token, threadId: 'removed', text: 'reply after restore' });
+  assert.deepEqual(s.rows('commands').map((c) => c.runnerId), [LAPTOP]);
 });
 
 test('the audit pages through live credentials directly, section by section, with exact rows and versions', async () => {

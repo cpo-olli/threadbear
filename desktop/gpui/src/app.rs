@@ -171,6 +171,9 @@ pub struct Threadbear {
     /// The share popover's keyboard focus, and what had it before it opened.
     pub(crate) share_focus: FocusHandle,
     pub(crate) share_before: Option<FocusHandle>,
+    /// The link its Copy link just copied, so the button says Copied, and
+    /// the timer that turns it back.
+    pub(crate) share_copied: Option<(String, Task<()>)>,
     /// This press began on the share button with its popover up: the
     /// popover leaves the closing to the button's click (header.rs).
     pub(crate) share_press_on_button: bool,
@@ -745,6 +748,7 @@ impl Threadbear {
             share_popover: None,
             share_focus: cx.focus_handle(),
             share_before: None,
+            share_copied: None,
             share_press_on_button: false,
             anything: None,
             anything_recent,

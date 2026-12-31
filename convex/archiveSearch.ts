@@ -192,22 +192,31 @@ const countedV = v.object({ reads: v.number(), bytes: v.number(), least: v.numbe
 export const countAnswer = v.object({ who: v.string(), at: v.number(), most: countedV });
 export type Count = Infer<typeof countAnswer>;
 
-/** The owner, or a runner whose agents the owner lets search (archive:allowSearch). */
-export const maySearch = async (ctx: QueryCtx | MutationCtx, caller: Caller, runnerId: string) => caller.owner || (await archiveUsageRow(ctx, runnerId))?.searches === true;
+/**
+ * The owner, or a runner that sends its own threads: the user turned Thread
+ * search on at that computer (`allowed`) and it's on now, as its last heartbeat
+ * said. `searches: false` is a no from before API 202, which stands (schema.ts).
+ */
+export async function maySearch(ctx: QueryCtx | MutationCtx, caller: Caller, runnerId: string): Promise<boolean> {
+  if (caller.owner) return true;
+  const usage = await archiveUsageRow(ctx, runnerId);
+  if (usage?.allowed !== true || usage.searches === false) return false;
+  const row = await ctx.db.query('runners').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).unique();
+  return row?.threadSearch === 'shared';
+}
 
 export const byArg = v.object({ key: v.string(), runnerId: v.string(), asker: v.optional(askerArg) });
 /**
  * Who asks, and whether they may: the owner; or another computer's runner on
- * its own key, for an agent of its own, while the owner lets that computer
- * search (archive:allowSearch). Whether it shares its own threads is no part
- * of it. Asked before anything is read, and again with the last word on what
+ * its own key, for an agent of its own, while Thread search is on there and
+ * sends its own threads (maySearch). Asked before anything is read, and again with the last word on what
  * may be shown (searchLast, readLast): a key revoked, a switch turned off or
  * outside content reaching the thread meanwhile gives nothing.
  */
 export async function searchGate(ctx: QueryCtx | MutationCtx, a: Infer<typeof byArg>, fn: 'search' | 'readText'): Promise<Caller> {
   const caller = await runnerAuth(ctx, a.key, fn);
   await actAs(ctx, caller, a.runnerId);
-  if (!(await maySearch(ctx, caller, a.runnerId))) throw new ConvexError({ kind: 'searchOff', message: "This computer isn't allowed to search the others: the user allows it on the main computer." });
+  if (!(await maySearch(ctx, caller, a.runnerId))) throw new ConvexError({ kind: 'searchOff', message: "This computer can't search the others until its user has turned Thread search on there." });
   if (!a.asker) return caller;
   if (!isThreadId(a.asker.threadId)) throw bad('asker must name its thread');
   if (!caller.owner) {

@@ -34,7 +34,7 @@ Visitor access requests on private hosted HTML pages (`artifactAccessRequests.re
 | 6 | relay `installs` (`relay/convex/relay.ts`) | registered, active, expired, registered again | None left: the rotation race is handled on the backend's side (`relayInstallMachine.ts`, above). | S |
 
 Simple expiry, not worth a machine: `messages.pagedAt`, `heldPictures.at`,
-`eventBodies.at`, and the `threadTombstones`, `threadGone` and `scheduleGone`
+`eventBodies.at`, and the `threadGone` and `scheduleGone`
 markers.
 
 Deliberately left out: the runner-owned copies of threads (`threads`,

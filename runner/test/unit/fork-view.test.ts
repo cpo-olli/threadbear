@@ -81,7 +81,7 @@ test("text that runs in a fork names none of Mike's machines or addresses", () =
     // The native Android app (added 10 Nov) ships to other people's phones
     // too, so the 11 Nov fork-leak review added it here.
     ...['app', 'kit'].flatMap((d) => sourceFiles(path.join(REPO, 'android-native', d, 'src/main'), ['.kt'])),
-    ...['ios/Threadbear', 'ios/ThreadbearKit/Sources', 'ios/NotificationService'].flatMap((d) => sourceFiles(path.join(REPO, d), ['.swift'])),
+    ...['ios/Threadbear', 'ios/ThreadbearKit/Sources', 'ios/NotificationService', 'ios/ShareExtension'].flatMap((d) => sourceFiles(path.join(REPO, d), ['.swift'])),
     ...sourceFiles(path.join(REPO, 'web/src'), ['.ts', '.tsx']),
     ...sourceFiles(path.join(REPO, 'convex'), ['.ts']).filter((f) => !f.includes('/_generated/')),
   ].filter((f) => !/\.test\.tsx?$/.test(f));

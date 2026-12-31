@@ -11,7 +11,7 @@ import { tmpDir } from '../helpers/tmp.ts';
 const root = path.join(import.meta.dirname, '..', '..', '..');
 const load = (...parts: string[]) => import(pathToFileURL(path.join(root, ...parts)).href);
 const { hasCommand, joinStepsElsewhere, missingLinuxPackages, wordsFor } = await load('scripts', 'setup-platform.mjs');
-const { appPlaces, desktopEntry, hasDesktop, missingBuildTools, putInPlace } = await load('scripts', 'desktop-app.mjs');
+const { appPlaces, desktopEntry, hasDesktop, missingBuildTools, putInPlace, sessionLeader } = await load('scripts', 'desktop-app.mjs');
 const { npmCommand, toolCommand, withNodeFirst } = await load('runner', 'scripts', 'node-tools.mjs');
 
 test('npm and the Convex CLI run on Node itself on Windows, and as npm and npx elsewhere', () => {
@@ -102,6 +102,18 @@ test('the app goes in a folder of this user, and the menu entry copes with odd p
   assert.equal(hasDesktop({ platform: 'linux', env: {} }), false);
   assert.equal(hasDesktop({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } }), true);
   assert.equal(hasDesktop({ platform: 'win32', env: {} }), true);
+});
+
+test('the menu entry starts the app in a session of its own, only through a setsid that waits', () => {
+  const setsid = (help: string, at = '/usr/bin/setsid') => sessionLeader({ platform: 'linux', find: () => at, run: () => ({ stdout: help }) });
+  const leader = setsid(' -w, --wait   wait program to exit');
+  assert.equal(leader, '/usr/bin/setsid');
+  assert.match(desktopEntry({ exe: '/a b/x', icon: '/i.png', leader }), /^Exec=\/usr\/bin\/setsid --wait "\/a b\/x"$/m);
+  // BusyBox's has no --wait, and a path Exec would need to quote isn't used.
+  assert.equal(setsid('Usage: setsid [-c] PROG ARGS'), undefined);
+  assert.equal(setsid('--wait', '/odd dir/setsid'), undefined);
+  assert.equal(sessionLeader({ platform: 'linux', find: () => undefined }), undefined);
+  assert.equal(sessionLeader({ platform: 'win32', find: () => '/usr/bin/setsid' }), undefined);
 });
 
 test('a program is replaced whole, with nothing left behind', () => {

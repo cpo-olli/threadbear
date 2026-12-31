@@ -1,0 +1,179 @@
+{
+  "release": "2026-12-30",
+  "highlights": [
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Plugins replace patches",
+      "text": "Once you’d trusted a repo, its patches could do anything on your computer, so they no longer run. Plugins do the same jobs, say what they can do first, and are now on for everyone. Your old patch files are still there, and Make them plugins starts a thread to convert them.",
+      "link": {
+        "text": "What happened to patches",
+        "url": "/docs/plugins#what-happened-to-patches"
+      },
+      "media": {
+        "type": "clip",
+        "src": "old-patches.mp4",
+        "alt": "Old patches at the end of the Plugins list. Clicking Make them plugins starts a thread that converts them.",
+        "poster": "old-patches.webp",
+        "width": 1708,
+        "height": 1568
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "See what a plugin can do first",
+      "text": "Turn plugins on from Plugins in the left bar (⌘7). Each one lists everything it can do, like running a command or opening a page, before you say yes.",
+      "media": {
+        "type": "clip",
+        "src": "plugin-on.mp4",
+        "alt": "On the Plugins page, turning on Walkies stats first lists what it will be able to do. After Turn on, it shows as on.",
+        "poster": "plugin-on.webp",
+        "width": 1708,
+        "height": 1400
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Ask for the plugin you want",
+      "text": "Click Get a plugin and say what you’d like in your own words. It finds one that does it, or an agent makes one for you.",
+      "media": {
+        "type": "clip",
+        "src": "get-plugin.mp4",
+        "alt": "A button that opens the live site is typed under Get a plugin. No plugin does it, so Make it starts a thread where an agent makes one.",
+        "poster": "get-plugin.webp",
+        "width": 1060,
+        "height": 660
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Your own sections in the thread list",
+      "text": "A plugin can add a section to your thread list, like pull requests waiting for your review. Drag it where you want it.",
+      "media": {
+        "type": "clip",
+        "src": "plugin-section.mp4",
+        "alt": "A Review requests section in the thread list has two pull requests, and is dragged above the Inbox.",
+        "poster": "plugin-section.webp",
+        "width": 652,
+        "height": 1280
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Panels that stay as you change thread",
+      "text": "A plugin’s panel can be there in every thread, like one that shows if your servers are up. Open it once and it stays put as you move around.",
+      "media": {
+        "type": "clip",
+        "src": "plugin-everywhere.mp4",
+        "alt": "The Server health panel stays open on the right while different threads are opened beside it.",
+        "poster": "plugin-everywhere.webp",
+        "width": 2340,
+        "height": 1240
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Sign in without giving a plugin your key",
+      "text": "A plugin can use your account on another site, like your issue tracker. Threadbear keeps the key on your computer, and the plugin never sees it.",
+      "media": {
+        "type": "clip",
+        "src": "plugin-sign-in.mp4",
+        "alt": "A key is pasted for the Issues plugin, and its page then says it’s signed in to Tracker.",
+        "poster": "plugin-sign-in.webp",
+        "width": 1060,
+        "height": 1040
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "A plugin has to ask to do more",
+      "text": "When a plugin’s new version wants to do something you haven’t allowed, you see what’s new and keep the old version until you say yes.",
+      "media": {
+        "type": "clip",
+        "src": "plugin-update.mp4",
+        "alt": "Review on the Rust checks plugin shows two new things version 1.4.0 wants to do, with Allow and update.",
+        "poster": "plugin-update.webp",
+        "width": 1708,
+        "height": 1360
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Add another Claude account",
+      "text": "On a Mac, click Add a Claude account at the bottom of the Claude card in Usage. Sign in, and your threads can use it.",
+      "credit": "Seth Raphael",
+      "media": {
+        "type": "clip",
+        "src": "add-claude.mp4",
+        "alt": "Add a Claude account is clicked at the bottom of Usage’s Claude card, and it waits for the sign-in.",
+        "poster": "add-claude.webp",
+        "width": 652,
+        "height": 600
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Fold the list from the left bar",
+      "text": "Click the lit icon in the left bar to fold its list away, and click it again to bring it back. If you’ve scrolled down, the first click takes you to the top.",
+      "credit": "David Clark",
+      "media": {
+        "type": "clip",
+        "src": "fold-list.mp4",
+        "alt": "Clicking Threads in the left bar folds the thread list away, and clicking it again brings it back.",
+        "poster": "fold-list.webp",
+        "width": 1852,
+        "height": 1300
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Pull requests show their titles",
+      "text": "In Highlights, a pull request an agent pinned by its link now shows its title from GitHub. It used to show just its number.",
+      "credit": "Seth Raphael",
+      "media": {
+        "type": "clip",
+        "src": "pr-titles.mp4",
+        "alt": "Two pull requests are pinned in Highlights, and show as Uploads resume after a crash and Tidy the imports.",
+        "poster": "pr-titles.webp",
+        "width": 544,
+        "height": 600
+      }
+    }
+  ],
+  "added": [
+    "On Android, your picture is at the top of the Inbox, with Settings in its menu."
+  ],
+  "changed": [
+    "The Patches panel is now Setup and hooks. It shows up when a folder has a setup script or Claude Code hooks for you to approve.",
+    {
+      "text": "If one of your computers runs out of room for pictures in Convex, Threadbear tells you, and you can let it keep more.",
+      "credit": "Wayne Sutton"
+    },
+    "Threadbear uses less of your Convex allowance after a thread starts others on another computer."
+  ],
+  "fixed": [
+    "Answers you’re still typing no longer go out with a message you send while a schedule is running.",
+    "After a restart, your Mac could lose its year-long Claude sign-ins.",
+    "A new thread could start on a Claude account that had signed out on another computer.",
+    {
+      "text": "Your Mac no longer goes to sleep while Threadbear is building an update.",
+      "credit": "David Clark"
+    },
+    {
+      "text": "Updating a busy Convex that you host yourself no longer fails because of one slow answer.",
+      "credit": "David Clark"
+    },
+    "With lots of folders, syncing could stay off after a busy start.",
+    "On a busy Windows computer, Threadbear no longer gives up too soon on converting a picture.",
+    "Security: On Windows, a downloaded project could make Threadbear connect to another computer."
+  ]
+}

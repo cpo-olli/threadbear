@@ -50,7 +50,7 @@ const clean = (s: string | undefined): string | undefined => (s?.trim() ? s.trim
 // The one a name means: its id, its title, or the last part of its id, in any
 // capitals. A button saved when a folder's panels came from patch files names
 // `youtube.youtube`: a plugin made from it has that as `plugin.<its id>.youtube`.
-function namedPanel<P extends { id: string; title: string }>(panels: P[], name: string): P | undefined {
+export function namedPanel<P extends { id: string; title: string }>(panels: P[], name: string): P | undefined {
   const wanted = name.trim().toLowerCase();
   const last = (id: string) => id.slice(id.lastIndexOf('.') + 1);
   const old = wanted.startsWith('plugin.') ? wanted : last(wanted);
@@ -224,12 +224,14 @@ export const buttonsPart = {
   // to see on the pill.
   async showPanelButton(this: Runner, st: ThreadState, button: ReplyButton): Promise<void> {
     const p = button.panel!;
+    // By its id there now: the plugin it's from may have come since.
+    const named = this.isAppPanel(p.panelId) ? undefined : namedPanel(this.webPanelsIn(p.cwd), p.panelId);
     // One that's in no thread is there already, whichever folder it's for.
-    if (this.isAppPanel(p.panelId)) return this.showAppPanelButton(st, button);
+    const everywhere = this.isAppPanel(p.panelId) ? p.panelId : !named && this.appPanel(p.panelId)?.id;
+    if (everywhere) return this.showAppPanelButton(st, button, everywhere);
     const cwd = st.rec.cwd;
     const own = p.cwd === cwd;
-    // By its id there now: the plugin it's from may have come since.
-    const there = namedPanel(this.webPanelsIn(p.cwd), p.panelId)?.id ?? p.panelId;
+    const there = named?.id ?? p.panelId;
     const id = own ? there : borrowedPanelId(p.cwd, there);
     // Alongside, before patchSet could start a read of its own: one read,
     // which brings the panel for good.
@@ -270,9 +272,9 @@ export const buttonsPart = {
 
   // The same for a plugin's that's in no thread. Not for an agent below Full
   // access where opening it would run something: the button's words are its own.
-  showAppPanelButton(this: Runner, st: ThreadState, button: ReplyButton): void {
+  showAppPanelButton(this: Runner, st: ThreadState, button: ReplyButton, panelId: string): void {
     lastPress.set(st, (lastPress.get(st) ?? 0) + 1);
-    const { panelId, title } = button.panel!;
+    const { title } = button.panel!;
     const there = this.appPanel(panelId);
     const error = !there ? `${title} isn't there just now.` : this.opensCommand(st, panelId) ? `${title} runs a command or asks a website something when it opens, and this thread's agent asks before doing that. Open it from the right of the window.` : undefined;
     if (error) return this.persistButton(st, { ...(st.rec.buttons?.find((b) => b.id === button.id) ?? button), failed: { at: this.isoNow(), error } });

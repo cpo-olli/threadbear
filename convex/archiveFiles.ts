@@ -690,7 +690,7 @@ export async function allowArchive(ctx: MutationCtx, runnerId: string): Promise<
   else if (row.allowed !== true) await ctx.db.patch('archiveUsage', row._id, { allowed: true });
 }
 
-/** A key replaced or revoked: a later key for the runner id uploads nothing until its runner says its user switched that on (allowArchive), and searches nothing until the owner allows it again. */
+/** A key replaced or revoked: a later key for the runner id uploads nothing until its runner says its user switched that on (allowArchive) and it's on, and searches nothing till then. It also ends an earlier no to searching (schema.ts `searches`). */
 export async function clearArchiveAllowed(ctx: MutationCtx, runnerId: string): Promise<void> {
   await forgetReport(ctx, runnerId);
   const row = await archiveUsageRow(ctx, runnerId);

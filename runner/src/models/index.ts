@@ -69,6 +69,12 @@ export type GenerateParams = Common & {
   waiting?: boolean;
   // Its own time limit, in place of the pool's.
   timeoutMs?: number;
+  // Another pool than the settings', for work that belongs to one (the YouTube
+  // comments plugin's drafts are Convex's). It never spills into the settings'.
+  pool?: string;
+  // A Claude model in place of ROUTES'. Another provider's agent still
+  // answers on its own default.
+  model?: string;
 };
 // What a call warm() starts a CLI ahead of: the generate's system prompt
 // and model, which are fixed when the CLI starts.
@@ -141,6 +147,7 @@ type Attempt<T> = {
   read: (text: string) => T | undefined;
   waiting?: boolean;
   timeoutMs?: number;
+  pool?: string;
 };
 
 // The one CLI started ahead, and what it was started for.
@@ -151,9 +158,9 @@ export class Models {
   private ledger: Ledger;
   private poolInFlight = 0;
   private poolWaiting: (() => void)[] = [];
-  // The login the last call ran on, kept while it has room so its prompt
-  // cache stays warm.
-  private lastLogin?: string;
+  // The login each pool's last call ran on, by pool id, kept while it has
+  // room so its prompt cache stays warm.
+  private lastLogin = new Map<string, string>();
   private warmed?: Warmed;
 
   constructor(opts: ModelsOptions) {
@@ -173,8 +180,7 @@ export class Models {
     return this.poolLogins() ? undefined : 'Needs a pool to run on';
   }
 
-  private poolLogins(): { pool: Pool; accounts: Account[] } | undefined {
-    const id = this.poolId();
+  private poolLogins(id = this.poolId()): { pool: Pool; accounts: Account[] } | undefined {
     if (id === null || !this.opts.poolHost) return undefined;
     const found = this.opts.poolHost.pool(id);
     if (!found) return undefined;
@@ -254,7 +260,8 @@ export class Models {
   }
 
   generate(p: GenerateParams): Promise<ModelResult<string>> {
-    return this.run(p.strong ? 'decide' : 'generate', p, { system: p.system, user: p.prompt, maxTokens: p.maxTokens ?? 500, read: (t) => t.trim() || undefined, waiting: p.waiting, timeoutMs: p.timeoutMs });
+    const job = p.strong ? 'decide' : 'generate';
+    return this.run(job, p, { system: p.system, user: p.prompt, maxTokens: p.maxTokens ?? 500, read: (t) => t.trim() || undefined, waiting: p.waiting, timeoutMs: p.timeoutMs, pool: p.pool }, p.model);
   }
 
   // Starts the CLI for a `waiting` generate with this system prompt before
@@ -314,10 +321,9 @@ export class Models {
   }
 
   // The pool's logins a call could go out on, or why none could at all.
-  private poolToAsk(): { pool: Pool; accounts: Account[] } | Failure {
-    const found = this.poolLogins();
+  private poolToAsk(id = this.poolId()): { pool: Pool; accounts: Account[] } | Failure {
+    const found = this.poolLogins(id);
     if (!found) {
-      const id = this.poolId();
       return { ok: false, reason: 'no-pool', message: id === null ? 'Small jobs are on no pool.' : `No pool called ${id} has a login that can run small jobs.` };
     }
     // A pool nothing can answer on says so at once.
@@ -325,10 +331,10 @@ export class Models {
     return found;
   }
 
-  private async run<T>(job: ModelJob, p: Common, a: Attempt<T>): Promise<ModelResult<T>> {
+  private async run<T>(job: ModelJob, p: Common, a: Attempt<T>, model = ROUTES[job]): Promise<ModelResult<T>> {
     const s = this.opts.settings();
     if (p.cwd && isPrivate(p.cwd, s.privateFolders)) return { ok: false, reason: 'private', message: `${p.cwd} is a private folder.` };
-    const res = await this.viaPool(job, p, ROUTES[job], a);
+    const res = await this.viaPool(job, p, model, a);
     return 'skipped' in res ? res.skipped : res;
   }
 
@@ -338,7 +344,7 @@ export class Models {
   // is out of room or a provider fails.
   private async viaPool<T>(job: ModelJob, p: Common, model: string, a: Attempt<T>): Promise<ModelResult<T> | { ok: false; skipped: Failure }> {
     // Before taking a slot.
-    const initial = this.poolToAsk();
+    const initial = this.poolToAsk(a.pool);
     if ('ok' in initial) return { ok: false, skipped: initial };
     // A call someone waits on goes straight out: a third CLI for a couple
     // of seconds, rather than their wait behind two background ones.
@@ -350,11 +356,15 @@ export class Models {
       const failedProviders = new Set<Provider>();
       let lastError: Failure | undefined;
       let title = '';
+      let signedOut: string[] = [];
+      let left = 0;
       for (;;) {
         // Read again each time round: the last call may have used up a login.
-        const found = this.poolLogins();
+        const found = this.poolLogins(a.pool);
         if (!found) return skip('no-pool', 'The pool has no login that can run small jobs.');
         title = found.pool.title;
+        signedOut = found.accounts.filter((x) => x.signedOut).map((x) => x.id);
+        left = found.accounts.length - signedOut.length;
         const picked = this.pickAccount(found, tried, failedProviders);
         if (!picked) break;
         const { provider, account } = picked;
@@ -389,7 +399,7 @@ export class Models {
           ...(!res.ok ? { error: res.message } : unreadable ? { error: unreadable } : {}),
         });
         if (res.ok && value !== undefined) {
-          this.lastLogin = account.id;
+          this.lastLogin.set(found.pool.id, account.id);
           // Another provider's agent answers on its own default, not the
           // Claude model asked for, so its label says so: a caller acting
           // only on Opus's answer (the quiet inbox) can tell.
@@ -397,12 +407,12 @@ export class Models {
         }
         if (!res.ok && res.limit) {
           this.opts.poolHost?.ranDry(account.id, res.message);
-          if (this.lastLogin === account.id) this.lastLogin = undefined;
+          this.forgetLogin(account.id);
           continue;
         }
         if (!res.ok && res.auth) {
           this.opts.poolHost?.signedOut?.(account.id, res.message);
-          if (this.lastLogin === account.id) this.lastLogin = undefined;
+          this.forgetLogin(account.id);
           lastError = { ok: false, reason: 'provider', message: res.message };
           continue;
         }
@@ -411,11 +421,15 @@ export class Models {
         // skip the rest of this provider's logins for this call, but allow
         // spilling over to the next small-job provider in the pool.
         failedProviders.add(provider);
-        if (this.lastLogin === account.id) this.lastLogin = undefined;
+        this.forgetLogin(account.id);
         lastError = { ok: false, reason: 'provider', message: res.ok ? "The model's answer couldn't be read." : res.message };
       }
       if (lastError) return lastError;
-      return skip('no-room', `Every login in ${title || 'the pool'} is out of room.`);
+      // A signed-out login is passed over like one that's used up, but no
+      // reset brings it back, so it's said.
+      const all = `Every login in ${title || 'the pool'}`;
+      if (signedOut.length) return skip('no-room', left ? `${all} is out of room or needs signing in again (${signedOut.join(', ')}).` : `${all} needs signing in again.`);
+      return skip('no-room', `${all} is out of room.`);
     } finally {
       warm?.cli.stop();
       if (!a.waiting) this.releasePool();
@@ -446,11 +460,16 @@ export class Models {
       if (failedProviders.has(provider)) continue;
       const ask = this.askFor(provider);
       if (!ask) continue;
-      const id = pickInPool(found.pool, found.accounts, { provider, current: this.lastLogin, exclude: tried, now });
+      const id = pickInPool(found.pool, found.accounts, { provider, current: this.lastLogin.get(found.pool.id), exclude: tried, now });
       const account = id ? found.accounts.find((x) => x.id === id) : undefined;
       if (account) return { provider, account, ask };
     }
     return undefined;
+  }
+
+  // A login that failed isn't stayed on, in any pool it's in.
+  private forgetLogin(accountId: string): void {
+    for (const [pool, id] of this.lastLogin) if (id === accountId) this.lastLogin.delete(pool);
   }
 
   private askFor(provider: Provider): Asker | undefined {

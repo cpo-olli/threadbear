@@ -307,17 +307,47 @@ test('a late tour answer only replaces the record that waits for it', () => {
   }
 });
 
-test('one thread is started per release to check late cards, and a start that fails is tried again', () => {
+test('one thread is started per release to check late cards, and a check that fails is tried again', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tour-asked-'));
   try {
     const cards = { date: release, commit: 'a'.repeat(40), threadId: '99531f70-0731-47a8-835c-335c4ed18cd9' };
     const sent: string[] = [];
-    const start = (r: { text: string }) => `t${sent.push(r.text)}`;
-    assert.throws(() => askAboutLateCards(cards, home, () => { throw new Error('busy'); }), /busy/);
-    assert.equal(askAboutLateCards(cards, home, start), 't1');
-    assert.equal(askAboutLateCards(cards, home, start), undefined);
+    const away: string[] = [];
+    let failed = false;
+    let found: string | undefined;
+    let now = 1_000_000_000_000;
+    const threads = { start: (r: { text: string }) => `t${sent.push(r.text)}`, archive: (id: string) => void away.push(id), failed: () => failed, find: () => found };
+    const ask = (over: object = {}, c = cards) => askAboutLateCards(c, home, { ...threads, now, ...over });
+    const busy = () => { throw new Error('busy'); };
+    assert.throws(() => ask({ start: busy }), /busy/);
+    assert.equal(ask(), 't1');
     assert.match(sent[0], /record-tour\.mjs 2026-12-14 a{40} --late/);
-    assert.equal(askAboutLateCards({ ...cards, commit: 'b'.repeat(40) }, home, start), 't2');
+    now += 2 * 60 * 60_000;
+    assert.equal(ask(), undefined, 'still working, waiting on a card or done');
+    failed = true;
+    assert.throws(() => ask({ start: busy }), /busy/);
+    assert.deepEqual(away, [], 'the failed one stays until another has started');
+    assert.equal(ask(), 't2');
+    assert.deepEqual(away, ['t1']);
+    assert.equal(ask(), undefined, 'not again straight away');
+    now += 2 * 60 * 60_000;
+    assert.equal(ask(), 't3');
+    now += 2 * 60 * 60_000;
+    assert.equal(ask(), undefined, 'three tries at most');
+    assert.deepEqual(away, ['t1', 't2'], 'the last one stays to be seen');
+    assert.equal(ask({}, { ...cards, commit: 'b'.repeat(40) }), 't4');
+    const file = path.join(home, 'tour-asked.json');
+    const wrote = (more: object) => fs.writeFileSync(file, JSON.stringify({ date: cards.date, commit: cards.commit, ...more }));
+    wrote({ tries: 1, at: 0 });
+    assert.equal(ask(), 't5', 'the runner stopped before the thread started');
+    wrote({});
+    assert.equal(ask(), undefined, 'asked before retries were kept, and its thread is gone');
+    found = 't9';
+    assert.equal(ask(), 't6', 'that one failed and is still there');
+    failed = false;
+    wrote({ tries: 1, at: 0 });
+    assert.equal(ask(), undefined, 'it started, but the runner stopped before its id was kept');
+    assert.deepEqual(away, ['t1', 't2', 't9']);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

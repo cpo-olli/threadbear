@@ -17,6 +17,7 @@
 //     "release": "2026-11-09",
 //     "highlights": [
 //       { "kind": "added" | "changed" | "fixed", "title": "...", "text": "...", "credit"?: "Wayne Sutton",
+//         "link"?: { "text": "Read more", "url": "/docs/plugins#..." },   (a page of this site's, after the text)
 //         "media"?: { "type": "clip", "src": "x.mp4", "poster": "x.webp", "width", "height", "alt" }
 //                 | { "type": "image", "src": "x.webp", "width", "height", "alt" } }
 //     ],
@@ -78,6 +79,7 @@ export function readReleases(dir, people = readPeople(dir)) {
       if (!KINDS.includes(h.kind)) throw new Error(`${at}: kind should be added, changed or fixed`);
       if (!h.title?.trim() || !h.text?.trim()) throw new Error(`${at}: needs a title and a text`);
       if (h.audience !== undefined && !isPublicHighlight(h)) throw new Error(`${at}: only a reviewed public change can go in the tour`);
+      if (h.link !== undefined && !(h.link?.text?.trim() && /^\/[a-z][a-z0-9/-]*(#[a-z0-9-]+)?$/.test(h.link.url ?? ""))) throw new Error(`${at}: a link needs its text and a page of this site, like /docs/plugins#the-plugins-page`);
       const m = h.media;
       // A card is for something you can see (Mike, 11 Nov: "More videos and screenshots please",
       // about a card that had none). If it can't be filmed, it's a plain line instead.
@@ -183,10 +185,11 @@ const lineHtml = (l) => (typeof l === "string" ? pageText(l) : `${pageText(l.tex
 
 function highlight(release, h) {
   const credit = creditTag(h.credit);
+  const link = h.link ? ` <a href="${h.link.url}">${pageText(h.link.text)}</a>` : "";
   return `          <article class="cl-feature">
             <p class="cl-kind ${h.kind}">${LABELS[h.kind]}</p>
             <h3>${pageText(h.title)}</h3>
-            <p>${pageText(h.text)}${credit}</p>
+            <p>${pageText(h.text)}${link}${credit}</p>
             ${h.media ? `<div class="cl-media">\n              ${media(release, h.media)}\n            </div>` : ""}
           </article>`;
 }

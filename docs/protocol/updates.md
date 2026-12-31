@@ -60,7 +60,7 @@ type RunnerUpdates = {
   // Mike's releases, for a fork (below). Left out while off, except on
   // Mike's own runner once it has tagged one.
   upstream?: UpstreamStatus
-  // Optional What’s new tour. The desktop remembers the last tag it opened
+  // The What’s new tour. The desktop remembers the last tag it opened
   // or dismissed. Only offer=true can invite the reader to open it.
   tour?: {
     tag: string  // release/YYYY-MM-DD
@@ -84,14 +84,15 @@ release as `current`.
 The updater keeps checking main while a restart is pending. A manually
 staged release still starts on the next restart requested for that runner.
 
-With the whatsNewTour experiment on, the desktop can replay up to six
+The desktop can replay up to six
 highlights explicitly marked public in the changelog. Pictures and optional
 clips are absolute URLs on the changelog site. A fork gets an invitation
 only for cards its bring-in thread recorded as new to this copy, once its
 runner and desktop both include the landed update or run the same code.
 If the release landed before its cards were published, the runner starts
 one thread, when they appear, to record which ones this copy kept; until it
-has there is no tour.
+has there is no tour. One whose turn failed, and that nobody has touched
+since, is archived for a fresh one, up to twice and at least an hour later.
 The publisher gets replay only. Missing evidence, an older runner or an
 empty selection leaves the field out. The tour never uses commit messages,
 release notes or the reader’s enabled features as a source of cards.

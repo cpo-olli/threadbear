@@ -2,7 +2,7 @@
 // memory", "Which runners get it"): the switch on each other runner's card in
 // Settings > Runners, and `tb runner memory`. The main Mac's word, kept in
 // the backend on that runner's row (sync:setRunnerMemoryAccess, API 144),
-// which gives the files only to a runner switched on; memory-sync.ts on that
+// which gives the files to every runner but one switched off; memory-sync.ts on that
 // runner does the rest. Covers the rules (CLAUDE.md) and the memory vault's
 // notes, and Claude's memory folders until the vault has taken them in.
 //
@@ -10,7 +10,7 @@
 // and `runners.setMemoryAccess`.
 import { MEMORY_ACCESS_API_VERSION, type MemoryAccess } from './memory-sync.ts';
 
-/** One runner's switch: `unset` is never chosen, which gets nothing, like `off`. */
+/** One runner's switch: `unset`, from a backend before API 202 alone, is never chosen, which gets nothing there, like `off`. */
 export type MemoryAccessRow = { runnerId: string; access: MemoryAccess };
 
 export type MemoryAccessDeps = {

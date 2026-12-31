@@ -397,10 +397,10 @@ links_out() {
 # didn't have, the kit's tests didn't run as nothing under ios/ had
 # changed, and the iPhone app stopped building on main.
 IOS_NEEDS="^ios/|^shared/cases/$(links_out ios '.')"
-# What the iPhone app's build compiles (ios/Threadbear.xcodeproj): its two
-# targets' synchronized folders (Threadbear/, NotificationService/), their
+# What the iPhone app's build compiles (ios/Threadbear.xcodeproj): its three
+# targets' synchronized folders (Threadbear/, NotificationService/, ShareExtension/), their
 # entitlements (Config/) and the three local packages, plus the same links.
-IOS_APP_NEEDS="^ios/(Threadbear|Threadbear\.xcodeproj|NotificationService|Config|ThreadbearKit|SentryBinary|WhisperBinary)/$(links_out ios '.')"
+IOS_APP_NEEDS="^ios/(Threadbear|Threadbear\.xcodeproj|NotificationService|ShareExtension|Config|ThreadbearKit|SentryBinary|WhisperBinary)/$(links_out ios '.')"
 
 skip() {
   in_part "$1" || return 0

@@ -84,12 +84,12 @@ export async function setup(t: TestContext) {
   const read = (threadId: string, fromSeq: number, more: Record<string, unknown> = {}) => call({ runQuery: run, runMutation: run }, archive.readText, { key: OWNER, runnerId: STUDIO, asker: { threadId: ASKER }, threadId, fromSeq, ...more }) as Promise<Read>;
   return { b, blobs, fetched, logs, on, calls, alone, search, read };
 }
-/** Another computer on a key of its own, which shares nothing, its agents let search the others by the user's switch (or not). `as`: what it passes to ask as itself. */
+/** Another computer on a key of its own, with nothing sent yet, Thread search on there (or not). `allow`: turned on or off, as its heartbeat says it. `as`: what it passes to ask as itself. */
 export async function bruce(s: S, on = true) {
   const [key, runnerId] = ['tbr_bruce', 'bruce0000001'];
   await s.b.ctx.db.insert('runnerKeys', { runnerId, keyHash: await sha256(key), name: 'bruce', createdAt: 1 });
   await s.b.ctx.db.insert('runners', { runnerId, name: 'Bruce', version: '1', lastSeenAt: Date.now(), startedAt: new Date().toISOString(), draining: false, threadCount: 0 });
-  const allow = (allowed: boolean) => call(s.b.ctx, archive.allowSearch, { key: OWNER, runnerId, allowed });
+  const allow = (on: boolean, by = key) => call(s.b.ctx, sync.heartbeat, { key: by, runner: { runnerId, name: 'Bruce', version: '1', startedAt: new Date(0).toISOString(), draining: false, threadCount: 0, threadSearch: on ? 'shared' : 'off', ...(on ? { sendsThreads: true } : {}) } });
   if (on) await allow(true);
   return { key, runnerId, allow, as: { key, runnerId, elsewhere: true, asker: { threadId: ASKER } }, reads: { key, runnerId } };
 }

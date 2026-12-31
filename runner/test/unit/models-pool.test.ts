@@ -160,6 +160,40 @@ test('pool: a login that fails some other way says so, and is not counted as run
   assert.equal(r2.ok ? 'sent' : r2.reason, 'timeout');
 });
 
+test('pool: a generate can name its own pool and model, never spills into the settings\' pool, and each pool keeps its own last login', async () => {
+  const s = setup({
+    replies: [
+      { ok: true, text: 'a title' },
+      { ok: true, text: 'a draft' },
+      { ok: true, text: 'another title' },
+      { ok: false, timedOut: false, limit: true, message: 'out' },
+    ],
+  });
+  await s.models.generate({ feature: 'titles', prompt: 'x' });
+  const r = await s.models.generate({ feature: 'tb', prompt: 'x', pool: 'work', model: 'sonnet' });
+  assert.deepEqual([r.ok && r.value, r.ok && r.model], ['a draft', 'sonnet on claude-2']);
+  await s.models.generate({ feature: 'titles', prompt: 'x' });
+  assert.deepEqual(s.cli.map((c) => [c.account.id, c.model]), [['claude-1', 'claude-haiku-5-5'], ['claude-2', 'sonnet'], ['claude-1', 'claude-haiku-5-5']]);
+  const dry = await s.models.generate({ feature: 'tb', prompt: 'x', pool: 'work' });
+  assert.equal(!dry.ok && dry.reason, 'no-room');
+  assert.equal(s.cli.length, 4);
+  const none = await s.models.generate({ feature: 'tb', prompt: 'x', pool: 'gone' });
+  assert.deepEqual([!none.ok && none.reason, !none.ok && none.message], ['no-pool', 'No pool called gone has a login that can run small jobs.']);
+});
+
+test('pool: a signed-out login passed over by a later call is said to need signing in, not to be out of room', async () => {
+  const auth: CliResponse = { ok: false, timedOut: false, limit: false, auth: true, message: 'claude: Failed to authenticate: this login reached its time limit' };
+  const s = setup({ replies: [auth, auth, { ok: false, timedOut: false, limit: true, message: 'out' }] });
+  const ask = async (pool: string) => {
+    const r = await s.models.generate({ feature: 'tb', prompt: 'x', pool });
+    return r.ok ? r.value : `${r.reason}: ${r.message}`;
+  };
+  assert.match(await ask('work'), /^provider: claude: Failed to authenticate/);
+  assert.equal(await ask('work'), 'no-room: Every login in Work needs signing in again.');
+  await ask('claude');
+  assert.equal(await ask('claude'), 'no-room: Every login in Claude is out of room or needs signing in again (claude-1).');
+});
+
 test('pool: null, a pool that is gone or one with no small-job login says no-pool, and unavailable() says so', async () => {
   for (const pool of [null, 'nope', 'cursor-only']) {
     const s = setup({

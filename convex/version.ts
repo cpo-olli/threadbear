@@ -1056,4 +1056,15 @@
 //    for room, and sync:storedFiles and sync:setStoredLimit (the owner's
 //    alone) see and set what each may keep, 150 MiB unless set. A runner asks
 //    for those only when `tb runner pictures` is run.
-export const API_VERSION = 201;
+// 202: adding a computer is trusting it. A runner key's agents search the
+//    others' threads while Thread search is on at its computer: its text is
+//    taken (`allowed`) and its last heartbeat said `threadSearch: 'shared'`.
+//    archive:allowSearch is gone, and archive:listRunnerArchives says
+//    `noSearch` in place of `searches`, of one told no by it, which stands until
+//    its key is replaced. Every runner with a live key gets the main Mac's
+//    memory unless switched off: sync:memorySince and
+//    sync:listRunnerMemoryAccess answer `on` for one never chosen, so an older
+//    runner or app is right too. An `off` is kept in memoryOff, through a purge,
+//    a new key and a rollback, and can be set (and is listed) before a runner
+//    first connects.
+export const API_VERSION = 202;

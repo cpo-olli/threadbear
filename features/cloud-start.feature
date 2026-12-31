@@ -253,9 +253,11 @@ Feature: Starting a thread on Cloud
     And the cloud card mentions "If the page says device code sign-in is off, turn it on in ChatGPT's security settings"
     When I press "ChatGPT security settings" on the cloud card
     Then the browser is sent to "https://chatgpt.com/#settings/Security"
-    When I press "New code" on the cloud card
+    When the runner holds the Cloud status read
+    And I press "New code" on the cloud card
     Then the cloud card shows the code "QRST-67890"
     When Cloud's Codex code runs out
+    And the runner lets Cloud's answers through
     Then the cloud card says "Cloud needs Codex signed in as alex@example.com" with "Get a new code, ChatGPT security settings, Run on this Mac"
     And the cloud card mentions "That code ran out before it was approved."
     When I press "Get a new code" on the cloud card

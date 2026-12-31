@@ -32,9 +32,10 @@ export type FlyState =
  * `revoked` false: Fly still has the account login, for the person to remove
  * themselves. `sprites`: the key for its threads' own Sprites, or
  * `spritesProblem`, why there's none: Cloud works without. `settle` is always
- * called, once it's known whether that's stored (sprites-mint.ts).
+ * called, once it's known whether that's stored (sprites-mint.ts), and with none it says what Fly still has all the same.
+ * `left`: what Fly may have made that's never to be stored, for when that can't be known.
  */
-export type FlyApp = { app: string; org: FlyOrg; region: string; key: string; keyExpiresAt: number; revoked: boolean; sprites?: SpritesKey; spritesProblem?: string; settle: Settle };
+export type FlyApp = { app: string; org: FlyOrg; region: string; key: string; keyExpiresAt: number; revoked: boolean; sprites?: SpritesKey; spritesProblem?: string; left?: string; settle: Settle };
 
 type Deps = { fetch?: typeof fetch; clock?: Clock; changed?: () => void };
 type Going = { url: string; server: http.Server; timer: TimerHandle };
@@ -282,7 +283,7 @@ export class FlyConnect {
       try {
         minted = await this.spritesKey(token, org, { prefix, slot: name.slice('threadbear-'.length).slice(0, 8) });
       } catch (e) {
-        spritesProblem = e instanceof Error ? e.message : "The Sprites key couldn't be made.";
+        spritesProblem = e instanceof LeftOnFly ? e.why : e instanceof Error ? e.message : "The Sprites key couldn't be made.";
         if (e instanceof LeftOnFly) left = e.left;
       }
     }
@@ -295,14 +296,15 @@ export class FlyConnect {
     if (minted && !(await spritesKeyWorks(minted.key, this.time(), this.deps.fetch))) {
       left = await minted.settle();
       minted = undefined;
-      spritesProblem = `The Sprites key Fly made stopped working when the sign-in ended, so it wasn't kept.${left ? ` ${left}` : ''}`;
+      spritesProblem = `The Sprites key Fly made stopped working when the sign-in ended, so it wasn't kept.`;
     }
     if (this.login !== token) throw await cancelled();
     this.login = undefined;
     this.set({ step: 'idle' });
+    const stray = minted ? minted.left : left;
     return {
       app: name, org, region: minted ? SPRITES_REGION : openRegion(near), key: limited, keyExpiresAt, revoked,
-      ...(minted ? { sprites: minted.key } : {}), ...(spritesProblem ? { spritesProblem } : {}), settle: async (kept) => minted?.settle(kept),
+      ...(minted ? { sprites: minted.key } : {}), ...(spritesProblem ? { spritesProblem } : {}), ...(stray ? { left: stray } : {}), settle: async (kept) => (minted ? minted.settle(kept) : left),
     };
   }
 

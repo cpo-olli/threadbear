@@ -207,10 +207,10 @@ sending. If `tb status` on a computer says its threads aren't sent, turn it off
 and on again there. On the main Mac
 agents search all
 your computers, asleep or not, and the answer names each one that wasn't
-searched (`tb runner archive` lists them). A thread started by an email or
-another tool doesn't get `search_threads`. Agents on your other computers
-search only their own, until you let that computer's search the rest (`tb
-runner archive <runnerId> search on`).
+searched (`tb runner archive` lists them). On your other computers they do too,
+once you turn Thread search on there: it's the one switch, for sending that
+computer's threads and for searching the rest. A thread started by an email or
+another tool doesn't get `search_threads`.
 
 ### What a row tells you
 
@@ -1643,13 +1643,15 @@ also has its own window, it moves back into the main window. Highlights
 stays separate. Clicking another icon opens that panel straight away.
 Files you dragged into their own split or window stay visible.
 
-The icons below it open and close the thread's own panels. There's a pin
-for Highlights, one icon for each panel its plugins add,
-the Browser while it has pages for the thread, Files, and Setup and hooks at
-the foot when its folder has either (see [Plugins](#plugins)). To open a thread in a panel of its own, beside
-the one you're reading, right-click it in the list and pick Open in New
-Panel. The × at the end of its title bar closes it, and Move to Main
-Panel, on the same right-click menu, brings it back to the main panel.
+The icons below it open and close the thread's own
+panels: Highlights at the top, one for each panel its plugins add, the
+Browser while it has pages for the thread, and Files. At the foot are the ones
+that are there whatever's open, which plugins add too (see [Plugins](#plugins)),
+so they stay put as you go from thread to thread. To open a thread
+in a panel of its own, beside the one you're reading, right-click it in the
+list and pick Open in New Panel. The × at the end of its title bar closes
+it, and Move to Main Panel, on the same right-click menu, brings it back to
+the main panel.
 
 Open in New Tab, under it on the same menu, opens the thread as a tab in
 the main panel's group instead, so threads sit behind one another like a
@@ -2575,13 +2577,13 @@ The Memory section of the Librarian page shows how many notes there are,
 what the Dreamer last did, the rules waiting for you (Approve or Dismiss,
 with what would change), Open folder, and Update memory now.
 
-Your other machines get your memory only if you choose them: switch on Get
-this Mac's memory on a machine's card in Settings > Runners.
-A machine switched on gets your global `CLAUDE.md` and your memory notes.
+Your other machines get your memory by themselves: your global `CLAUDE.md` and
+your memory notes. To keep them from one, switch off Get this Mac's memory on
+its card in Settings > Runners.
 Claude Code's own older memory folders go too only until your main Mac has
 brought them into those notes; after that, the copies on your other machines
-are removed, except files changed there. Nothing goes up to your backend until you switch a
-machine on. From then your main Mac puts them up once a minute, with known
+are removed, except files changed there. Nothing goes up to your backend until you have
+another machine that gets them. From then your main Mac puts them up once a minute, with known
 secrets masked. Switching the last machine off stops that, but your backend
 keeps the copy it already has; switch one on again and your main Mac sends
 what changed meanwhile. When an agent on another machine saves memory or changes a note your
@@ -2730,9 +2732,14 @@ fingerprint) and `ssh-copy-id` it if it wants a password. If ssh fails,
 an older setup or an earlier `npx convex login` left a deploy key or Convex
 login behind. Revoke and remove them, then rotate the main key unless that
 Mac has only just joined, never had the main key and has run no threads yet.
-That key only reaches its own Mac's threads and schedules: it
-can't pair a phone or put a schedule on another Mac, and that Mac's app
-doesn't list the other Macs' threads. Only the first Mac's key can. A new
+Adding a Mac is trusting it: it gets your global rules and memory notes as it
+starts, and with Thread search on there its agents can search and read every
+thread your other computers send. To keep your rules and notes from it, run
+`tb runner memory <runnerId> off` on your first Mac before you start it (`tb
+runner add` prints it with the id). Its key can change only its own Mac's
+threads and schedules: it can't pair a phone or put a schedule on another Mac,
+and that Mac's app doesn't list the other Macs' threads. Only the first Mac's
+key can. A new
 thread from your phone starts on the first Mac in your order that's online.
 If none is, it goes to your first Mac and waits for it, unless you pick
 another Mac for it. Notifications from another
@@ -2855,6 +2862,11 @@ has no room for it there, Settings says so and offers the move again. Its old
 disk is kept for 14 days (about 70 cents), and until then Move back… takes it back
 to where it was, with what it's done since.
 
+Cloud is one of your computers like the rest: it gets your rules and memory notes,
+and with Thread search on there its agents can search your other computers'
+threads. A Cloud you make after deleting one is a new computer, so switch off Get
+this Mac's memory again if you had.
+
 Settings > Runners says how Cloud is, who pays for it, where it is and which
 Codex logins it has. Sign in to Codex there does so before any thread needs
 it, and its models then show in the model picker of threads on Cloud.
@@ -2876,19 +2888,16 @@ icon at the bottom of the left-hand bar.)
 
 Once your main Mac is connected to your backend, each other machine's card
 also has Get this Mac's memory, under Memory in its details (see Memory,
-under The librarian). It's off until you switch it on, so no machine gets
-your rules and memory notes unless you choose it. On, that machine gets
-them. Off, it stops getting them and removes its
+under The librarian). It's on until you switch it off: a machine you add is
+one you trust with your rules and memory notes. Off, it stops getting them and removes its
 copy the next time it checks in: the files, the snapshots its threads were
 reading and the memory vault's history there, keeping any file changed
 there since. A machine on an older Threadbear removes it once it has
-updated. A machine
-you've never chosen gets nothing either, but keeps whatever it already had
-from before there was a switch: press Remove its copy on its card to clear
-that (or run `tb runner memory <runnerId> off` on your main Mac; `tb runner
-memory` lists each machine's switch). The switch is your main Mac's alone: a machine can't turn
-its own on. Giving a machine a new key (`tb runner add`) puts its switch
-back to never chosen.
+updated. `tb runner memory` on your main Mac lists each machine's switch, and
+`tb runner memory <runnerId> off` sets one. The switch is your main Mac's
+alone: a machine can't turn its own back on, and nor does giving it a new key
+or removing it and adding it again. To keep them from a new machine, run that
+command after `tb runner add` and before you start it there.
 
 A thread can move to another of your machines whole: the same thread, with
 its whole conversation, its pictures and Highlights, and the git work in
@@ -4100,6 +4109,13 @@ cards the thread shows (the agent never sees the secret). Then click
 for you to send. Sending or scheduling a message is blocked. If your
 workspace only lets admins add apps, Slack says so, and you'll need an admin.
 
+Google Drive, Docs and Sheets need a Google Cloud client of your own, so they
+have **Set up with an agent** too. One setup and one sign-in cover all three.
+Agents can then find and read every file in your Drive, and make new docs,
+sheets and files, which they can edit. They can't change a file you already
+had, and they can't share, move or bin anything: new files land in My Drive
+for you to put where you want.
+
 Sharing is optional. Google needs a Google Cloud client, and sharing with
 another runner needs a host that runner can reach. See
 [Shared connections](https://github.com/mikecann/threadbear/blob/main/docs/shared-connectors.md) for setup. An existing
@@ -4354,7 +4370,13 @@ app can start a thread for you with `threadbear://new?text=<words>`, plus
 box opens with the words in it, in that project and folder if this Mac has
 them, and nothing is sent until you press Send. The iPhone app takes the same
 link and opens its New thread sheet with the words (Earshot's Ask Claude
-button uses it to start a thread that works out who a voice was). The desktop
+button uses it to start a thread that works out who a voice was). To start
+one from a screenshot, selected words or a web page, tap Share in any iPhone
+app and pick Threadbear (from the version after 1.0.11): add a note if you like and tap Start. It goes to the
+first runner online in your order, without opening the app. With no
+connection, Save it for later keeps it, and Threadbear opens it as a new
+thread, not yet sent, next time you're in the app with a connection. If
+Threadbear isn't in the row of apps, scroll to its end, tap More and add it. The desktop
 app also takes `threadbear://settings`, which opens Settings on General, and
 `threadbear://settings/<section>`, which opens the section it names (`general`,
 `models`, `pools`, `runners`, `devices` or `keyboard`), both from outside the
@@ -4560,10 +4582,10 @@ has the format.
 - The list has the ones you've added, then under **Suggested** the ones suggested by the repos in your projects or that you have a thread in, and any of your own listed in `~/.threadbear/plugins.json`. Pick one to see its screenshots (press a small one to see it big, and the big one to fill the window), what it's for, how you use it and how it works. One with no screenshots has a drawing of it in a thread, with made-up rows. For one that's a clone of a GitHub repo, **See it on GitHub** and **Suggest a change** are at the foot of its page.
 - **Turn on** asks once: it lists everything the plugin will be able to do, with each command in full, and what it can't. Nothing runs before you say yes, and a list too long to fit is read to its end first. It's then on wherever it works, with no projects to pick: a Storybook plugin shows up in the threads of any project with a Storybook, and nowhere else. One a repo keeps in its own `.threadbear` folder works only in that repo, and says so. **Open a thread with it** takes you to one that has it, and **Open its panel** opens one that's in no thread. With more than one suggested, **Turn on all** beside Suggested lists what each can do and turns them on together (not one with Full access, which has a page of its own).
 - **Add a folder** adds one of your own. Each has a switch, its earlier versions with **Go back**, and **Remove** at the foot.
-- One that runs commands by itself, to fill its panel say, waits for you in each project: press **Start** and its name above the message box there, once. That way a project you've just downloaded can't have its code run by opening it. Turning the plugin off forgets where you've pressed it.
+- One that runs commands by itself, to fill its panel say, waits for you in each project: press **Start** and its name above the message box there, once. That way a project you've just downloaded can't have its code run by opening it. Turning the plugin off forgets where you've pressed it. (A panel that's in no thread needs only opening, in most projects: see below.)
 - A check runs a command by itself after a turn that changed the files it's about, and tells the agent if it fails. In a thread without Full access it waits as a button above the message box instead, and a panel that runs a command to fill itself is only filled when you open it.
 - A plugin can add a **section to your thread list**: pull requests waiting on your review, say. It sits below Running until you drag it somewhere else, folds and hides like the others, and has its count beside its name. It shows five rows, then the rest with **Show 3 more** (or however many there are), and isn't there when it has none. A row with an arrow opens a web page in your browser (its tooltip says which site), and one without opens a thread. Its rows aren't threads, so they never count on the Threads icon. It keeps itself up to date while your threads are on screen, as often as it said when you turned it on: right-click its heading for **Refresh** to do it now. A small warning beside the heading means the last try failed. Hover it for why, and how old the rows are. It's there from the moment you turn its plugin on, with no **Start** to press: what it runs, and how often, is in the list you said yes to. Its commands run in an empty folder, never in one of your projects. A plugin a repo keeps in its own `.threadbear` folder can't add one. Sections are only in the desktop app, for plugins on this computer: not on your phone, the website or another computer's threads, and on Windows one that runs a command can't.
-- A plugin can also add a **panel that's in no thread**: the comments on your videos, or whether your servers are up. Its button is on the right in every thread, under a thin line below the thread's own panels, and it's there with no thread open too. There's one of it: open it and it stays just as it is, scrolled where you left it, as you go from thread to thread, until you close it. Its tooltip says which project it's for and what it last found, and **Refresh** at the top of a list looks again now. If it runs that project's commands, nothing runs until you press **Start** in the panel, which shows each command and the project's folder first (a page shows before that, with a line over it offering **Start** for its count). It's the same Start as the one above the message box in that project's threads. While an agent in that project asks before it runs things, the panel is only read when you open it or press **Refresh**, and it says so. One that's in no project has no Start: like a section, what it runs and how often is in the list you said yes to. It can't be pinned, as it's everywhere already, and these too are only in the desktop app, for plugins on this computer.
+- A plugin can also add a **panel that's in no thread**: the comments on your videos, or whether your servers are up. Its button is at the bottom right, in the same place in every thread and with none open. There's one of it: open it and it stays just as it is, scrolled where you left it, as you go from thread to thread, until you close it. Its tooltip says which project it's for and what it last found, and **Refresh** at the top of a list looks again now. If it runs that project's commands, they run once you've opened it, and from then on by themselves. In a project where no agent has worked with Full access, one you've just downloaded say, you press **Start** in the panel first, which shows each command and the project's folder (a page shows before that, with a line over it offering **Start** for its count). It's the same while an agent there asks before it runs things, and it's the same Start as the one above the message box in that project's threads. While an agent in that project asks before it runs things, the panel is only read when you open it or press **Refresh**, and it says so. One that's in no project has no Start: like a section, what it runs and how often is in the list you said yes to. It can't be pinned, as it's everywhere already, and these too are only in the desktop app, for plugins on this computer.
 - A plugin can **use an account of yours** on another site: your issue tracker, say. What it asks for, and which sites it's sent to, is in the list you say yes to. Once it's on, its page has a card to **Sign in**, and so has its panel until you do. For a key, paste it in the box that comes up (**Make one at** the site's name goes to the page to get one). For a sign-in in your browser, the page opens there and the card waits, with **Open it again** and **Cancel**. Threadbear keeps the key or the sign-in on this computer and puts it on what the plugin asks those sites for, and the plugin never sees it. If the site stops taking it, the card comes back and says so. **Sign out** is at the foot of the plugin's page. It makes Threadbear forget it, but the site still has it until you remove it there. Removing the plugin signs you out too.
 - One with no skills or MCP servers updates itself, and only asks when a new version wants to do more. The left bar's button gets a dot, **Review** shows what's new, and until you say yes you keep the version you have. **Stay on** that version and it stops asking until there's another.
 - A plugin with skills or MCP servers is **Full access**: it can do anything you can do on this computer, and it waits for you to trust it again whenever its files change. A suggested one is only added, turned off, and turning it on warns you and lists what it starts.
@@ -4632,9 +4654,9 @@ for its folders, and the ones plugins add to its threads.
 ### Setup and hooks
 
 Two things a repo can bring with it run code on your computer, so they're not
-used until you've read them and said yes. They wait in **Setup and hooks**, at
-the foot of the right-hand rail when a thread's folder has either, and a chip
-above the message box says when one is waiting.
+used until you've read them and said yes. They wait in **Setup and hooks**, in
+the thread's ••• menu when its folder has either (on a project's page, in the
+page's), and a chip above the message box says when one is waiting.
 
 A repo can have a script that sets up each new thread's own copy of its
 code, named in `.threadbear/worktree.json`: the chip says "Setup script to
@@ -4695,14 +4717,29 @@ in them never ask.
 Once trusted, they load in every mode, Ask, Auto and Plan first
 included, as they do in Claude Code.
 
-### Old patches
+### What happened to patches
 
-Before plugins, buttons and panels came from patches: files in a
-`.threadbear/patches` folder. Threadbear doesn't run those any more. If any of
-your folders still has some, they're under **Old patches** at the end of the
-Plugins page's list. **Make them plugins** starts a thread that does that for
-you, and you turn the plugins on when they're ready. **Hide** takes the folder
-off the list and leaves its files where they are.
+Until 29 December 2026, a repo could give its threads buttons, panels and checks
+with code in a `.threadbear/patches` folder. Those were called patches.
+Threadbear doesn't run them any more. Plugins do the same jobs.
+
+Patches had to go because of how much you had to trust them. You said yes to a repo
+once, and from then on its patches could do anything on your computer that you can,
+including ones added later. A plugin lists what it can do before you
+turn it on, and asks again if an update wants to do more. Opening a repo never turns
+one on. A plugin also needn't be tied to a repo, so you can keep one for yourself or
+share it.
+
+If any of your folders still has patches, nothing in them has been changed or deleted.
+They're under **Old patches** at the end of the Plugins page's list:
+
+- **Make them plugins** starts a thread that does that for you, and you turn the
+  plugins on when they're ready. To do it yourself, see
+  [Turning an old patch into a plugin](https://github.com/mikecann/threadbear/blob/main/docs/writing-plugins.md#turning-an-old-patch-into-a-plugin).
+- **Hide** takes the folder off the list and leaves its files where they are.
+
+A patch that set up each new thread's own copy of the code is now
+`.threadbear/worktree.json` (Setup and hooks, above).
 
 ## Changing Threadbear itself
 <!-- slug: changing-threadbear -->
@@ -4917,10 +4954,12 @@ release runs until you say go: then it merges, runs the checks and lands. Let's 
 talks the release through first, what's in it and what it means for your
 own changes, and changes nothing until you say. From a thread, `tb updates`
 says the same, and `tb updates check` looks again now.
-If you’ve turned on the [What’s new tour](#experiments),
-a small invitation appears once your app and runner are running the update.
-View shows the public highlights the update thread confirmed were new to
-your copy. If it couldn’t confirm any, the invitation stays out of the way.
+Once your app and runner are running the update, a small invitation offers
+a tour of what's new. View shows the public highlights the update thread confirmed were new to
+your copy. If it couldn’t confirm any, there's no invitation. If you
+updated before Mike's pictures were out, a short background thread checks which
+ones your copy kept once they are, and the invitation comes then. With threads
+set to ask first, that thread may ask you to approve a step.
 Use the arrow keys to move between highlights and Escape to close the tour.
 You can dismiss the invitation and replay the tour later from Updates.
 
@@ -5108,6 +5147,9 @@ it; one you picked and never sent goes after a day. A message from the phone
 waits up to two weeks for its Mac to take it.
 Your name and your GitHub account's picture go up too, for the top of the
 Inbox on your phone.
+Once you've added another computer, so do your global `CLAUDE.md` and your
+memory notes, with known secrets masked, unless you switch off
+[Get this Mac's memory](#librarian) for it.
 A thread you share can be read by anyone with its link, and only that thread.
 Its pictures are included unless you turn off Include pictures. The pictures are uploaded only while it's shared,
 and only real pictures from its own media folder: your attachments, the

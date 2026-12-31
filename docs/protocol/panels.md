@@ -5,7 +5,7 @@ Part of the runner protocol. [docs/protocol.md](../protocol.md) has the rules fo
 ## Highlights
 
 The Mac app's right-hand rail (like VS Code's secondary side bar) has a
-button per panel, Setup and hooks at its foot, and Highlights at its head: what a
+button per panel, the plugins' panels that are in no thread at its foot, and Highlights at its head: what a
 thread has made, shared and pinned for Mike, so it doesn't scroll away
 with the transcript.
 
@@ -593,7 +593,8 @@ answering as if its wait ran out. Open starts sign-in on the host.
 Changes affect new sessions.
 
 `setup: "agent"` marks a built-in service that only works through an app the
-user makes for themselves (Slack) and has no keys for it yet. Enable refuses
+user makes for themselves (Slack; Google Drive, Docs and Sheets, which share
+one app and sign-in and are added together) and has no keys for it yet. Enable refuses
 it. `connectors.configure` `action: "setup"` with its `id` starts a thread
 that walks the user through making the app, and returns status plus
 `threadId` and `thread` (a thread summary) for the app to open. The thread
@@ -601,8 +602,9 @@ saves the app's keys with `connectors.saveClient` (`id`, `clientIdFile` or
 `clientId`, `secretFile`): the files are `ask_secret` answers that thread
 asked for, the only files it reads (by name in the answers folder), and are
 deleted once saved. A client ID must look like the service's own (Slack's
-digits, a dot, digits), so a secret can't pass as one. It writes
-`secrets/clients/<id>.json`, adds the service and returns `id`, `state` and
+digits, a dot, digits; Google's end in `.apps.googleusercontent.com`), so a
+secret can't pass as one. It writes `secrets/clients/<id>.json`
+(`google-drive.json` for Google's three), adds the service and returns `id`, `state` and
 `opened`. Auto and Full threads may call it, only the thread `setup` last
 started for that service (kept in `choices.json` as `setups`, until its
 save succeeds), and only while nobody has signed in to that service; their user then clicks Connect, as a thread
@@ -610,7 +612,8 @@ never opens the sign-in (that hands the browser a connector admin session).
 The app, or `tb` outside a thread, may also pass `clientSecret`, opens the
 sign-in, and may replace a signed-in service's app, which signs it out.
 Only a catalog entry for the service's own server (Slack's
-`https://mcp.slack.com/mcp`) takes keys. `connectors.serviceStatus` (`id`) returns that
+`https://mcp.slack.com/mcp`, Google's `https://drivemcp.googleapis.com/mcp/v1self`
+and its docs and sheets twins) takes keys. `connectors.serviceStatus` (`id`) returns that
 service's `id`, `state` and `message?`, for any thread. A client that doesn't
 know `setup` shows the row with Add, which then says to set it up first. Local held calls use thread approval cards.
 

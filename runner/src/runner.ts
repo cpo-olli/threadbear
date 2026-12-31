@@ -529,6 +529,8 @@ export type Turn = {
   cancelledMessages?: Set<string>;
   requeuedMessages?: Set<string>;
   foreignOutput?: boolean;
+  // The project its message went to an agent in, while that agent has had Full access since (runner/app-panels.ts, noteWorked).
+  fullIn?: import('./worked-projects.ts').Worked;
   // The most access the CLI has had in this turn (accessOf): a Codex turn
   // keeps the mode it started with when the thread is lowered mid-turn.
   access?: PermissionMode;
@@ -1120,6 +1122,8 @@ export class Runner {
   pluginPanels?: import('./plugin-panels.ts').PluginPanels;
   // Those that are in no thread, likewise (plugin-app-panels.ts).
   appPanels?: import('./plugin-app-panels.ts').PluginAppPanels;
+  // Where an agent with Full access has finished a turn (main.ts sets it).
+  worked?: import('./worked-projects.ts').WorkedProjects;
   // The release this runner runs (none from a source checkout), for
   // threads hibernating until a new one (snoozedUntil "release"). Tests set it.
   release: string | undefined = RELEASE.release;
@@ -4119,6 +4123,7 @@ export class Runner {
     }
     // Kept for the next message when this one is a command, as the news is.
     if (rt.turn) rt.turn.dispatched = true;
+    this.startsWork(st);
     rt.ranWith = { model: rec.model };
     const send = () => {
       // Mike's words reached the agent (Gemini's sixth review): not before.
@@ -5616,6 +5621,7 @@ export class Runner {
     // A raise to Full mid-turn that its agent acted on ends it too
     // (runner/ceiling.ts, raiseEndsCarry).
     if (finished && !finished.local && !finished.housekeeping && (outcome === 'completed' || (finished.clearsCarry && finished.modelOutput) || this.raiseEndsCarry(st, finished, outcome)) && !rec.waitingForNetwork) delete rec.carryCeiling;
+    this.noteWorked(st, finished, outcome);
     // The turn may have added a worktree.json or a convex/ folder.
     this.forgetFolders();
     // Plugins' checks, after a turn the agent finished itself
@@ -6010,6 +6016,7 @@ export class Runner {
         }
         rt.carried = undefined;
         this.startSession(st, account);
+        this.startsWork(st);
         // With vault memory the session hasn't had: on "already in use"
         // what the old session was told was put back just above.
         if (command) rt.session!.send({ ...input, text, images });

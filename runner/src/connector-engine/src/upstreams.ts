@@ -19,6 +19,7 @@ import {
   StreamableHTTPClientTransport,
   UnauthorizedError,
   auth,
+  type AuthProvider,
   type Tool,
   type Transport,
   type jsonSchemaValidator,
@@ -33,7 +34,9 @@ import type {
   UpstreamConfig,
 } from "./config.ts";
 import { agentCanUse } from "./access.ts";
+import { findGoogleAccount } from "./config.ts";
 import { GoogleAccount, NeedsSetupError, OPTIONAL_SERVICE_SCOPES, SERVICE_NAMES, SERVICE_SCOPES, type GoogleEndpoints } from "./google/account.ts";
+import { FILES_SCOPES, findFilesRefusal, limitFilesTools } from "./google/files.ts";
 import { AGENT_META_KEY, AUTH_META_KEY, TOKEN_META_KEY } from "./google/api.ts";
 import type { Layout } from "./layout.ts";
 import { type Logger, errorMessage, silentLogger } from "./log.ts";
@@ -200,9 +203,13 @@ const passThroughValidator = {
 // at a time.
 const GOOGLE_SERVER_HEAP_MB = 64;
 
-function isAuthError(error: unknown): boolean {
+const FILES_SIGN_IN_REFUSED =
+  'Google refused the sign-in. In Google Cloud, check the client has "Use this client for an AI-powered agent" ticked, then connect again.';
+
+// `forbiddenIsFine`: a 403 is about the one file or tool asked for.
+function isAuthError(error: unknown, forbiddenIsFine: boolean): boolean {
   if (error instanceof NeedsSignInError || error instanceof UnauthorizedError) return true;
-  if (error instanceof SdkHttpError && (error.status === 401 || error.status === 403)) return true;
+  if (error instanceof SdkHttpError && (error.status === 401 || (error.status === 403 && !forbiddenIsFine))) return true;
   if (error instanceof SdkError && error.code === SdkErrorCode.ClientHttpAuthentication) return true;
   const name = (error as Error | undefined)?.name ?? "";
   return name === "OAuthError" || name === "InvalidGrantError";
@@ -263,6 +270,8 @@ export class UpstreamConnection {
   // token and all, at the address this connection was made for.
   private starting?: Client;
   private connecting?: Promise<void>;
+  // The connect the account's newest sign-in started.
+  private signingIn?: Promise<void>;
   private backoffMs = MIN_BACKOFF_MS;
   private retryTimer?: NodeJS.Timeout;
   private stopped = false;
@@ -273,7 +282,7 @@ export class UpstreamConnection {
   private sessionLost = false;
   // A hash of the tool list, so a refresh that changes nothing isn't news.
   toolsHash = "";
-  // The shared Google sign-in, for "google" upstreams.
+  // The shared Google sign-in, for "google" upstreams and Google's own servers.
   readonly account?: GoogleAccount;
 
   constructor(config: UpstreamConfig, deps: UpstreamDeps, account?: GoogleAccount) {
@@ -287,7 +296,7 @@ export class UpstreamConnection {
     account?.listen({
       signedIn: () => {
         this.backoffMs = MIN_BACKOFF_MS;
-        void this.connect();
+        this.signingIn = this.reconnect();
       },
       signedOut: (reason) => this.markSignedOut(reason),
     });
@@ -299,7 +308,12 @@ export class UpstreamConnection {
 
   /** Whether the owner signs in to this upstream from the admin page. */
   get signsIn(): boolean {
-    return this.config.type === "google" || (this.config.type === "http" && this.config.auth.type === "oauth");
+    return this.config.type === "google" || (this.config.type === "http" && ["oauth", "google"].includes(this.config.auth.type));
+  }
+
+  /** Google's own Drive, Docs or Sheets server (google/files.ts). */
+  private get isGoogleFiles(): boolean {
+    return this.config.type === "http" && this.config.auth.type === "google";
   }
 
   /** The page where the owner signs in to (or retries) just this upstream. */
@@ -366,6 +380,14 @@ export class UpstreamConnection {
       this.connecting = undefined;
     });
     return this.connecting;
+  }
+
+  /** Connects with the sign-in as it is now: an attempt under way may have begun with the last one, so it doesn't count. */
+  private reconnect(): Promise<void> {
+    if (!this.connecting) return this.connect();
+    const next = ++this.generation;
+    // Unless a sign-out has come in since: that stands.
+    return this.connecting.then(() => (next === this.generation ? this.connect() : undefined));
   }
 
   private async doConnect(): Promise<void> {
@@ -459,7 +481,10 @@ export class UpstreamConnection {
         this.state = "needs_setup";
         this.lastError = error.message;
         this.log.warn(`${this.id}: ${error.message}`);
-      } else if (this.signsIn && isAuthError(error)) {
+      } else if (this.isGoogleFiles && isAuthError(error, true) && this.account!.isSignedIn()) {
+        // A new token was refused too: the sign-in all three share.
+        this.account!.signOut(FILES_SIGN_IN_REFUSED);
+      } else if (this.signsIn && isAuthError(error, this.isGoogleFiles)) {
         this.state = "needs_sign_in";
         this.lastError = (error instanceof NeedsSignInError && error.reason) || "Needs sign-in.";
         this.log.warn(`${this.id}: needs sign-in`);
@@ -529,21 +554,52 @@ export class UpstreamConnection {
     return transport;
   }
 
-  private makeHttpTransport(config: HttpUpstreamConfig): Transport {
+  /** The sign-in for Google's own servers: a fresh token per request, replaced once if refused. */
+  private async getFilesAuth(config: HttpUpstreamConfig): Promise<{ authProvider: AuthProvider; fetch: GuardedFetch }> {
+    const account = this.account!;
+    account.checkClient();
+    // Google lists these tools to anyone, so without this a signed-out
+    // service would look connected.
+    if (!account.isSignedIn()) throw new NeedsSignInError(this.id);
+    // Signs all three out if Google refuses it, or it has other access than asked for.
+    await account.accessToken();
+    const send = this.fetchFor(config);
+    // Which token each answer was for, so calls refused together replace it once.
+    const sent = new WeakMap<Response, string>();
+    return {
+      authProvider: {
+        token: () => account.accessToken(),
+        onUnauthorized: async ({ response }) => {
+          await account.replaceToken(sent.get(response) ?? "");
+        },
+      },
+      fetch: async (input, init) => {
+        const response = await send(input, init);
+        sent.set(response, new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "") ?? "");
+        return response;
+      },
+    };
+  }
+
+  private async makeHttpTransport(config: HttpUpstreamConfig): Promise<Transport> {
     const headers: Record<string, string> = {};
-    let authProvider: FileOAuthProvider | undefined;
+    let authProvider: AuthProvider | undefined;
+    let send = this.fetchFor(config);
     if (config.auth.type === "bearer") {
       const token = readSecretFile(secretPath(this.deps.layout.secrets, `upstream-tokens/${config.id}`))?.trim();
       if (!token) throw new Error(`No token in secrets/upstream-tokens/${config.id}.`);
       headers.Authorization = `Bearer ${token}`;
     } else if (config.auth.type === "oauth") {
-      authProvider = this.oauthProvider();
-      if (!authProvider.hasTokens()) throw new NeedsSignInError(config.id);
+      const provider = this.oauthProvider();
+      if (!provider.hasTokens()) throw new NeedsSignInError(config.id);
+      authProvider = singleFlightAuth(provider);
+    } else if (config.auth.type === "google") {
+      ({ authProvider, fetch: send } = await this.getFilesAuth(config));
     }
     return new StreamableHTTPClientTransport(new URL(config.url), {
-      fetch: this.fetchFor(config),
+      fetch: send,
       reconnectionScheduler: scheduleResponseReconnect,
-      authProvider: authProvider ? singleFlightAuth(authProvider) : undefined,
+      authProvider,
       requestInit: { headers },
     });
   }
@@ -581,7 +637,8 @@ export class UpstreamConnection {
     });
   }
 
-  private applyTools(tools: Tool[]): void {
+  private applyTools(listed: Tool[]): void {
+    const tools = this.isGoogleFiles ? limitFilesTools(listed) : listed;
     const byOriginal = new Map(tools.map((tool) => [tool.name, tool]));
     const views = emptyViews();
     for (const separator of SEPARATORS) {
@@ -595,7 +652,9 @@ export class UpstreamConnection {
           ...(tool.title ? { title: tool.title } : {}),
           ...(description ? { description } : {}),
           inputSchema: tool.inputSchema as Record<string, unknown>,
-          ...(tool.outputSchema ? { outputSchema: tool.outputSchema as Record<string, unknown> } : {}),
+          // Google repeats 17 KB of it for each Drive tool, and results pass
+          // through unchecked anyway.
+          ...(tool.outputSchema && !this.isGoogleFiles ? { outputSchema: tool.outputSchema as Record<string, unknown> } : {}),
           ...(tool.annotations ? { annotations: tool.annotations as Record<string, unknown> } : {}),
         });
       }
@@ -684,9 +743,15 @@ export class UpstreamConnection {
     args: Record<string, unknown>,
     options: { signal?: AbortSignal; agentId?: string },
   ): Promise<ToolResult> {
+    if (this.isGoogleFiles) {
+      const refused = findFilesRefusal(original, args);
+      if (refused) throw new Error(refused);
+    }
+    let generation = this.generation;
     const request = async (forceRefresh = false) => {
       // The built-in Google server gets a fresh access token with each call.
-      const meta = this.account
+      // Google's own servers get it as a header (getFilesAuth), never in the call.
+      const meta = this.account && !this.isGoogleFiles
         ? { [TOKEN_META_KEY]: await this.account.accessToken(forceRefresh), [AGENT_META_KEY]: options.agentId }
         : undefined;
       // Signed out or reconnected while the token was on its way: nothing
@@ -706,16 +771,33 @@ export class UpstreamConnection {
       const result = await request();
       // Google refused the token (revoked early, say): refresh and try once more.
       const meta = (result as { _meta?: Record<string, unknown> })._meta;
-      if (this.account && meta?.[AUTH_META_KEY] === "unauthorized") return await request(true);
+      if (this.account && !this.isGoogleFiles && meta?.[AUTH_META_KEY] === "unauthorized") return await request(true);
       return result;
-    } catch (error) {
+    } catch (first) {
+      let error: unknown = first;
       if (isSafeToRetry(error)) {
         this.log.warn(`${this.id}: session lost, reconnecting and retrying once`);
         await this.connect();
-        if (this.state === "ready" && this.client) return await request();
+        if (this.state === "ready" && this.client) {
+          generation = this.generation;
+          try {
+            return await request();
+          } catch (again) {
+            error = again;
+          }
+        }
+      }
+      if (this.isGoogleFiles && isAuthError(error, true)) {
+        // A new token was refused too, so it's the sign-in, which Drive,
+        // Docs and Sheets share. A call from before a newer sign-in says
+        // nothing about that one.
+        if (generation === this.generation) {
+          this.account!.signOut(FILES_SIGN_IN_REFUSED);
+        }
+        throw error instanceof NeedsSignInError ? error : new NeedsSignInError(this.id);
       }
       // Without a sign-in to offer, a 401 or 403 is an upstream error like any other.
-      if (this.signsIn && isAuthError(error)) {
+      if (this.signsIn && !this.isGoogleFiles && isAuthError(error, false)) {
         this.state = "needs_sign_in";
         this.lastError = (error instanceof NeedsSignInError && error.reason) || "Needs sign-in.";
         this.clearTools();
@@ -810,7 +892,7 @@ export class UpstreamConnection {
     if (this.account) {
       // Connects every upstream on the account, this one included.
       await this.account.finishSignIn(code);
-      await this.connect();
+      await this.signingIn;
       return;
     }
     const config = this.config as HttpUpstreamConfig;
@@ -856,21 +938,23 @@ export class UpstreamManager {
     const accounts = new Map<string, GoogleAccount>();
     for (const config of upstreams) {
       let account: GoogleAccount | undefined;
-      if (config.type === "google") {
-        account = accounts.get(config.account);
+      const accountId = findGoogleAccount(config);
+      if (accountId) {
+        account = accounts.get(accountId);
         if (!account) {
           account = new GoogleAccount({
-            id: config.account,
+            id: accountId,
             layout: deps.layout,
             publicUrl: deps.publicUrl,
             fetch: deps.fetch,
             endpoints: deps.googleEndpoints,
             log: this.log,
+            exactScopes: config.type === "http" ? FILES_SCOPES : undefined,
           });
-          accounts.set(config.account, account);
+          accounts.set(accountId, account);
         }
         // Turned-off upstreams don't widen the sign-in.
-        if (config.enabled) {
+        if (config.type === "google" && config.enabled) {
           account.addScopes(SERVICE_SCOPES[config.service]);
           const optional = OPTIONAL_SERVICE_SCOPES[config.service];
           if (optional) account.addScopes(optional);

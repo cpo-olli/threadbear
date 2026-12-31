@@ -673,6 +673,27 @@ test('the other computers are asked of only from API 181, or 182 on a runner key
   }
 });
 
+test("a computer Convex doesn't let search yet is told what to do about it, and never to ask for leave", async () => {
+  const key = `tbr_${'a'.repeat(64)}`;
+  for (const [api, byUser, said] of [
+    [202, true, /^Convex hasn't heard yet that Thread search is on here\. Try again in half a minute; if it's still so then, tb runner archive on the main computer says why$/],
+    [202, false, /^the user has to turn Thread search off and on here first/],
+    [201, true, /^the backend is to be updated first$/],
+  ] as const) {
+    const { sync } = setup({ apiVersion: api });
+    sync.start();
+    await sync.flushNow();
+    const deps = (sync as unknown as { deps: { key?: string; threadSearch?: unknown } }).deps;
+    const owners = sync.archiveElsewhere();
+    assert.ok(typeof owners !== 'string' && owners.keyed === undefined, "the main Mac's own is never refused");
+    Object.assign(deps, { key, threadSearch: { here: () => 'shared', byUser: () => byUser } });
+    const b = sync.archiveElsewhere();
+    assert.ok(typeof b !== 'string');
+    assert.match(b.keyed!, said);
+    await sync.stop();
+  }
+});
+
 test("a call an agent waits on is let go of after 12 s, a search by hand after 40", async (t) => {
   const limits: number[] = [];
   const timeout = AbortSignal.timeout.bind(AbortSignal);

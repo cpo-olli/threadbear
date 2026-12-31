@@ -191,13 +191,11 @@ export const ACCESS: Record<string, Access> = {
   indexReport: 'own',
   movedIn: 'own',
   // The archive's search (API 178): every runner's text, so a runner key's
-  // only once the owner lets its agents search (API 182, allowSearch;
-  // archiveSearch.ts searchGate).
+  // only while Thread search is on at its computer (archiveSearch.ts maySearch).
   search: 'own',
   // A thread's text there, and which other computers have any (API 181): the same.
   readText: 'own',
   others: 'own',
-  allowSearch: 'owner',
   // The archive's limits (API 152): the owner's alone to see and set.
   textLimits: 'owner',
   setLimits: 'owner',
@@ -242,17 +240,16 @@ export const ACCESS: Record<string, Access> = {
   savePools: 'owner',
   adoptPools: 'owner',
   // Shared memory (API 84, memorySync.ts): only the main key writes the
-  // files, as they brief every agent everywhere, and only the runners it
-  // has switched on read them (API 144): a runner key asks for its own
-  // runner alone, and gets nothing until then. A runner key's own saves
-  // are offers, read by the main key alone.
+  // files, as they brief every agent everywhere, and every runner reads
+  // them but one the user has switched off (API 202): a runner key asks for
+  // its own runner alone. A runner key's own saves are offers, read by the main key alone.
   putMemory: 'owner',
   memorySince: 'own',
   offerMemory: 'own',
   memoryOffers: 'owner',
   takeMemoryOffers: 'owner',
-  // Which runners get the main Mac's memory: a runner key that could set it
-  // could give itself all of it.
+  // Which runners don't get the main Mac's memory: a runner key that could set it
+  // could end the user's no.
   setRunnerMemoryAccess: 'owner',
   // What each runner key may keep in file storage (API 201): one that could set it has no limit.
   storedFiles: 'owner',

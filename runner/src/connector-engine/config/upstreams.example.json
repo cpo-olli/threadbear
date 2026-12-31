@@ -60,5 +60,32 @@
     "auth": { "type": "oauth", "client": "static" },
     "scopes": ["chat:write", "channels:read", "channels:history", "users:read", "search:read.public"],
     "enabled": false
+  },
+  {
+    "id": "gdrive",
+    "title": "Google Drive",
+    "prefix": "gdrive",
+    "type": "http",
+    "url": "https://drivemcp.googleapis.com/mcp/v1self",
+    "auth": { "type": "google", "account": "google-drive" },
+    "enabled": false
+  },
+  {
+    "id": "gdocs",
+    "title": "Google Docs",
+    "prefix": "gdocs",
+    "type": "http",
+    "url": "https://docsmcp.googleapis.com/mcp/v1self",
+    "auth": { "type": "google", "account": "google-drive" },
+    "enabled": false
+  },
+  {
+    "id": "gsheets",
+    "title": "Google Sheets",
+    "prefix": "gsheets",
+    "type": "http",
+    "url": "https://sheetsmcp.googleapis.com/mcp/v1self",
+    "auth": { "type": "google", "account": "google-drive" },
+    "enabled": false
   }
 ]

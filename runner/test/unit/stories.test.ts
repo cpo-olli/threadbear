@@ -324,6 +324,7 @@ test('filterStories, parseThemes, resolveIosBundleId, pickIosHost, and decodeReq
     path.join(pbxDir, 'project.pbxproj'),
     [
       'PRODUCT_BUNDLE_IDENTIFIER = com.fork.threadbear.NotificationService;',
+      'PRODUCT_BUNDLE_IDENTIFIER = com.fork.threadbear.ShareExtension;',
       'PRODUCT_BUNDLE_IDENTIFIER = com.fork.threadbear.Tests;',
       'PRODUCT_BUNDLE_IDENTIFIER = com.fork.threadbear;',
     ].join('\n'),

@@ -30,13 +30,16 @@ export type SpritesKey = SpritesAccess & { org: string; root: string };
  * remove it, or nothing.
  */
 export type Settle = (kept?: () => Promise<boolean>) => Promise<string | undefined>;
-export type MintedSpritesKey = { key: SpritesKey; settle: Settle };
+/** `left`: what Fly may have made on the way that this isn't, known whether or not it's stored. `settle` says it too. */
+export type MintedSpritesKey = { key: SpritesKey; left?: string; settle: Settle };
 
-/** `left`: what Fly still has because of it, for someone who has stopped asking about the rest. */
+/** `why`: what went wrong alone. `left`: what Fly still has because of it, for someone who has stopped asking about the rest. */
 export class LeftOnFly extends Error {
   left?: string;
-  constructor(message: string, left?: string) {
-    super(left ? `${message} ${left}` : message);
+  why: string;
+  constructor(why: string, left?: string) {
+    super(left ? `${why} ${left}` : why);
+    this.why = why;
     if (left) this.left = left;
   }
 }
@@ -86,7 +89,6 @@ const answered = ({ status, json }: Answer) => {
   const why = reasons(json);
   return new Error(status < 300 ? `Fly's Sprites gave an answer that isn't understood: ${shape(json)}.` : `Fly's Sprites answered ${status}${why.length ? ` (${why.join(', ')})` : ''}. Try again in a minute.`);
 };
-const turnedOff = (org: SpritesOrg) => new Error(`Sprites isn't turned on for ${org.name} on Fly.`);
 const sprites2 = (org: SpritesOrg) => new Error(`Sprites 2 isn't turned on for ${org.name} on Fly. Someone who runs that organization can turn it on in its Settings on fly.io.`);
 
 /**
@@ -99,41 +101,50 @@ export async function mintSpritesKey(o: { logins: string[]; org: SpritesOrg; pre
   const ask = asking(o.fetch ?? fetch);
   const at = `/organizations/${encodeURIComponent(o.org.slug)}`;
   const remove = (names: string[]) => `remove ${listed(names)} in ${o.org.name}'s Sprites tokens on fly.io.`;
-  let login: string | undefined;
-  let seen: Answer | undefined;
+  const mayHave = (names: string[]) => (names.length ? `Fly may still have made ${names.length > 1 ? "keys for it: if they're" : "a key for it: if it's"} there, ${remove(names)}` : undefined);
   const more = [...o.logins];
-  const no = (a: Answer) => a.status === 401 || a.status === 403;
-  while (more.length) {
-    login = more.shift()!;
-    seen = await ask(`FlyV1 ${login}`, 'GET', at);
-    if (!no(seen)) break;
-  }
-  if (!login || !seen) throw new Error("Fly's sign-in can't be used for Sprites.");
-  if (seen.status !== 200) throw answered(seen);
-  const enabled = (seen.json.organization as { sprites_enabled?: unknown } | undefined)?.sprites_enabled;
-  if (enabled !== true) throw turnedOff(o.org);
+  let login = more.shift();
+  if (!login) throw new Error("Fly's sign-in can't be used for Sprites.");
+  const no = (a: Answer) => [401, 403, 404].includes(a.status);
 
+  // Asked for straight away, as flyctl does. Fly's answer about the
+  // organization has a sprites_enabled, but for one with Sprites 2 on it
+  // didn't say true to a sign-in (30 Dec 2026), so it isn't gone by.
+  //
   // One whose answer was lost may be there all the same, and only another can
   // list it, so that's made.
   const lost: string[] = [];
+  // All it answered, as the last is often not the one that says why.
+  const told: string[] = [];
   let parent: string | undefined;
   let name = '';
   while (!parent) {
     name = rootName(o.prefix, o.slot);
     const made = await ask(`FlyV1 ${login}`, 'POST', `${at}/tokens`, { description: name }).catch(() => undefined);
+    if (made && made.status < 300 && typeof made.json.token === 'string' && made.json.token) {
+      parent = made.json.token;
+      break;
+    }
+    told.push(!made ? 'nothing' : made.status < 300 ? `something that isn't understood (${shape(made.json)})` : [made.status, ...reasons(made.json).map((r) => `(${r})`)].join(' '));
     // One can be let look at an organization and not make keys for it.
     if (made && no(made) && more.length) {
       login = more.shift()!;
       continue;
     }
-    if (made && made.status >= 400 && made.status < 500) throw new LeftOnFly(answered(made).message, lost.length ? `Fly may still have made a key for it: if it's there, ${remove(lost)}` : undefined);
-    if (typeof made?.json.token === 'string' && made.json.token) parent = made.json.token;
-    else if (lost.push(name) === 2) throw new LeftOnFly("Fly's Sprites didn't answer. Try again in a minute.", `Fly may still have made keys for it: if they're there, ${remove(lost)}`);
+    const refused = made !== undefined && made.status >= 400 && made.status < 500;
+    if (!refused) lost.push(name);
+    // Told it's made, and not what it is: another would go the same way.
+    if (!refused && lost.length < 2 && !(made && made.status < 300)) continue;
+    throw new LeftOnFly(
+      `Fly didn't make a Sprites key for ${o.org.name} that can be used: it ${told.some((x) => x !== 'nothing') ? `answered ${told.join(', then ')}` : "didn't answer"}. ${refused && no(made) ? 'If Sprites is off for it in its Settings on fly.io, turn it on and try again.' : 'Try again in a minute.'}`,
+      mayHave(lost));
   }
   const root = `Bearer ${parent}`;
   let rootId: string | undefined;
   // `asked`: Fly may have made one, whatever it answered.
   const child: { asked: boolean; token?: string; id?: string } = { asked: false };
+
+  const pause = () => new Promise((resolve) => setTimeout(resolve, o.pauseMs ?? 1000));
 
   // Its own id first, then the root's, which takes every key made from it with
   // it. The sign-in's way of ending a root leaves those working, so that's
@@ -143,7 +154,7 @@ export async function mintSpritesKey(o: { logins: string[]; org: SpritesOrg; pre
     let whole = false;
     for (let n = 0; n < 3; n++) {
       // Another of Fly's servers can take one for a moment after it's ended.
-      if (n) await new Promise((resolve) => setTimeout(resolve, o.pauseMs ?? 1000));
+      if (n) await pause();
       if (child.id) await ask(root, 'DELETE', `/tokens/${encodeURIComponent(child.id)}`).catch(() => {});
       rootId ??= (await selfOf(ask, root).catch(() => undefined))?.id;
       const ended = rootId
@@ -155,15 +166,20 @@ export async function mintSpritesKey(o: { logins: string[]; org: SpritesOrg; pre
     return false;
   };
 
-  // The ones whose answers were lost, by the names only they have. Said until Fly's list is without them.
-  const endLost = async (): Promise<string[]> => {
-    if (!lost.length) return [];
-    const now = await rootsOf(ask, root).catch(() => undefined);
-    return now ? endRoots(ask, root, now.filter((r) => lost.includes(r.name))) : lost;
+  // The ones whose answers were lost, by the names only they have: ended, or
+  // still in `lost` if that isn't known. Fly's list can be behind what it has made.
+  const endLost = async () => {
+    for (let n = 0; n < 3 && lost.length; n++) {
+      if (n) await pause();
+      const there = ((await rootsOf(ask, root).catch(() => undefined)) ?? []).filter((r) => lost.includes(r.name));
+      const left = there.length ? await endRoots(ask, root, there) : [];
+      for (const r of there) if (!left.includes(r.name)) lost.splice(lost.indexOf(r.name), 1);
+    }
   };
   // They're listed with this one's root, so it goes last.
   const unended = async () => {
-    const left = [...await endLost(), ...((await endThese()) ? [] : [name])];
+    await endLost();
+    const left = [...lost, ...((await endThese()) ? [] : [name])];
     return left.length ? `Fly may still have what was made: ${remove(left)}` : undefined;
   };
 
@@ -175,7 +191,7 @@ export async function mintSpritesKey(o: { logins: string[]; org: SpritesOrg; pre
     // Every other root of this Cloud's that Fly has now: the one in use, and any
     // an approval left when it was cut short. One made after this is a later approval's.
     const roots = await rootsOf(ask, root);
-    const before = roots.filter((r) => r.id !== rootId && isRootOf(o.slot, r.name));
+    const before = roots.filter((r) => r.id !== rootId && isRootOf(o.slot, r.name) && !lost.includes(r.name));
 
     child.asked = true;
     const made = await ask(root, 'POST', '/tokens', {
@@ -200,12 +216,15 @@ export async function mintSpritesKey(o: { logins: string[]; org: SpritesOrg; pre
     if (ends !== undefined) throw new Error(`The Sprites key Fly made says it ends ${when(expiresAt)}, but the key it was made from ends ${when(ends)} and takes it along, so it wasn't kept.`);
     await heldToItsNames(ask, root, child.token);
     const key = { token: child.token, prefix: o.prefix, expiresAt, org: o.org.slug, root: rootId };
-    return { key, settle: async (kept) => {
+    // Now, as there may be no word later on whether this one was stored.
+    await endLost();
+    const stray = mayHave(lost);
+    return { key, ...(stray ? { left: stray } : {}), settle: async (kept) => {
       if (!kept) return unended();
       const mine = await kept().catch(() => undefined);
-      const left = [...await endLost(), ...(mine ? await endRoots(ask, root, before.filter((r) => !lost.includes(r.name))) : [])];
-      const later = mine === undefined && before.some((r) => !lost.includes(r.name)) && "Cloud's older Sprites keys couldn't be ended just now. They are the next time you allow it.";
-      return [left.length && `Fly didn't end an older Sprites key: ${remove(left)}`, later].filter(Boolean).join(' ') || undefined;
+      const left = mine ? await endRoots(ask, root, before) : [];
+      const later = mine === undefined && before.length > 0 && "Cloud's older Sprites keys couldn't be ended just now. They are the next time you allow it.";
+      return [stray, left.length && `Fly didn't end an older Sprites key: ${remove(left)}`, later].filter(Boolean).join(' ') || undefined;
     } };
   } catch (e) {
     throw new LeftOnFly(e instanceof Error ? e.message : "The Sprites key couldn't be made.", await unended());

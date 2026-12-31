@@ -1,6 +1,6 @@
 // Another computer's agents over the archive (API 182; docs/archive-search-plan.md,
-// stage 4, piece 5): what its own key may search and read, only while the user's
-// switch says so, and out of a budget of its own. What may be shown of a
+// stage 4, piece 5): what its own key may search and read, only while Thread
+// search is on there and sends its threads, and out of a budget of its own. What may be shown of a
 // thread is archive-read-backend.test.ts's table, for both kinds of key.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +15,10 @@ const others = (s: S, by: Ask) => call(s.b.ctx, archive.others, { key: by.key, r
 // What each of the three says to one that asks.
 const all = async (s: S, by: Ask, asker = ASKER) => [await kind(s.search('apple', { ...by, elsewhere: true, asker: { threadId: asker } })), await kind(s.read(T, 0, { ...by, asker: { threadId: asker } })), await others(s, by).then((r) => (r.notLet ? (assert.deepEqual(r, { computers: [], notLet: true }), 'searchOff') : 'ok'), (e: { data?: { kind?: string } }) => e.data?.kind)];
 const each = (k: string) => [k, k, k];
+const SAY = "Convex hasn't heard yet that it's on";
 const addKey = async (s: S) => (await call(s.b.ctx, sync.addRunnerKey, { key: OWNER, runnerId: BRUCE, name: 'bruce', ownerRunnerId: LAPTOP, replace: true })).key as string;
 const row = (s: S) => s.b.rows('archiveUsage').find((u) => u.runnerId === BRUCE);
-const listed = async (s: S, id = BRUCE) => ((await call(s.b.ctx, archive.listRunnerArchives, { key: OWNER })) as { runnerId: string; shares: boolean; searches: boolean; used: { searches: number; texts: number; bytes: number; full?: string } }[]).find((r) => r.runnerId === id)!;
+const listed = async (s: S, id = BRUCE) => ((await call(s.b.ctx, archive.listRunnerArchives, { key: OWNER })) as { runnerId: string; shares: boolean; noSearch?: true; used: { searches: number; texts: number; bytes: number; full?: string } }[]).find((r) => r.runnerId === id)!;
 // The rest of a purge, a call at a time.
 const purge = async (s: S) => {
   for (let i = 0; i < 20; i++) if ((await call(s.b.ctx, sync.purgeRunner, { key: OWNER, runnerId: BRUCE })).done) return;
@@ -30,32 +31,70 @@ const audited = async (s: S) => {
   assert.equal(await call(s.b.ctx, sync.auditRemove, { key: OWNER, rows: [{ kind: r.kind, id: r.id, version: r.version }] }), 1);
 };
 
-test('no key but one the user has let search gets anything of the others, and nothing is read or counted for it', async (t) => {
+// What that computer's heartbeat says, by any version of its runner.
+const beat = (s: S, key: string, threadSearch?: 'off' | 'here' | 'shared', sendsThreads?: true) => call(s.b.ctx, sync.heartbeat, { key, runner: { runnerId: BRUCE, name: 'Bruce', version: '1', startedAt: new Date(0).toISOString(), draining: false, threadCount: 0, ...(threadSearch ? { threadSearch } : {}), ...(sendsThreads ? { sendsThreads } : {}) } });
+
+test('only a computer with Thread search on, sending its own threads, gets anything of the others, and nothing is read or counted for one without', async (t) => {
   const s = await setup(t);
   await simple(s);
   const its = await bruce(s, false);
   const me = { key: its.key, runnerId: its.runnerId };
   const nothing = () => assert.deepEqual([s.b.rows('archiveSearchUse'), s.fetched], [[], []]);
   assert.deepEqual(await all(s, me), each('searchOff'), 'never said');
-  await its.allow(false);
-  assert.deepEqual(await all(s, me), each('searchOff'), 'said no');
-  // That it shares its own threads is no leave to search.
-  await letSend(s.b, BRUCE, true);
-  assert.deepEqual(await all(s, me), each('searchOff'), 'shares');
+  // Its word that it's on, with nobody's that its user turned it on: a thread or a recipe did, or an older runner's.
+  for (const there of ['here', 'shared', 'off', undefined] as const) {
+    await beat(s, its.key, there);
+    assert.deepEqual(await all(s, me), each('searchOff'), `not let send, ${there}`);
+  }
+  // Sending is searching: turned on, then off, or on by a thread alone, or by a runner that no longer says.
   await its.allow(true);
   assert.deepEqual(await all(s, { ...me, runnerId: MINI }), each('forbidden'), "as a runner that isn't its own");
   assert.deepEqual(await all(s, { ...me, runnerId: LAPTOP }), each('forbidden'), 'as the main one');
-  assert.deepEqual(await all(s, { key: MINI_KEY, runnerId: MINI }), each('searchOff'), 'another computer, not let');
+  assert.deepEqual(await all(s, { key: MINI_KEY, runnerId: MINI }), each('searchOff'), 'another computer, not on');
   assert.equal(await kind(s.search('apple', me)), 'forbidden', "not for an agent: that's the main computer's");
   assert.equal(await kind(s.search('apple', { ...me, elsewhere: true })), 'badArgs', 'no thread named');
   // Another computer's thread, for one of its own.
   await thread(s, U, STUDIO, 8, [[events(8, 1)]]);
   assert.deepEqual((await all(s, me, U)).slice(0, 2), ['forbidden', 'forbidden']);
   nothing();
+  for (const there of ['off', 'here', undefined] as const) {
+    await beat(s, its.key, there);
+    assert.deepEqual(await all(s, me), each('searchOff'), `sent before, now ${there}`);
+    assert.equal(row(s)!.allowed, true, 'what it may send is as it was');
+  }
+  nothing();
+  await its.allow(true);
   assert.deepEqual(await all(s, me), each('ok'));
 });
 
-test('a key gone takes the switch with it, and the next one for that computer starts off', async (t) => {
+test('one the main computer let send before API 195, on an older runner, searches too: it sends, and sending is searching', async (t) => {
+  const s = await setup(t);
+  await simple(s);
+  const its = await bruce(s, false);
+  await letSend(s.b, BRUCE, true);
+  await beat(s, its.key, 'shared');
+  assert.deepEqual(await all(s, its.reads), each('ok'));
+});
+
+test("a computer told no to searching before API 202 stays so, whatever it says, till it has a new key, and the main one's list says so", async (t) => {
+  for (const was of [true, false]) {
+    const s = await setup(t);
+    await simple(s);
+    const its = await bruce(s);
+    await s.b.ctx.db.patch(row(s)!._id, { searches: was });
+    await its.allow(false);
+    await its.allow(true);
+    assert.deepEqual(await all(s, its.reads), each(was ? 'ok' : 'searchOff'));
+    assert.deepEqual([(await listed(s)).noSearch, 'searches' in (await listed(s))], [was ? undefined : true, false]);
+    const key = await addKey(s);
+    await its.allow(true, key);
+    assert.deepEqual(await all(s, { key, runnerId: BRUCE }), each('ok'));
+    assert.equal((await listed(s)).noSearch, undefined);
+    t.mock.restoreAll();
+  }
+});
+
+test('a key gone ends it, and the next one for that computer searches once its own heartbeat says Thread search is on', async (t) => {
   for (const [how, does] of [
     ['revoked', (s: S) => call(s.b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: BRUCE })],
     ['taken out by the audit', audited],
@@ -69,46 +108,24 @@ test('a key gone takes the switch with it, and the next one for that computer st
     await does(s);
     if (how !== 'replaced') {
       assert.deepEqual(await all(s, its.reads), each('auth'), how);
-      assert.equal(row(s)?.searches, undefined, how);
-      await assert.rejects(its.allow(true), /key is revoked/, 'nor left waiting for the next key');
+      assert.equal(row(s)?.allowed, undefined, how);
     }
     const key = await addKey(s);
     assert.deepEqual([await all(s, { key, runnerId: BRUCE }), await all(s, its.reads)], [each('searchOff'), each('auth')], how);
-    await its.allow(true);
+    await its.allow(true, key);
     assert.deepEqual(await all(s, { key, runnerId: BRUCE }), each('ok'));
     t.mock.restoreAll();
   }
 });
 
-test("the switch is the main computer's to set, for a computer with a key of its own, and stands apart from sharing", async (t) => {
-  const s = await setup(t);
-  await simple(s);
-  const its = await bruce(s, false);
-  const allow = (key: string, runnerId: string, allowed = true) => kind(call(s.b.ctx, archive.allowSearch, { key, runnerId, allowed }));
-  assert.equal(await allow(its.key, BRUCE), 'forbidden', 'never for itself');
-  await s.b.ctx.db.insert('runners', { runnerId: 'box', name: 'box', box: { serviceId: 'x' } });
-  for (const id of [LAPTOP, 'nobody', 'box']) assert.deepEqual([await allow(OWNER, id), await allow(OWNER, id, false)], ['badArgs', 'badArgs'], id);
-  assert.equal(await allow(OWNER, BRUCE, false), 'ok');
-  assert.equal(row(s), undefined, 'off is what it is already');
-  await its.allow(true);
-  const is = async () => ((r) => [r.shares, r.searches])(await listed(s));
-  assert.deepEqual(await is(), [false, true], "it shares nothing, and searches");
-  const share = (allowed: boolean) => letSend(s.b, BRUCE, allowed);
-  await share(true);
-  assert.deepEqual(await is(), [true, true]);
-  await share(false);
-  assert.deepEqual(await is(), [false, true]);
-  while (!(await call(s.b.ctx, archive.clearRunnerArchive, { key: OWNER, runnerId: BRUCE })).done);
-  assert.deepEqual(await is(), [false, true], 'what it sent, cleared');
-  await share(true);
-  await its.allow(false);
-  assert.deepEqual(await is(), [true, false]);
+test('the main computer has no switch for it any more: an older one that asks to set it is told there is none', () => {
+  assert.equal('allowSearch' in archive, false);
 });
 
 for (const [what, does, refused] of [
-  ['the switch turned off', (s: S) => call(s.b.ctx, archive.allowSearch, { key: OWNER, runnerId: BRUCE, allowed: false }), 'searchOff'],
+  ['Thread search turned off there', (s: S) => beat(s, 'tbr_bruce', 'off'), 'searchOff'],
   ['its key revoked', (s: S) => call(s.b.ctx, sync.revokeRunnerKey, { key: OWNER, runnerId: BRUCE }), 'auth'],
-  ['its key replaced, and the new one let', async (s: S) => { await addKey(s); await call(s.b.ctx, archive.allowSearch, { key: OWNER, runnerId: BRUCE, allowed: true }); }, 'auth'],
+  ['its key replaced, and on with the new one', async (s: S) => { await beat(s, await addKey(s), 'shared', true); }, 'auth'],
   ['its thread found to be started from outside', (s: S) => s.b.ctx.db.insert('threads', { threadId: ASKER, runnerId: BRUCE, title: 'x', startedBy: { kind: 'tool', label: 'x' } }), 'outside'],
 ] as const) {
   test(`while its text is being read, ${what}: neither a search nor a read gives anything`, async (t) => {
@@ -142,9 +159,8 @@ test('it finds what each of the others shares, the main computer too, and nothin
   const found = async () => where(await s.search('apple', its.as));
   assert.deepEqual(await found(), ['10', '11', '12', '20', '21']);
   await letSend(s.b, MINI, false);
-  assert.deepEqual([await found(), await s.read(U, 0, its.reads)], [['10', '11', '12'], null], "one that doesn't share, whatever it may search itself");
+  assert.deepEqual([await found(), await s.read(U, 0, its.reads)], [['10', '11', '12'], null], "one that doesn't share");
   // A thread come over from the main computer is its own now: it has that itself.
-  await letSend(s.b, BRUCE, true);
   await s.b.ctx.db.patch(s.b.rows('threads').find((x) => x.threadId === T)!._id, { runnerId: BRUCE });
   assert.deepEqual([await found(), await s.read(T, 0, its.reads)], [[], null]);
   // Asked for by name, itself is still left out.
@@ -166,7 +182,8 @@ test("one computer searching in a loop stops at its own budget; the main compute
   const s = await setup(t);
   await simple(s);
   const its = await bruce(s);
-  await call(s.b.ctx, archive.allowSearch, { key: OWNER, runnerId: MINI, allowed: true });
+  await letSend(s.b, MINI, true);
+  await s.b.ctx.db.patch(s.b.rows('runners').find((r) => r.runnerId === MINI)!._id, { threadSearch: 'shared' });
   await s.read(T, 0, its.reads);
   let n = 0;
   while ((await kind(s.search('apple', its.as))) === 'ok') assert.ok(++n < 1000, 'it stops');
@@ -190,7 +207,7 @@ test("one computer searching in a loop stops at its own budget; the main compute
   assert.deepEqual((await listed(s)).used, { searches: 0, texts: 0, bytes: 0 });
 });
 
-test("the runner's side of it: told why while the switch is off, no word of a search sent; on, it searches at once; off again, nothing", async (t) => {
+test("the runner's side of it: told why while Convex takes none, no word of a search sent; on, it searches at once; off again, nothing", async (t) => {
   const s = await setup(t);
   await simple(s);
   await report(s, LAPTOP, fine());
@@ -201,7 +218,7 @@ test("the runner's side of it: told why while the switch is off, no word of a se
   let out = 0;
   const as = <T>(fn: string, f: () => Promise<T>) => (asked.push(fn), out++, f().finally(() => out--));
   const backend = {
-    keyed: true,
+    keyed: SAY,
     search: ({ query, ...a }: { query: string }) => as('search', () => s.search(query, { ...its.reads, ...a })),
     read: ({ threadId, fromSeq, ...a }: { threadId: string; fromSeq: number }) => as('read', () => s.read(threadId, fromSeq, { ...its.reads, ...a })),
     others: () => as('others', () => others(s, its.reads)),
@@ -221,13 +238,12 @@ test("the runner's side of it: told why while the switch is off, no word of a se
     const w = writeElsewhere(await far.search(ASKER, { query: 'apple', mode: 'ranked' }, held), { mode: 'ranked', now: Date.now(), here: () => false, brief: (x) => x, label: (k) => k });
     return [w.list(10, 8000).text, ...w.lines].join('\n');
   };
-  const OFF = /^\nOnly this computer was searched: it isn't allowed to search the others, which the user can change on the main computer \(tb runner archive\)\. Anything on other computers may be missing\.$/;
+  const OFF = /^\nOnly this computer was searched: Convex hasn't heard yet that it's on\. Anything on other computers may be missing\.$/;
   for (let i = 0; i < 5; i++) assert.match(await search(), OFF);
-  assert.ok(asked.length <= 2 && asked.every((x) => x === 'others'), 'asked who shares, and never the search itself');
-  await assert.rejects(far.read(ASKER, { threadId: T, fromSeq: 1 }), (e: Error & { cant?: true }) => /isn't on this computer, and other computers' can't be read: it isn't allowed to search the others/.test(e.message) && e.cant === true);
-  // Turned on: known within five minutes.
+  assert.ok(asked.every((x) => x === 'others'), 'asked who shares, and never the search itself');
+  await assert.rejects(far.read(ASKER, { threadId: T, fromSeq: 1 }), (e: Error & { cant?: true }) => /isn't on this computer, and other computers' can't be read: Convex hasn't heard yet that it's on\./.test(e.message) && e.cant === true);
+  // Turned on: the next search has it.
   await its.allow(true);
-  await tick();
   assert.match(await search(), /Thread 7 {2}\[on Laptop; /);
   assert.equal((await far.read(ASKER, { threadId: T, fromSeq: 1 }))!.events.length, 2);
   // Held back by something from outside: Convex refuses its search as the main computer's.
@@ -237,13 +253,13 @@ test("the runner's side of it: told why while the switch is off, no word of a se
   await tick();
   asked.length = 0;
   await tick();
-  assert.deepEqual(asked, ['others'], 'once in five minutes of ticks');
+  assert.deepEqual(asked, [], 'nothing asked for between searches');
   assert.match(await search(), OFF);
-  assert.deepEqual(asked, ['others', 'others'], "and an agent's try sets off a look, never a search");
+  assert.deepEqual(asked, ['others'], "and an agent's try asks who shares, never the search");
   assert.deepEqual(logs.length, 1, 'a switch that is off is no fault to log');
 });
 
-test('Convex hanging holds up nobody on a computer that is not let: at once when that is known, 2 s when nothing was ever heard', async (t) => {
+test('Convex hanging holds up nobody on a computer whose searches Convex has not taken: 2 s, whatever it said before', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   const settle = async () => {
     for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
@@ -252,7 +268,7 @@ test('Convex hanging holds up nobody on a computer that is not let: at once when
   const off = async () => ({ computers: [], notLet: true });
   const sent: string[] = [];
   const make = (others: () => Promise<unknown>) => {
-    const backend = { keyed: true, others, search: () => (sent.push('search'), hang()), read: () => (sent.push('read'), hang()) } as unknown as FarBackend;
+    const backend = { keyed: SAY, others, search: () => (sent.push('search'), hang()), read: () => (sent.push('read'), hang()) } as unknown as FarBackend;
     return { backend: backend as unknown as Record<string, unknown>, far: new ElsewhereSearch({ backend: () => backend, log: { warn: () => {}, debug: () => {} } as never, now: () => Date.now() }) };
   };
   // How each ended, after so long and no sooner.
@@ -274,19 +290,15 @@ test('Convex hanging holds up nobody on a computer that is not let: at once when
     return said;
   };
   const told = make(off);
-  await told.far.look();
-  await settle();
+  const [why, cant] = await after(told.far, 0);
+  assert.equal(why, 'notLet');
+  assert.match(cant!, /Convex hasn't heard yet that it's on/);
   told.backend.others = hang;
-  for (let i = 0; i < 3; i++) {
-    const [search, read] = await after(told.far, 0);
-    assert.equal(search, 'notLet');
-    assert.match(read!, /it isn't allowed to search the others/);
-    t.mock.timers.tick(31_000);
-    await settle();
+  for (const far of [told.far, make(hang).far]) {
+    const [search, read] = await after(far, 2000);
+    assert.equal(search, 'quiet');
+    assert.match(read!, /Convex isn't answering/);
   }
-  const [search, read] = await after(make(hang).far, 2000);
-  assert.equal(search, 'quiet');
-  assert.match(read!, /Convex isn't answering/);
   assert.deepEqual(sent, [], 'nothing of what was asked for went');
 });
 

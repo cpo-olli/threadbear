@@ -50,6 +50,8 @@ pub struct AppPanel {
     pub folder_name: Option<String>,
     /// It waits for Start there, which lets it run these by itself.
     pub start: Option<Vec<String>>,
+    /// Your opening it is that Start: an agent has worked there with Full access.
+    pub opens: bool,
     /// What it said may not hold now.
     again: bool,
     /// Another once you've signed in or out: what it said was somebody else's.
@@ -97,6 +99,7 @@ impl AppPanel {
                     let whole = |c: &Value| c.as_str().map(str::to_owned);
                     commands.into_iter().flatten().filter_map(whole).collect()
                 }),
+                opens: v["start"]["opens"].as_bool() == Some(true),
                 again: v["again"].as_bool() == Some(true),
                 account: v["account"].as_i64(),
             });
@@ -140,13 +143,16 @@ pub struct Ask {
     serial: u64,
 }
 
-/// A press of Start, for exactly what was on the screen.
+/// A press of Start, for exactly what was on the screen, or your opening it
+/// where that's one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start {
     pub key: String,
     pub digest: String,
     pub folder: String,
     pub commands: Vec<String>,
+    /// You opened it, and pressed nothing.
+    pub opened: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -415,6 +421,16 @@ impl AppPanels {
     /// Start, pressed: what to send. None when it isn't waiting for one, or
     /// one's on its way.
     pub fn start(&mut self, key: &str) -> Option<Start> {
+        self.begin(key, false)
+    }
+
+    /// You opened it: the Start to send, where opening it is one.
+    pub fn start_opened(&mut self, key: &str) -> Option<Start> {
+        self.get(key).filter(|p| p.opens)?;
+        self.begin(key, true)
+    }
+
+    fn begin(&mut self, key: &str, opened: bool) -> Option<Start> {
         if self.starting(key) {
             return None;
         }
@@ -424,6 +440,7 @@ impl AppPanels {
             digest: p.digest.clone(),
             folder: p.folder.clone()?,
             commands: p.start.clone()?,
+            opened,
         };
         self.starting.push(key.to_owned());
         Some(start)
@@ -455,18 +472,22 @@ impl AppPanels {
         if let Some(url) = p.url.as_deref().filter(|_| p.page) {
             return Shows::Page(url);
         }
+        let reading = if p.page {
+            "Looking for its page\u{2026}"
+        } else {
+            "Loading\u{2026}"
+        };
         if let Some(commands) = &p.start {
+            // On its way with nothing pressed, there's nothing to press.
+            if p.opens && self.starting(key) {
+                return Shows::Reading(reading);
+            }
             return Shows::Start(commands);
         }
         let k = self.kept.get(key);
         if let Some(k) = k.filter(|k| !k.items.is_empty()) {
             return Shows::Rows(&k.items);
         }
-        let reading = if p.page {
-            "Looking for its page\u{2026}"
-        } else {
-            "Loading\u{2026}"
-        };
         let Some(k) = k else {
             return Shows::Reading(reading);
         };
@@ -493,7 +514,9 @@ impl AppPanels {
         let p = self.get(key)?;
         let shows = self.shows(key);
         if let Shows::Page(_) = shows {
-            if let Some(commands) = &p.start {
+            // As in `shows`: with that on its way there's nothing to press.
+            let coming = p.opens && self.starting(key);
+            if let Some(commands) = p.start.as_ref().filter(|_| !coming) {
                 return Some(Line::Start(commands));
             }
         }
@@ -649,6 +672,60 @@ mod tests {
         assert!(!s.starting(KEY));
         assert_eq!(s.shows(KEY), Shows::Reading("Loading\u{2026}"));
         assert!(ask(&mut s, 0).opened, "a Start is you asking for it");
+    }
+
+    #[test]
+    fn opening_it_is_its_start_where_the_runner_says_so() {
+        let run = ["node stats.mjs".to_owned()];
+        let waits = |more: Value| {
+            let mut start = json!({ "commands": run });
+            start
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            json!({ "start": start })
+        };
+        // Not said, or by an older runner: opening it is only that.
+        let mut s = with(waits(json!({})));
+        assert_eq!(s.start_opened(KEY), None);
+        assert_eq!(s.shows(KEY), Shows::Start(&run));
+        assert!(!s.start(KEY).unwrap().opened);
+
+        let mut s = with(waits(json!({ "opens": true })));
+        // Open since before a restart, or opened by an agent, it still has one to press.
+        assert_eq!(s.shows(KEY), Shows::Start(&run));
+        s.opened(KEY);
+        let start = s.start_opened(KEY).unwrap();
+        assert!(start.opened);
+        assert_eq!(start.commands, run);
+        assert_eq!(s.shows(KEY), Shows::Reading("Loading\u{2026}"));
+        assert_eq!(s.start_opened(KEY), None, "once");
+        // Refused, as an agent that asks first turned up: it's there to press.
+        s.started(KEY, None);
+        s.set_on(list(waits(json!({}))));
+        assert_eq!(s.shows(KEY), Shows::Start(&run));
+        // Started, there's nothing to send.
+        let mut s = with(json!({}));
+        assert_eq!(s.start_opened(KEY), None);
+    }
+
+    #[test]
+    fn a_page_that_opening_starts_has_no_line_over_it_once_you_have() {
+        let run = ["node stats.mjs".to_owned()];
+        let page = |start: Value| json!({ "kind": "url", "url": "http://localhost:6427/", "start": start });
+        let mut s = with(page(json!({ "commands": run, "opens": true })));
+        // Open from before a restart, or an agent opened it: its count hasn't begun.
+        assert_eq!(s.line(KEY, 0), Some(Line::Start(&run)));
+        s.start_opened(KEY).unwrap();
+        assert_eq!(s.shows(KEY), Shows::Page("http://localhost:6427/"));
+        assert_eq!(s.line(KEY, 0), None);
+        // Refused: it's there to press.
+        s.started(KEY, None);
+        assert_eq!(s.line(KEY, 0), Some(Line::Start(&run)));
+        // Where opening it isn't one, it stays while a press is on its way.
+        let mut s = with(page(json!({ "commands": run })));
+        s.start(KEY).unwrap();
+        assert_eq!(s.line(KEY, 0), Some(Line::Start(&run)));
     }
 
     #[test]

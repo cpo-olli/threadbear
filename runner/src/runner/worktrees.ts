@@ -32,7 +32,7 @@ import type { ThreadState } from '../runner.ts';
 import { SAVED_DAYS } from '../cloud-folders.ts';
 import { movedNotice, setupNotice } from './mail.ts';
 
-const stillRunning = ({ rt }: ThreadState) => Boolean(rt.session || rt.closing || rt.hooksRunning || rt.runningActions?.size || rt.cleaning || rt.preparing);
+export const stillRunning = ({ rt }: ThreadState) => Boolean(rt.session || rt.closing || rt.hooksRunning || rt.runningActions?.size || rt.cleaning || rt.preparing);
 
 export const worktreesPart = {
   // ------------------------------------------------------------ worktrees

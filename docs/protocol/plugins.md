@@ -284,10 +284,21 @@ stays as it is as you go from one to another. `"scope": "thread"` is what a pane
 **When it runs anything.** One in no project is on when its plugin is. For one in a project, where
 the plugin runs commands:
 
-- **Nothing before Start.** Opening it reads nothing until you've pressed Start for the plugin
-  in that project. Its panel has the Start, with the project's name and all it would run by itself, so
-  there's no thread to find: it's the same yes as **Start <title>** in one of that project's threads
-  (either stands for both), and refused in the same places.
+- **Opening it is its Start, in a project where an agent has worked with Full access.** You said yes to
+  the commands as you turned the plugin on, so what's left to ask is whether this project's files
+  are safe to run, and an agent there could already have run them. `start.opens` says so: the app sends your Start
+  itself as you open it from its button, so there's nothing to press. "Worked" is a turn finished there by an agent
+  that answered and had Full access all the way through (one held to less by what reached it from outside hasn't),
+  not one that was only a slash command. The runner notes the
+  project as such a turn ends (`worked-projects.json`), for as long as it's that same folder: one deleted and made again isn't
+  one an agent has worked in, though a Start it already had is kept, as that goes by where it is.
+  Turns from before it kept that don't count, as nothing says now what they were. Not while an agent
+  below Full access is at work in that checkout, which could have edited the script.
+- **Anywhere else, nothing before Start.** Opening it reads nothing until you've pressed Start for the plugin
+  in that project: one you've only just downloaded, say. Its panel has the Start, with the project's name and all it would run by itself, so
+  there's no thread to find.
+- **Either is the same yes** as **Start <title>** in one of that project's threads, for good, and refused in the same places. An
+  agent opening it is never one, nor is its being open again after a restart.
 - **Then by itself only while every agent there has Full access.** A `live` one, and one left
   open, is read again by itself while no thread that isn't archived is below Full access in that very checkout,
   in anything kept in it (another repo too), or in a folder that holds it. An agent that asks first could have
@@ -312,7 +323,7 @@ type AppPanel = {
   everyMs?: number;             // with a read: how often at most
   badge?: number; summary?: string;
   folder?: string; folderName?: string;    // the project it's for: none for one in no project
-  start?: { commands: string[] };          // it waits for Start there: all it would run by itself, as written. Empty: git, only to read
+  start?: { commands: string[]; opens?: true };  // it waits for Start there: all it would run by itself, as written. Empty: git, only to read. `opens`: your opening it is that Start
   again?: true;                 // what it said may not hold (a command of its was pressed, you signed in): ask again if it's open
   account?: number;             // changes as you sign in or out of something its plugin uses: what's on show from before goes
 };
@@ -332,14 +343,18 @@ something to open.
   waiting for one of those two, as an agent there asks first. `error` is why the last read failed, `items` then the last
   there were and `ageMs` their age. Without `ageMs` it has never worked. `signIn` is the sign-ins that read
   wanted and couldn't have, as `panels.render` has them ("Signing in"). One waiting for Start has no items.
-- **`plugins.startPanel`** `{ key, digest, folder, commands }` -> `{ panels }`: your Start, for exactly
-  what was on the screen. Refused if any of it is something else now.
+- **`plugins.startPanel`** `{ key, digest, folder, commands, opened? }` -> `{ panels }`: your Start, for exactly
+  what was on the screen. Refused if any of it is something else now. `opened` says you opened it rather than
+  pressed Start, and is refused where `start.opens` doesn't hold any more: the app shows Start then. An
+  older app never sends it, and shows Start as before.
 
 Both are the user's own click, refused to threads at any access. A thread asking for `plugins.list` gets no `panels`, and
 only the apps and `tb` hear of `plugins.panelsUpdated`: a summary can be anybody's words.
 
 It's never in a thread's summary and never goes to Convex. `show_panel`, and a panel button
-(`add_button`), that name `plugin.<plugin id>.<id>` or its title open it, from any thread. An
+(`add_button`), that name `plugin.<plugin id>.<id>` or its title open it, from any thread. A button
+finds it by the last part of its id too, as it does a folder's, so one from when the panel came
+with a thread still opens it. An
 older app shows such a plugin with no word of its panel, and an older runner says it needs a newer Threadbear.
 It's only in the desktop app, for this computer's runner. It can't be pinned: it's everywhere already.
 
@@ -617,7 +632,8 @@ plugin with a panel too has a Start for the panel alone. A repo's own plugin can
 section in the thread list"). Nor is it about a panel with `"scope": "app"`, which finds its own project
 or is in none, and has its Start in the panel ("A panel in no thread").
 
-**It runs nothing of a project's by itself until you've pressed Start there.** A command
+**It runs nothing of a project's by itself until you've pressed Start there** (or, for a panel in no
+thread, opened it, where an agent has already worked with Full access). A command
 (`reach.run`, or an `afterTurn` without `edited`) runs whatever the project's files say, and a
 project you've only just opened mustn't have its code run by a plugin that was already on. So
 in each project:

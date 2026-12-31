@@ -1064,6 +1064,9 @@ impl Threadbear {
             ));
         }
         rows.push(MenuRow::separator());
+        if self.projects.open.as_deref() == Some(id.as_str()) {
+            rows.extend(self.setup_hooks_row(None));
+        }
         rows.push(MenuRow::item(
             "Copy project id",
             "number",

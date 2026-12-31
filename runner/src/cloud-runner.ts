@@ -70,7 +70,7 @@ const sentences = (...said: (string | false | undefined)[]) => said.filter(Boole
 const bad = (message: string) => new RpcError(ErrorCode.badParams, message);
 const attempt = () => crypto.randomBytes(16).toString('hex');
 // It never said whether it has the keys.
-class NotKnown extends Error {}
+class NotKnown extends LeftOnFly {}
 
 type Cli = (args: string[], input?: string) => Promise<string>;
 
@@ -293,7 +293,7 @@ export class CloudRunner {
       const why = lost || !(e instanceof Error) ? "Your backend didn't answer." : e.message;
       const has = await this.keysTurn(turn, true).catch(() => undefined);
       if (!has) {
-        throw new NotKnown(sentences(why, fresh ? 'It may be setting up Cloud all the same: look here again in a few minutes.' : "It couldn't be asked whether it has the new keys, so none of them were ended on Fly. Allow it again in 10 minutes."));
+        throw new NotKnown(sentences(why, fresh ? 'It may be setting up Cloud all the same: look here again in a few minutes.' : "It couldn't be asked whether it has the new keys, so none of them were ended on Fly. Allow it again in 10 minutes."), made.left);
       }
       if (!(fresh && has.there) && !(ours && has.root === ours)) throw new LeftOnFly(why, await made.settle());
       if (ours && has.root !== ours) problem = "The Sprites key wasn't kept, and your backend's answer saying why was lost. Allow it again.";

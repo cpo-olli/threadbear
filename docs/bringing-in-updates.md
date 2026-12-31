@@ -43,7 +43,7 @@ docs/setup-and-updates.md section 2.3 explains the thinking behind it.
   longer lists the release, or names a different commit for it, stop and
   say so rather than merging anything.
 - Save the picture names from this release’s highlights in `tb updates --json`
-  before landing. For the optional What’s new tour below, keep up to six
+  before landing. For the What’s new tour below, keep up to six
   from the exact tag you’re bringing in. Use the filename at the end of each
   `picture` URL. If there are no illustrated highlights yet, note that:
   they often come hours after the tag, and are recorded as pending below.
@@ -300,9 +300,10 @@ tb updates check
 ```
 
 With nothing new, leave off the picture names. If the release had no
-illustrated highlights yet, put `--pending` in their place. With the tour on,
-the runner looks for them after each release check and, once they're out,
-starts one short thread to check them and record them with `--late`. That
+illustrated highlights yet, put `--pending` in their place. The
+runner looks for them after each release check and, once they're out,
+starts one short thread to check them and record them with `--late` (a fresh
+one later if it fails). That
 only works while the pending record is still the current one, so a late answer
 can't replace a newer update's.
 

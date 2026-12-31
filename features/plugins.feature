@@ -128,7 +128,7 @@ Feature: Plugins
     And I pick the plugin "Dev server"
     And I press "Turn on" on the plugin's page
     Then the plugin's sheet asks "Turn on Dev server?"
-    And the sheet adds "A command that keeps a plugin up to date waits, in each project, until you press Start there once."
+    And the sheet adds "A command that keeps a plugin up to date waits, in each project, until you start it there once."
     When I press "Turn on" on the sheet
     Then the plugin's switch is on
 

@@ -1568,7 +1568,7 @@ fn limits(reach: &[Reach]) -> ((&'static str, &'static str), Vec<&'static str>) 
         notes.push("A panel that's in no project has no Start to press: once it's on, its commands run when the list says.");
     }
     if has(&[ReachKind::Run]) {
-        notes.push("A command that keeps a plugin up to date waits, in each project, until you press Start there once.");
+        notes.push("A command that keeps a plugin up to date waits, in each project, until you start it there once.");
     }
     if runs {
         notes.push("A command does whatever it does when you run it yourself, which can include reading files and going online.");

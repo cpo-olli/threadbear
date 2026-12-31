@@ -86,7 +86,7 @@ test("a thread there isn't, and one of the computer that asks: the same nothing"
   assert.equal(await s.read(T, 0, { runnerId: LAPTOP }), null);
 });
 
-test("the owner's, or a runner key's the owner lets, with its bounds", async (t) => {
+test("the owner's, or a runner key's with Thread search on there, with its bounds", async (t) => {
   const s = await setup(t);
   await simple(s);
   const kind = (p: Promise<unknown>) => p.then(() => 'ok', (e: { data?: { kind?: string } }) => e.data?.kind);

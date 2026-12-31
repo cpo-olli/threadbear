@@ -1,7 +1,7 @@
-// The owner's Google sign-in for the built-in Gmail and Calendar upstreams.
-// Google's hosted MCP servers only take Workspace accounts in a developer
-// preview, not a personal @gmail.com account, so the gateway signs in to
-// Google itself and runs a small stdio server (server.ts) per service.
+// The owner's Google sign-in: for the built-in Gmail and Calendar upstreams,
+// where the gateway signs in to Google itself and runs a small stdio server
+// (server.ts) per service, and, on an account of its own, for Google's own
+// Drive, Docs and Sheets servers (files.ts).
 //
 // Upstreams that name the same account share one sign-in:
 //   secrets/clients/<account>.json  the Google "Web application" OAuth client
@@ -50,6 +50,8 @@ export const SERVICE_NAMES: Record<GoogleService, string> = { gmail: "Gmail", ca
 // Asked for as well, so the admin page can show which Google account signed
 // in: the same browser often has a work account too.
 const IDENTITY_SCOPES = ["openid", "email"];
+// The same, in the words Google answers with.
+const IDENTITY_GRANTS = new Set([...IDENTITY_SCOPES, "profile", `${SCOPE_ROOT}userinfo.email`, `${SCOPE_ROOT}userinfo.profile`]);
 
 // Refresh a little before Google's expiry so a call never starts with a
 // token about to lapse.
@@ -119,6 +121,7 @@ export class GoogleAccount {
   private readonly endpoints: GoogleEndpoints;
   private readonly log: Logger;
   private readonly now: () => number;
+  private readonly exactScopes?: readonly string[];
   private readonly scopes = new Set<string>(IDENTITY_SCOPES);
   private readonly listeners = new Set<AccountListener>();
   private refreshing?: Promise<string>;
@@ -131,8 +134,14 @@ export class GoogleAccount {
     endpoints?: GoogleEndpoints;
     log?: Logger;
     now?: () => number;
+    // This access and no more or less: a sign-in or a renewed token with
+    // anything else is refused and signed out. Without it, one sign-in may
+    // hold whatever the owner ever gave this Google project.
+    exactScopes?: readonly string[];
   }) {
     this.id = options.id;
+    this.exactScopes = options.exactScopes;
+    this.addScopes(options.exactScopes ?? []);
     this.layout = options.layout;
     this.redirect = redirectUrlFor(options.publicUrl);
     this.fetch = options.fetch;
@@ -207,6 +216,20 @@ export class GoogleAccount {
     return required.filter((scope) => !granted.has(scope));
   }
 
+  /** Signs out and throws if `scope`, as Google reports a grant, isn't exactScopes. */
+  private checkExactScopes(scope: string): void {
+    if (!this.exactScopes) return;
+    const granted = scope.split(/\s+/).filter(Boolean);
+    const exact = this.exactScopes;
+    let reason: string;
+    if (exact.some((wanted) => !granted.includes(wanted))) reason = "Google didn't grant all the access this needs. Connect again and tick every box.";
+    else if (granted.some((got) => !exact.includes(got) && !IDENTITY_GRANTS.has(got))) reason = "Google granted more access than agents may have. Connect again.";
+    else return;
+    this.log.warn(`google account ${this.id}: wrong scopes, signing out`);
+    this.signOut(reason);
+    throw new NeedsSignInError(this.id, reason);
+  }
+
   /** Starts a sign-in: the Google URL to send the owner's browser to. */
   authorizationUrl(state: string): URL {
     const { clientId } = this.client();
@@ -225,7 +248,7 @@ export class GoogleAccount {
       // when the owner has signed in before.
       access_type: "offline",
       prompt: "consent",
-      include_granted_scopes: "true",
+      include_granted_scopes: this.exactScopes ? "false" : "true",
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -243,9 +266,13 @@ export class GoogleAccount {
       code_verifier: verifier,
       redirect_uri: this.redirect,
     });
+    // Disconnected, or given another client, while Google was answering:
+    // that stands, and this sign-in isn't written over it.
+    if (this.read().codeVerifier !== verifier) throw new Error("This sign-in was replaced or cancelled. Start again with Connect.");
     if (!response.refresh_token) {
       throw new Error("Google didn't send a refresh token, so the sign-in wouldn't last. Connect again.");
     }
+    this.checkExactScopes(response.scope ?? "");
     const email = emailFromIdToken(response.id_token);
     const now = this.now();
     writeSecretFile(
@@ -275,6 +302,7 @@ export class GoogleAccount {
   async accessToken(force = false): Promise<string> {
     const file = this.read();
     if (!file.refreshToken) throw new NeedsSignInError(this.id);
+    this.checkExactScopes(file.scope ?? "");
     if (!force && file.accessToken && (file.expiresAt ?? 0) - this.now() > EXPIRY_MARGIN_MS) {
       return file.accessToken;
     }
@@ -282,6 +310,12 @@ export class GoogleAccount {
       this.refreshing = undefined;
     });
     return this.refreshing;
+  }
+
+  /** A token in place of one Google refused: the one another call has fetched since, or a new one. */
+  async replaceToken(refused: string): Promise<string> {
+    const current = this.read().accessToken;
+    return this.accessToken(current === undefined || current === refused);
   }
 
   private async refresh(refreshToken: string): Promise<string> {
@@ -302,6 +336,7 @@ export class GoogleAccount {
     }
     // Same: don't write the old sign-in's tokens back over it.
     if (this.read().refreshToken !== refreshToken) return this.tokenAfterChange();
+    if (response.scope) this.checkExactScopes(response.scope);
     const now = this.now();
     this.write((file) => {
       file.accessToken = response.access_token;

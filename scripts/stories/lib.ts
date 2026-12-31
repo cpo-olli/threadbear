@@ -722,10 +722,10 @@ export function resolveIosBundleId(repoRoot: string, env: NodeJS.ProcessEnv = pr
   const pbx = path.join(repoRoot, 'ios', 'Threadbear.xcodeproj', 'project.pbxproj');
   if (fs.existsSync(pbx)) {
     const text = fs.readFileSync(pbx, 'utf8');
-    // Match the main app target's bundle id (not NotificationService or Tests).
+    // Match the main app target's bundle id (not NotificationService, ShareExtension or Tests).
     const matches = [...text.matchAll(/PRODUCT_BUNDLE_IDENTIFIER\s*=\s*"?([A-Za-z0-9.-]+)"?\s*;/g)]
       .map((m) => m[1])
-      .filter((id): id is string => Boolean(id) && !id.includes('NotificationService') && !id.includes('Tests'));
+      .filter((id): id is string => Boolean(id) && !id.includes('NotificationService') && !id.includes('ShareExtension') && !id.includes('Tests'));
     if (matches[0]) return matches[0];
   }
   throw new Error(`Could not determine iOS bundle id from ${pbx}; set TB_IOS_BUNDLE_ID.`);

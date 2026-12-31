@@ -856,6 +856,7 @@ impl Threadbear {
     /// Puts the share popover away, giving the keyboard back if it still has it.
     pub(crate) fn close_share_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.share_popover = None;
+        self.share_copied = None;
         crate::sidebar::give_back_focus(
             &self.share_focus,
             self.share_before.take().as_ref(),
@@ -863,6 +864,30 @@ impl Threadbear {
             cx,
         );
         cx.notify();
+    }
+
+    /// Puts the share link on the clipboard, and has the button say Copied
+    /// for a moment: it copied without a sign of it (Mike, 30 Dec 2026).
+    fn copy_share_link(&mut self, link: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+        // A second click drops the first one's timer, so it gets its full time.
+        let back = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1500))
+                .await;
+            this.update(cx, |this, cx| {
+                this.share_copied = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.share_copied = Some((link, back));
+        cx.notify();
+    }
+
+    /// Whether `link` was copied a moment ago. A new link made since wasn't.
+    fn share_just_copied(&self, link: &str) -> bool {
+        self.share_copied.as_ref().is_some_and(|(l, _)| l == link)
     }
 
     /// Include pictures, in the share popover: whether the thread's pictures
@@ -1001,6 +1026,8 @@ impl Threadbear {
         let id_for_new = id;
         let link_row = link.map(|link| {
             let (copy, open) = (link.clone(), link.clone());
+            let copied = self.share_just_copied(&link);
+            let green = crate::activity_panels::system_green(cx);
             h_flex()
                 .gap(px(6.))
                 .items_center()
@@ -1037,6 +1064,13 @@ impl Threadbear {
                     tipped!(
                         div()
                             .id("share-copy")
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.))
+                            // As wide either way, so nothing beside it moves.
+                            .min_w(px(76.))
                             .px(px(8.))
                             .py(px(3.))
                             .rounded(px(6.))
@@ -1044,10 +1078,13 @@ impl Threadbear {
                             .text_size(px(style::size::DETAIL)),
                         "Copy the link to paste anywhere"
                     )
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.copy_share_link(copy.clone(), cx)
                     }))
-                    .child("Copy link"),
+                    .when(copied, |s| {
+                        s.text_color(green).child(icon("checkmark", 11., green))
+                    })
+                    .child(if copied { "Copied" } else { "Copy link" }),
                 )
         });
         // Under the button, its right edge on the button's, kept in the
@@ -1270,6 +1307,7 @@ impl Threadbear {
         // the row's menu ends with that divider and item.
         rows.truncate(rows.len().saturating_sub(2));
         rows.push(MenuRow::separator());
+        rows.extend(self.setup_hooks_row(Some(&id)));
         rows.push(
             MenuRow::item(
                 "Copy transcript as Markdown",
@@ -1292,6 +1330,30 @@ impl Threadbear {
             ));
         }
         self.open_menu(Some(id), rows, position, false, window, cx);
+    }
+
+    /// Setup and hooks, in the ... menu of the thread it's for, or of the
+    /// project whose page is open (None): only while there's any, and only
+    /// where the pane shows that one's.
+    pub(crate) fn setup_hooks_row(&self, thread: Option<&str>) -> Option<MenuRow> {
+        let here = self.pane_thread().filter(|t| match thread {
+            Some(id) => self.projects.open.is_none() && t.id == id,
+            None => self.projects.open.is_some(),
+        })?;
+        let of = here.setup_and_hooks();
+        if of.is_empty() {
+            return None;
+        }
+        let row = MenuRow::item(
+            threadbear_core::highlights::setup_hooks::TITLE,
+            "lock.shield",
+            MenuAction::SetupHooks,
+        );
+        Some(if of.iter().any(|p| p.can_trust()) {
+            row.with_detail("Waiting for you")
+        } else {
+            row
+        })
     }
 
     pub(crate) fn thread_web_link(&self, id: &str) -> Option<String> {
@@ -3162,7 +3224,7 @@ impl Threadbear {
         let link = self.share_link(t).unwrap_or_else(|| "none".into());
         let web = self.thread_web_link(&t.id).unwrap_or_else(|| "none".into());
         format!(
-            "ok access {access} link {link} pictures {} popover {} web {web}",
+            "ok access {access} link {link} pictures {} popover {} copy {} web {web}",
             match share_pictures(t) {
                 Some(true) => "on",
                 Some(false) => "off",
@@ -3172,6 +3234,11 @@ impl Threadbear {
                 "shown"
             } else {
                 "closed"
+            },
+            if self.share_just_copied(&link) {
+                "copied"
+            } else {
+                "ready"
             }
         )
     }

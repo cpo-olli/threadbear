@@ -73,7 +73,9 @@ export function pretendSprites(login: (auth: string) => boolean, over: Over = {}
     const org = /^\/organizations\/([^/]+)(\/tokens)?$/.exec(path);
     if (org) {
       if (!auth.startsWith('FlyV1 ') || !login(auth.slice(6))) return json(401);
-      if (!org[2]) return json(200, { organization: { slug: org[1], sprites_enabled: over.enabled ?? true, active_sprites: sprites.size } });
+      // A sign-in isn't told true even where Sprites 2 is on (seen 30 Dec 2026), so nothing may go by it.
+      if (!org[2]) return json(200, { organization: { slug: org[1] } });
+      if (over.enabled === false) return json(403, { error: 'sprites_not_enabled' });
       if (method === 'POST') return json(201, { token: add({ description: body.description, ...(over.rootEnds ? { expiresAt: over.rootEnds() } : {}) }) });
       if (over.stay === true) return json(500);
       // Only that one: "Children minted from it keep working" (tokens_revoke-an-organization-token).

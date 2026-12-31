@@ -1465,18 +1465,31 @@ test('connector administration and OAuth require the Tailscale proxy as well as 
 test('Tailscale Serve peer checks use the complete client socket and the system service', async () => {
   const { findMacPeerPid, isMacServeProcess, isLinuxServePeer, findSocketTool } = await import('../../src/connector-engine/src/serve-peer.ts');
   const pair = { client: '127.0.0.1', clientPort: 48965, server: '127.0.0.1', serverPort: 8796 };
-  const mac = 'tcp4 0 0 127.0.0.1.48965 127.0.0.1.8796 ESTABLISHED 20 90 100 200 io.tailscale.ipn:145';
-  const current = 'Proto Recv-Q Send-Q Local Address Foreign Address (state) rxbytes txbytes rhiwat shiwat process:pid state';
-  assert.equal(findMacPeerPid(current + '\n' + mac, pair), '145');
-  const older = current.replace('rxbytes txbytes ', '').replace('process:pid', 'pid');
-  assert.equal(findMacPeerPid(older + '\n' + mac.replace('20 90 ', '').replace('io.tailscale.ipn:', ''), pair), '145');
-  assert.equal(isMacServeProcess('0 /opt/homebrew/opt/tailscale/bin/tailscaled', 501), true);
-  assert.equal(findMacPeerPid(mac, { ...pair, serverPort: 8797 }), undefined);
-  assert.equal(findMacPeerPid([mac, mac].join('\n'), pair), undefined);
   const ext = '/Library/SystemExtensions/0A2F-0134/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension';
-  assert.equal(isMacServeProcess('    0 ' + ext + '\n', 501), true);
-  assert.equal(isMacServeProcess('502 ' + ext, 501), false);
-  assert.equal(isMacServeProcess('0 /usr/bin/other', 501), false);
+  assert.equal(isMacServeProcess('    0     0 io.tailscale.ipn ' + ext + '\n', 501), true);
+  assert.equal(isMacServeProcess('502 502 io.tailscale.ipn ' + ext, 501), false);
+  assert.equal(isMacServeProcess('0 0 other /usr/bin/other', 501), false);
+  const brew = '/opt/homebrew/opt/tailscale/bin/tailscaled';
+  assert.equal(isMacServeProcess('0 0 tailscaled ' + brew, 501), true);
+  // su and sudo, run by someone else under Tailscale's path.
+  assert.equal(isMacServeProcess('0 502 su               ' + brew, 501), false);
+  assert.equal(isMacServeProcess('0 0 sudo             ' + brew, 501), false);
+  const store = '/Applications/Tailscale.app/Contents/PlugIns/IPNExtension.appex/Contents/MacOS/IPNExtension';
+  assert.equal(isMacServeProcess('501 501 IPNExtension ' + store, 501), true);
+  assert.equal(isMacServeProcess('502 502 IPNExtension ' + store, 501), false);
+  const at = 'tcp4 127.0.0.1:48965<->127.0.0.1:8796,Established,';
+  const mac = [',state,', 'node.71199,,', 'tcp4 127.0.0.1:8796<->127.0.0.1:48965,Established,', 'io.tailscale.ip.1329,,', 'tcp4 *:443<->*:*,Listen,', at, 'curl.77,,', ''].join('\n');
+  assert.equal(findMacPeerPid(mac, pair), '1329');
+  assert.equal(findMacPeerPid(mac, { ...pair, clientPort: 4896 }), undefined);
+  assert.equal(findMacPeerPid(mac, { ...pair, serverPort: 8797 }), undefined);
+  assert.equal(findMacPeerPid(mac.replace(at, at.replace('Established', 'TimeWait')), pair), undefined);
+  assert.equal(findMacPeerPid(mac + at, pair), undefined);
+  assert.equal(findMacPeerPid(',state,\n' + at, pair), undefined);
+  assert.equal(findMacPeerPid(',state,\n', pair), undefined);
+  // A line that isn't a process or a connection ends the one before it.
+  assert.equal(findMacPeerPid(mac.replace('tcp4 *:443<->*:*,Listen,', 'odd'), pair), undefined);
+  const six = mac.replace(at, 'tcp6 ::1.48965<->::1.8796,Established,');
+  assert.equal(findMacPeerPid(six, { ...pair, client: '::1', server: '::1' }), '1329');
   assert.equal(findSocketTool(file => file === '/usr/sbin/ss'), '/usr/sbin/ss');
   assert.equal(findSocketTool(() => false), undefined);
   const linux = 'ESTAB 0 0 127.0.0.1:48965 127.0.0.1:8796 cgroup:/system.slice/tailscaled.service';

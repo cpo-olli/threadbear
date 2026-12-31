@@ -75,13 +75,29 @@ export function appPlaces({ platform = process.platform, env = process.env, home
 
 // The apps menu's entry. Exec has quoting of its own: inside double quotes,
 // " ` $ and \ take a backslash, which the file's own strings then double,
-// and % is a field code unless it's doubled. --own-session: the app leads a
-// session of its own, as the launcher that starts it may lead the one it's
-// in and then exit, and the runner refuses a client whose session leader
-// has gone (desktop/gpui/src/own_session.rs).
-export function desktopEntry({ exe, icon }) {
+// and % is a field code unless it's doubled.
+//
+// Through setsid (`leader`, from sessionLeader), so the app leads a session
+// of its own. Some menus start it through gtk-launch, which leads the session
+// and then exits, and the runner turns away a process whose session's leader
+// has gone (peer.ts, threadOfPid), so the app said Reconnecting for good
+// (Omarchy, 23 Dec 2026). A thread's marks stay in the environment, so an app
+// a thread opens this way is still that thread's.
+export function desktopEntry({ exe, icon, leader }) {
   const quoted = `"${exe.replace(/["`$\\]/g, '\\$&').replace(/\\/g, '\\\\').replace(/%/g, '%%')}"`;
-  return ['[Desktop Entry]', 'Type=Application', 'Name=Threadbear', 'Comment=Run your coding agents in threads', `Exec=${quoted} --own-session`, `Icon=${icon}`, 'Terminal=false', 'Categories=Development;', 'StartupWMClass=threadbear', ''].join('\n');
+  return ['[Desktop Entry]', 'Type=Application', 'Name=Threadbear', 'Comment=Run your coding agents in threads', `Exec=${leader ? `${leader} --wait ` : ''}${quoted}`, `Icon=${icon}`, 'Terminal=false', 'Categories=Development;', 'StartupWMClass=threadbear', ''].join('\n');
+}
+
+// setsid's path, or undefined where it has no --wait (BusyBox's), and the menu
+// then starts the app directly. Under a launcher that already gave it a
+// session (a systemd unit), setsid forks: without --wait it exits at once, and
+// systemd stops the app with it. Only the system's own (NixOS's is the last),
+// as the entry outlives whatever PATH setup ran with.
+export function sessionLeader({ platform = process.platform, find = (cmd) => onPath(cmd, '/usr/bin:/bin:/run/current-system/sw/bin'), run = quiet } = {}) {
+  const setsid = platform === 'linux' ? find('setsid') : undefined;
+  // A plain path, so it needs none of Exec's quoting.
+  if (!setsid || !/^\/[\w./-]+$/.test(setsid)) return undefined;
+  return /--wait\b/.test(run(setsid, ['--help']).stdout ?? '') ? setsid : undefined;
 }
 
 // Puts a program in place. One that's running can't be written over (Windows
@@ -179,7 +195,7 @@ function install(repo, built, note) {
   } else {
     fs.copyFileSync(path.join(repo, 'ios', 'Threadbear', 'Assets.xcassets', 'AppIcon.appiconset', 'icon-1024.png'), places.icon);
     fs.mkdirSync(path.dirname(places.menu), { recursive: true });
-    fs.writeFileSync(places.menu, desktopEntry(places));
+    fs.writeFileSync(places.menu, desktopEntry({ ...places, leader: sessionLeader() }));
   }
   return places;
 }

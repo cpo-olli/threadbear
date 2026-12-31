@@ -168,7 +168,9 @@ async function version(dataDir = home): Promise<string | null> {
   }
 }
 
-async function waitFor<T>(what: string, fn: () => T | Promise<T>, ms = 20_000): Promise<T> {
+// Whole practice deploys run inside some of these: at 20 s one ran out on a
+// busy Mac, and its deploy, still going, failed every test after it.
+async function waitFor<T>(what: string, fn: () => T | Promise<T>, ms = PATIENCE_MS): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
@@ -255,7 +257,7 @@ after(() => {
 let first: string;
 let second: string;
 
-test('install-runner.sh builds the first release and starts it through launch.mjs', { timeout: 120_000 }, async () => {
+test('install-runner.sh builds the first release and starts it through launch.mjs', { timeout: 240_000 }, async () => {
   const r = sh('install-runner.sh', ['--home', home, '--label', LABEL, '--port', '0', '--path', '/usr/bin:/bin']);
   assert.equal(r.status, 0, out(r));
 
@@ -701,7 +703,7 @@ test('install-runner.sh --stage uses locked cleanup when no helper supports canc
   }
 });
 
-test('automatic --no-restart deploy superseding an unstarted release records the live running release as stagedUpdate.from', { timeout: 120_000 }, async () => {
+test('automatic --no-restart deploy superseding an unstarted release records the live running release as stagedUpdate.from', { timeout: 240_000 }, async () => {
   const dir = runnerDir();
   const link = path.join(dir, 'current');
   const stateFile = path.join(dir, 'state.json');
@@ -736,7 +738,7 @@ test('automatic --no-restart deploy superseding an unstarted release records the
   }
 });
 
-test('a second release goes live through runner.restart', { timeout: 60_000 }, async () => {
+test('a second release goes live through runner.restart', { timeout: 240_000 }, async () => {
   commit({ v: 2 }, 'second');
   const r = deploy([]);
   assert.equal(r.status, 0, out(r));
@@ -760,7 +762,7 @@ test('a second release goes live through runner.restart', { timeout: 60_000 }, a
 // with, not whichever it was started on (Codex's review, 9 Nov 2026): one
 // tested on Node 26 that the LaunchAgent starts on 24 could pass here and
 // crash there.
-test('a deploy moves over to the Node the installed runner starts releases with', { timeout: 120_000 }, async () => {
+test('a deploy moves over to the Node the installed runner starts releases with', { timeout: 240_000 }, async () => {
   const plistFile = path.join(agents, `${LABEL}.plist`);
   const saved = fs.readFileSync(plistFile);
   // The whole array: plutil -replace at an index inserts rather than replaces.
@@ -828,7 +830,7 @@ test('a deploy moves over to the Node the installed runner starts releases with'
   }
 });
 
-test('inside a thread, the restart waits for the thread and then resumes it', { timeout: 60_000 }, async () => {
+test('inside a thread, the restart waits for the thread and then resumes it', { timeout: 240_000 }, async () => {
   const inThread = { THREADBEAR_THREAD_ID: 'thread-1', THREADBEAR_HOME: home };
   setBusy(['thread-1']);
 
@@ -859,7 +861,7 @@ test('inside a thread, the restart waits for the thread and then resumes it', { 
   await runsOn(third);
 });
 
-test("the real runner's label is refused for a sandbox, and a thread is spotted from the process tree", { timeout: 60_000 }, async () => {
+test("the real runner's label is refused for a sandbox, and a thread is spotted from the process tree", { timeout: 240_000 }, async () => {
   // The reviewer's case: a sandbox --home with the real label, from inside a thread.
   let r = sh('deploy-runner.sh', ['--home', home, '--label', 'com.mikerosoft.threadbear.runner', '--now', '--dry-run'], { THREADBEAR_THREAD_ID: 'thread-1' });
   assert.equal(r.status, 1, out(r));
@@ -889,7 +891,7 @@ test("the real runner's label is refused for a sandbox, and a thread is spotted 
   assert.match(r.stderr, /--now would stop the runner this thread runs on/);
 });
 
-test("inside a thread, a resume the runner won't send is said rather than promised", { timeout: 60_000 }, async () => {
+test("inside a thread, a resume the runner won't send is said rather than promised", { timeout: 240_000 }, async () => {
   const inThread = { THREADBEAR_THREAD_ID: 'thread-1', THREADBEAR_HOME: home };
   setBusy(['thread-1']);
   fs.writeFileSync(path.join(home, 'fake-no-resume'), '');
@@ -909,7 +911,7 @@ test("inside a thread, a resume the runner won't send is said rather than promis
   await runsOn(id);
 });
 
-test('--now --force inside a thread restarts through runner.restart and still carries the thread on', { timeout: 60_000 }, async () => {
+test('--now --force inside a thread restarts through runner.restart and still carries the thread on', { timeout: 240_000 }, async () => {
   commit({ v: 'now' }, 'now');
   const kicks = kickstarts();
   const r = deploy(['--now', '--force', '--skip-checks'], { THREADBEAR_THREAD_ID: 'thread-1', THREADBEAR_HOME: home });
@@ -924,7 +926,7 @@ test('--now --force inside a thread restarts through runner.restart and still ca
   await runsOn(id);
 });
 
-test('--now never cuts other threads short from a thread, and a thread hears about its own background work', { timeout: 60_000 }, async () => {
+test('--now never cuts other threads short from a thread, and a thread hears about its own background work', { timeout: 240_000 }, async () => {
   const inThread = { THREADBEAR_THREAD_ID: 'thread-1', THREADBEAR_HOME: home };
   setBusy(['thread-1', 't-other']);
   const ids = releases();
@@ -959,7 +961,7 @@ test('--now never cuts other threads short from a thread, and a thread hears abo
   await runsOn(id);
 });
 
-test("a deploy while another deploy's restart is pending is refused unless --force", { timeout: 90_000 }, async () => {
+test("a deploy while another deploy's restart is pending is refused unless --force", { timeout: 240_000 }, async () => {
   const running = current();
   setBusy(['t-p']);
   commit({ v: 'p1' }, 'first of two');
@@ -999,7 +1001,7 @@ test("a deploy while another deploy's restart is pending is refused unless --for
   await runsOn(replaced);
 });
 
-test('a withdrawn restart: the waiting deploy says so, and --rollback puts current back without a restart', { timeout: 90_000 }, async () => {
+test('a withdrawn restart: the waiting deploy says so, and --rollback puts current back without a restart', { timeout: 240_000 }, async () => {
   const running = current();
   setBusy(['t-w']);
   commit({ v: 'withdrawn' }, 'to be withdrawn');
@@ -1031,7 +1033,7 @@ test('a withdrawn restart: the waiting deploy says so, and --rollback puts curre
   assert.equal(await version(), `9.9.9+${running}`);
 });
 
-test('a runner that is listening but too slow to answer is not kickstarted', { timeout: 90_000 }, async () => {
+test('a runner that is listening but too slow to answer is not kickstarted', { timeout: 240_000 }, async () => {
   const running = current();
   const kicks = kickstarts();
   commit({ v: 'slow' }, 'slow');
@@ -1050,7 +1052,7 @@ test('a runner that is listening but too slow to answer is not kickstarted', { t
   await runsOn(current());
 });
 
-test('a HEAD that is not main is refused unless --allow-branch, and the branch is recorded', { timeout: 60_000 }, async () => {
+test('a HEAD that is not main is refused unless --allow-branch, and the branch is recorded', { timeout: 240_000 }, async () => {
   git('checkout', '-q', '-b', 'feature');
   commit({ v: 'feature' }, 'unmerged work');
   let r = deploy(['--skip-checks']);
@@ -1075,7 +1077,7 @@ test('a HEAD that is not main is refused unless --allow-branch, and the branch i
   git('checkout', '-q', 'main');
 });
 
-test('a runner too old for runner.restart: waits until idle, then kickstarts', { timeout: 120_000 }, async () => {
+test('a runner too old for runner.restart: waits until idle, then kickstarts', { timeout: 240_000 }, async () => {
   commit({ v: 4, oldRunner: true }, 'old runner');
   let r = deploy(['--skip-checks']);
   assert.equal(r.status, 0, out(r));
@@ -1119,7 +1121,7 @@ test('a runner too old for runner.restart: waits until idle, then kickstarts', {
   await runsOn(seventh);
 });
 
-test('--rollback goes back to the previous release, and again to come forward', { timeout: 60_000 }, async () => {
+test('--rollback goes back to the previous release, and again to come forward', { timeout: 240_000 }, async () => {
   const [prev, cur] = [state().previous!, current()];
   let r = deploy(['--rollback']);
   assert.equal(r.status, 0, out(r));
@@ -1133,7 +1135,7 @@ test('--rollback goes back to the previous release, and again to come forward', 
   await runsOn(cur);
 });
 
-test('a release that fails the smoke test leaves current untouched', { timeout: 60_000 }, async () => {
+test('a release that fails the smoke test leaves current untouched', { timeout: 240_000 }, async () => {
   const [ids, link, s] = [releases(), current(), state()];
   commit({ crash: 'always' }, 'broken');
   const r = deploy(['--skip-checks']);
@@ -1148,7 +1150,7 @@ test('a release that fails the smoke test leaves current untouched', { timeout: 
   assert.equal(await version(), `9.9.9+${link}`);
 });
 
-test('uncommitted changes are refused unless --allow-dirty', { timeout: 60_000 }, async () => {
+test('uncommitted changes are refused unless --allow-dirty', { timeout: 240_000 }, async () => {
   commit({ v: 8 }, 'eighth');
   const ids = releases();
   fs.writeFileSync(path.join(rdir, 'src', 'mode.json'), JSON.stringify({ v: 'dirty' }));
@@ -1179,7 +1181,7 @@ test('uncommitted changes are refused unless --allow-dirty', { timeout: 60_000 }
 let bad: string;
 let good: string;
 
-test('a release that keeps crashing at startup goes back to lastGood', { timeout: 90_000 }, async () => {
+test('a release that keeps crashing at startup goes back to lastGood', { timeout: 240_000 }, async () => {
   good = current();
   await waitFor('lastGood', () => state().lastGood === good);
   commit({ crash: 'launched' }, 'crashes once installed');
@@ -1231,7 +1233,7 @@ test('--rollback after a crash rollback will not go back to the release that cra
   }
 });
 
-test('launch.mjs on its own: two failed starts, then the third runs lastGood', { timeout: 60_000 }, async () => {
+test('launch.mjs on its own: two failed starts, then the third runs lastGood', { timeout: 240_000 }, async () => {
   const home2 = path.join(root, 'home2');
   const dir2 = path.join(home2, 'runner');
   fs.mkdirSync(path.join(dir2, 'releases'), { recursive: true });
@@ -1268,7 +1270,7 @@ test('launch.mjs on its own: two failed starts, then the third runs lastGood', {
   }
 });
 
-test("launch.mjs still starts lastGood when it can't move the current link", { timeout: 60_000 }, async () => {
+test("launch.mjs still starts lastGood when it can't move the current link", { timeout: 240_000 }, async () => {
   const home4 = path.join(root, 'home4');
   const dir4 = path.join(home4, 'runner');
   fs.mkdirSync(path.join(dir4, 'releases'), { recursive: true });
@@ -1349,7 +1351,7 @@ test('planBoot: the crash-loop rules', async () => {
 
 let died: string;
 
-test('a release that dies a few seconds after it starts is caught, not reported as up', { timeout: 90_000 }, async () => {
+test('a release that dies a few seconds after it starts is caught, not reported as up', { timeout: 240_000 }, async () => {
   const running = current();
   await waitFor('lastGood', () => state().lastGood === running);
   // It answers the first hello, then exits: the health check alone passed it.
@@ -1374,7 +1376,7 @@ test('a release that dies a few seconds after it starts is caught, not reported 
   assert.match(again.stdout, new RegExp(`Note: ${died}, built from this same commit, crashed at startup`));
 });
 
-test('pruning keeps the newest 5 releases plus lastGood, and drops crashed ones first', { timeout: 120_000 }, async () => {
+test('pruning keeps the newest 5 releases plus lastGood, and drops crashed ones first', { timeout: 240_000 }, async () => {
   const lastGood = state().lastGood!;
   assert.equal(lastGood, good);
   const built: string[] = [];
@@ -1393,7 +1395,7 @@ test('pruning keeps the newest 5 releases plus lastGood, and drops crashed ones 
   assert.ok(!releases().includes(bad), 'the older crashing release is gone');
 });
 
-test('pruning keeps the release of a runner still finishing turns after a handover, until it exits', { timeout: 120_000 }, async () => {
+test('pruning keeps the release of a runner still finishing turns after a handover, until it exits', { timeout: 240_000 }, async () => {
   // The oldest release outside the newest 5: the next deploy would remove it.
   const doomed = releases().filter((id) => id !== state().lastGood && id !== died)[0];
   // A runner still finishing a turn on it, as a live process with the drain
@@ -1423,7 +1425,7 @@ test('pruning keeps the release of a runner still finishing turns after a handov
   }
 });
 
-test('--list and --dry-run change nothing', { timeout: 60_000 }, async () => {
+test('--list and --dry-run change nothing', { timeout: 240_000 }, async () => {
   let r = deploy(['--list']);
   assert.equal(r.status, 0, out(r));
   assert.match(r.stdout, new RegExp(`\\* ${current()}\\s+current`));
@@ -1535,7 +1537,7 @@ test('install-runner.sh guards: sandbox labels, and not from inside its own thre
   assert.equal(launchctl('print', TARGET), 0, 'still installed');
 });
 
-test('--stage puts the new launch.mjs and plist in place with threads busy, stopping and loading nothing', { timeout: 120_000 }, async () => {
+test('--stage puts the new launch.mjs and plist in place with threads busy, stopping and loading nothing', { timeout: 240_000 }, async () => {
   const installed = path.join(runnerDir(), 'launch.mjs');
   const launchSrc = path.join(rdir, 'launch.mjs');
   const plistFile = path.join(agents, `${LABEL}.plist`);
@@ -1736,7 +1738,7 @@ test('reinstalling checks everything first, builds from HEAD, and puts the old s
   await runsOn(keptCurrent);
 });
 
-test('--check gives up once a runner that stopped before it was marked good stays down', { timeout: 120_000 }, async () => {
+test('--check gives up once a runner that stopped before it was marked good stays down', { timeout: 240_000 }, async () => {
   const good = current();
   await waitFor('lastGood', () => state().lastGood === good);
   const plistFile = path.join(agents, `${LABEL}.plist`);
@@ -1771,7 +1773,7 @@ test('--check gives up once a runner that stopped before it was marked good stay
   await runsOn(good);
 });
 
-test('a handover: the new release starts beside the old runner, which exits once its threads are done', { timeout: 120_000 }, async () => {
+test('a handover: the new release starts beside the old runner, which exits once its threads are done', { timeout: 240_000 }, async () => {
   commit({ handover: true }, 'hands over');
   let r = deploy(['--skip-checks', '--now']);
   assert.equal(r.status, 0, out(r));
@@ -1875,7 +1877,7 @@ test('uninstall boots the job out and removes the plist', { timeout: 30_000 }, a
   assert.match(r.stdout, /Threadbear Runner\.app stays/);
 });
 
-test('a first install whose runner never comes up is removed again, not left crash-looping', { timeout: 120_000 }, async () => {
+test('a first install whose runner never comes up is removed again, not left crash-looping', { timeout: 240_000 }, async () => {
   // A data dir nothing has installed into: no launch.mjs or releases to go back to.
   const homeFresh = path.join(root, 'home-fresh');
   const plistFile = path.join(agents, `${LABEL}.plist`);
@@ -1898,7 +1900,7 @@ ${out(r)}`);
   assert.ok(!fs.existsSync(path.join(launchd, 'supervisor.pid')) || (() => { try { process.kill(Number(fs.readFileSync(path.join(launchd, 'supervisor.pid'), 'utf8')), 0); return false; } catch { return true; } })(), 'no keep-alive loop left');
 });
 
-test('automatic deploy records the staged release before switching current', { timeout: 120_000 }, () => {
+test('automatic deploy records the staged release before switching current', { timeout: 240_000 }, () => {
   const data = path.join(root, 'home-interrupted');
   const dir = path.join(data, 'runner');
   const link = path.join(dir, 'current');

@@ -25,7 +25,7 @@ const KNOWN: Record<string, { everywhere: true } | { linux: string; files: strin
   '/bin/bash': { everywhere: true },
   '/usr/bin/bash': { linux: 'one of the shells loginShell looks for', files: ['system-tools.ts'] },
   '/bin/zsh': { linux: 'only on darwin; Linux gets loginShell()', files: ['system-tools.ts'] },
-  '/usr/sbin/netstat': { linux: 'only on darwin to identify Tailscale Serve', files: ['serve-peer.ts'] },
+  '/usr/bin/nettop': { linux: 'only on darwin to identify Tailscale Serve', files: ['serve-peer.ts'] },
   '/usr/bin/ss': { linux: 'only when installed, for Tailscale Serve', files: ['serve-peer.ts'] },
   '/usr/sbin/ss': { linux: 'alternate ss location, checked before use', files: ['serve-peer.ts'] },
   '/bin/ss': { linux: 'non-usrmerge, checked before use', files: ['serve-peer.ts'] },

@@ -274,3 +274,19 @@ test('a repeat owner heartbeat reads the view counts and completed migrations on
   // The runner, view counts, project heads, limits and picture migration.
   assert.ok(s.reads() <= 5, 'read ' + s.reads() + ' rows');
 });
+
+test("the main Mac's list of the others doesn't read its own row, which its heartbeat writes every minute", async () => {
+  const s = await setup();
+  const runner = (runnerId: string, name: string) => ({ runnerId, name, version: 'v1', startedAt: iso(Date.now()), draining: false, threadCount: 0 });
+  await call(s.ctx, sync.heartbeat, { key: PHONE_KEY, runner: runner(PHONE, 'Phone') });
+  await call(s.ctx, sync.heartbeat, { key: OWNER, runner: runner(LAPTOP, 'Laptop') });
+  await call(s.ctx, sync.heartbeat, { key: MINI_KEY, runner: runner(MINI, 'mac-mini') });
+  s.resetReads();
+  const rows = (await call(s.ctx, sync.otherRunnersList, { key: OWNER, runnerId: LAPTOP })) as { runnerId: string }[];
+  // In the order they joined, whatever their ids.
+  assert.deepEqual(rows.map((r) => r.runnerId), [PHONE, MINI]);
+  assert.equal(s.reads(), 2, 'read ' + s.reads() + ' rows');
+  // With ids on both sides of the one asking.
+  const all = (await call(s.ctx, sync.otherRunnersList, { key: OWNER, runnerId: 'b00000000000' })) as { runnerId: string }[];
+  assert.deepEqual(all.map((r) => r.runnerId), [PHONE, LAPTOP, MINI]);
+});

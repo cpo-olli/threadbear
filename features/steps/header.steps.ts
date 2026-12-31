@@ -72,6 +72,24 @@ Then(/^the share popover says its pictures are (included|left out)$/, async func
   assert.fail(`${want} never showed: ${out}`);
 });
 
+Then("the share popover's Copy link says Copied, then Copy link again", async function (this: ThreadbearWorld) {
+  // Copied lasts a second and a half, so the first look should see it.
+  assert.match(await this.app.do({ cmd: 'share' }), / popover shown copy copied /);
+  let out = '';
+  for (let n = 0; n < 50; n += 1) {
+    out = await this.app.do({ cmd: 'share' });
+    if (/ popover shown copy ready /.test(out)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`it never went back to Copy link: ${out}`);
+});
+
+Then("the clipboard holds the thread's share link", async function (this: ThreadbearWorld) {
+  const link = / link (http\S+) /.exec(await this.app.do({ cmd: 'share' }))?.[1];
+  const out = await this.app.do({ cmd: 'clipboard' });
+  assert.ok(link && out.includes(link), `clipboard: ${out}, expected ${link}`);
+});
+
 // Looked at for a while: a row that drops the share would put it out
 // some time after the step before it.
 Then('the share button stays lit', async function (this: ThreadbearWorld) {

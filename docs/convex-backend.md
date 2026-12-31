@@ -728,9 +728,10 @@ as files in `runner/src/archive-format.ts`'s format (`convex/archive.ts`,
   a new, revoked or audited key loses it. None of it counts against the picture allowance.
   `archive:clearRunnerArchive` (owner only, API 180) takes out all one
   runner has and leaves its row at nothing (refused while that runner is sending, 195); `archive:listRunnerArchives`
-  reads every other runner's for `tb runner archive`. `searches` on the same
-  row (`archive:allowSearch`, owner only, API 182) lets that runner's agents
-  search and read what the others share, and goes with the key too; what each
+  reads every other runner's for `tb runner archive`. `allowed` and the
+  runner's last `threadSearch: "shared"` also let its agents search and read
+  what the others share (API 202); `searches: false` on the row, the owner's no
+  from before that, still stops them, until its key is replaced. What each
   key's searches read is in `archiveSearchUse`.
   Stage 3: `indexBytes` and `indexFiles`, the runner's index uploads,
   counted apart (`countArchive` with its kind) but summed with the text

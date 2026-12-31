@@ -35,7 +35,7 @@ test('it finds the text of every computer that has any, says which, and never th
   assert.deepEqual((await s.search('...')).hits, []);
 });
 
-test("it's the owner's, or a runner key's the owner lets, with its bounds", async (t) => {
+test("it's the owner's, or a runner key's with Thread search on there, with its bounds", async (t) => {
   const s = await setup(t);
   const kind = (p: Promise<unknown>) => p.then(() => 'ok', (e: { data?: { kind?: string } }) => e.data?.kind);
   assert.equal(await kind(s.search('apple', { key: MINI_KEY, runnerId: MINI })), 'searchOff');

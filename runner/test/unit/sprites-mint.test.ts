@@ -2,7 +2,7 @@
 // pretend api.sprites.dev.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { macaroonsOf, mintSpritesKey, spritesKeyWorks, spritesPrefix } from '../../src/sprites-mint.ts';
+import { type LeftOnFly, macaroonsOf, mintSpritesKey, spritesKeyWorks, spritesPrefix } from '../../src/sprites-mint.ts';
 import { SPRITE_ACTIONS, tooWide } from '../../src/sprites-scope.ts';
 import { pretendSprites } from '../helpers/pretend-sprites.ts';
 
@@ -93,7 +93,7 @@ test('an answer lost as either key is made leaves none behind', async () => {
 
 test('an organization without Sprites, or still on the first one, is said plainly and leaves no key', async () => {
   const off = setup({ enabled: false });
-  await assert.rejects(off.mint(), /Sprites isn't turned on for Personal on Fly/);
+  await assert.rejects(off.mint(), /didn't make a Sprites key for Personal that can be used: it answered 403 \(sprites_not_enabled\)\. If Sprites is off/);
   assert.equal(off.keys.size, 0);
   const old = setup({ opaque: true });
   await assert.rejects(old.mint(), /Sprites 2 isn't turned on for Personal on Fly/);
@@ -252,25 +252,84 @@ test('a login Sprites turns down is followed by the next, and no words of Fly’
   const s = pretendSprites((a) => a === 'fm2_second');
   const o = { org, prefix: PREFIX, slot: '9f8e7d6c', pauseMs: 0, now: () => Date.now(), fetch: s.answer as typeof fetch };
   assert.ok((await mintSpritesKey({ ...o, logins: ['fm2_first', 'fm2_second'] })).key.token);
-  await assert.rejects(mintSpritesKey({ ...o, logins: ['fm2_first'] }), (e: Error) => e.message === "Fly's Sprites answered 401. Try again in a minute.");
+  await assert.rejects(mintSpritesKey({ ...o, logins: ['fm2_first'] }), /it answered 401\. If Sprites is off/);
   await assert.rejects(mintSpritesKey({ ...o, logins: [] }), /can't be used for Sprites/);
 });
 
-test('a login that may look at the organization but not make a key is followed by the next too', async () => {
+test('a login that may not make a key is followed by the next', async () => {
   const s = setup();
   const asked: string[] = [];
   const own = (async (url: string, init: RequestInit) => {
     const auth = new Headers(init.headers).get('authorization')!;
     if (init.method === 'POST' && url.endsWith('/organizations/sam-1/tokens')) asked.push(auth);
     if (!auth.startsWith('FlyV1 fm2_own')) return s.answer(url, init);
-    if (init.method !== 'GET') return new Response(JSON.stringify({ error: 'no' }), { status: 403 });
-    return s.answer(url, { ...init, headers: { ...(init.headers as object), Authorization: 'FlyV1 fm2_login' } });
+    return new Response(JSON.stringify({ error: 'no' }), { status: 403 });
   }) as typeof fetch;
   const mint = (logins: string[]) => mintSpritesKey({ logins, org, prefix: PREFIX, slot: '9f8e7d6c', pauseMs: 0, now: () => Date.now(), fetch: own });
   const { key } = await mint(['fm2_own', 'fm2_login']);
   assert.ok(s.works(key.token));
   assert.deepEqual(asked, ['FlyV1 fm2_own', 'FlyV1 fm2_login']);
-  await assert.rejects(mint(['fm2_own', 'fm2_own2']), /answered 403/);
+  await assert.rejects(mint(['fm2_own', 'fm2_own2']), /it answered 403, then 403\. If Sprites is off/);
+});
+
+test('all Fly answered about the first key is said, and one it may have made is named', async () => {
+  const going = async (...answers: [number, object][]) => {
+    let asked = 0;
+    const fetching = (async () => {
+      const [status, body] = answers[Math.min(asked++, answers.length - 1)]!;
+      if (!status) throw new TypeError('socket hang up');
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+    const e = await mintSpritesKey({ logins: ['fm2_own', 'fm2_login'], org, prefix: PREFIX, slot: '9f8e7d6c', pauseMs: 0, now: () => Date.now(), fetch: fetching }).then(() => assert.fail('made'), (x: LeftOnFly) => x);
+    return { why: e.why, left: e.left, asked };
+  };
+  const mixed = await going([403, { error: 'token_not_allowed' }], [0, {}]);
+  assert.match(mixed.why, /it answered 403 \(token_not_allowed\), then nothing, then nothing\. Try again/);
+  assert.match((await going([0, {}])).why, /it didn't answer\. Try again/);
+  const no = await going([403, { error: 'token_not_allowed' }], [404, { error: { code: 'organization_not_found' } }]);
+  assert.match(no.why, /it answered 403 \(token_not_allowed\), then 404 \(organization_not_found\)\. If Sprites is off/);
+  assert.equal(no.left, undefined);
+  const busy = await going([429, {}]);
+  assert.match(busy.why, /it answered 429\. Try again in a minute/);
+  const down = await going([503, {}]);
+  assert.match(down.why, /it answered 503, then 503\. Try again/);
+  assert.equal(down.left?.match(new RegExp(NAME, 'g'))?.length, 2);
+  // It says it made one, and not what: no second is asked for.
+  const odd = await going([201, { data: { token: 'fm2_secret' } }]);
+  assert.match(odd.why, /something that isn't understood \(\{data: \{token: text\}\}\)/);
+  assert.match(odd.left ?? '', NAME);
+  assert.doesNotMatch(odd.why + odd.left, /fm2_/);
+  assert.equal(odd.asked, 1);
+});
+
+test("one whose answer was lost is ended before the new one is handed on, or named if Fly's list doesn't show it", async () => {
+  // How many of Fly's lists are behind, and whether the rest are answered.
+  for (const [behind, then, ended] of [[2, 200, true], [9, 200, false], [2, 500, false]] as const) {
+    let n = 0;
+    const s = setup({ lose: (method, path) => method === 'POST' && path.startsWith('/organizations/') && n++ < 1 });
+    let lists = 0;
+    const slow = (async (url: string, init: RequestInit) => {
+      const r = await s.answer(url, init);
+      if (init.method !== 'GET' || !url.endsWith('/tokens') || r.status !== 200) return r;
+      if (lists++ >= behind) return then === 200 ? r : new Response('{}', { status: then });
+      const { tokens } = (await r.json()) as { tokens: unknown[] };
+      return Response.json({ tokens: tokens.slice(1) });
+    }) as typeof fetch;
+    const { key, left, settle } = await mintSpritesKey({ logins: ['fm2_login'], org, prefix: PREFIX, slot: '9f8e7d6c', pauseMs: 0, now: () => Date.now(), fetch: slow });
+    assert.equal(s.live().filter((k) => k.root !== key.root).length, ended ? 0 : 1);
+    if (ended) assert.equal(left, undefined);
+    else assert.match(left!, new RegExp(`may still have made a key for it: if it's there, remove ${NAME.source}`));
+    assert.equal(await settle(yes), left);
+    assert.ok(s.works(key.token));
+  }
+});
+
+test('a login that is told there is no such organization is followed by the next', async () => {
+  const s = setup();
+  const own = (async (url: string, init: RequestInit) =>
+    new Headers(init.headers).get('authorization') === 'FlyV1 fm2_own' ? new Response('{}', { status: 404 }) : s.answer(url, init)) as typeof fetch;
+  const { key } = await mintSpritesKey({ logins: ['fm2_own', 'fm2_login'], org, prefix: PREFIX, slot: '9f8e7d6c', pauseMs: 0, now: () => Date.now(), fetch: own });
+  assert.ok(s.works(key.token));
 });
 
 test('the parts of a login Sprites takes, and the names a runner id gives', () => {

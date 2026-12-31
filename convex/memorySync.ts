@@ -9,11 +9,10 @@
 // offer (sync:offerMemory) that only the owner reads, as data for the nightly
 // retro to fold in or drop, never as memory.
 //
-// Which runners read them is the owner's word too, one runner at a time (API
-// 144, `memoryAccess` on its runners row): a runner key never chosen, or
-// switched off, reads no file and offers nothing. Before, any live runner key
-// read them all, and a runner Mike had left shared memory off on held his
-// whole vault (16 Dec 2026).
+// Every runner with a live key reads them, as adding a computer is trusting it
+// (SECURITY.md), but for one the owner switched off (API 144, `memoryAccess` on
+// its runners row): that reads no file and offers nothing. From 144 to 201 one
+// nobody had chosen got nothing either.
 import type { MutationCtx, QueryCtx } from './_generated/server';
 
 // Plain checks with no Convex imports, so the runner's tests can hold its
@@ -122,23 +121,29 @@ export async function memoryAfter(ctx: { db: QueryCtx['db'] }, after: number): P
     .take(MEMORY_PAGE + 1);
   const more = page.length > MEMORY_PAGE;
   const rows = page.slice(0, MEMORY_PAGE).map((r) => ({ path: r.path, hash: r.hash, text: r.text, ...(r.gone ? { gone: true as const } : {}), seq: r.seq }));
-  const top = await ctx.db.query('memoryFiles').withIndex('by_seq').order('desc').first();
-  return { rows, more, seq: top?.seq ?? 0 };
+  // The newest row is this page's last unless there's more. Asked each minute
+  // by every other runner, mostly with nothing new, and a file can be 128 KB,
+  // so it's only read when it's needed.
+  const top = more ? await ctx.db.query('memoryFiles').withIndex('by_seq').order('desc').first() : rows.at(-1);
+  return { rows, more, seq: top?.seq ?? after };
 }
 
-// What the main Mac has said about a runner: `on` (it gets the files), `off`
-// (it doesn't, and removes the copy it has) or `unset` (never chosen: it gets
-// nothing, and what it has stays as it is).
-export type MemoryAccess = 'on' | 'off' | 'unset';
+// Whether a runner gets the files. `off` is the user's no: it doesn't, and
+// removes the copy it has. Nothing but their switch ends it, so it's kept
+// apart from the runner's row (memoryOff), which goes with a purge and whose
+// own word a backend from before API 202 clears with the key.
+export type MemoryAccess = 'on' | 'off';
 
 export async function findMemoryAccess(ctx: { db: QueryCtx['db'] }, runnerId: string): Promise<MemoryAccess> {
   const row = await ctx.db.query('runners').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).unique();
-  return row?.memoryAccess ?? 'unset';
+  return row?.memoryAccess ?? ((await offRow(ctx, runnerId)) ? 'off' : 'on');
 }
 
-// Back to never chosen: a new key for a runner id may be another machine
-// under it, so it starts with nothing, as its shared logins do.
-export async function clearMemoryAccess(ctx: Db, runnerId: string): Promise<void> {
-  const row = await ctx.db.query('runners').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).unique();
-  if (row?.memoryAccess !== undefined) await ctx.db.patch('runners', row._id, { memoryAccess: undefined });
+const offRow = (ctx: { db: QueryCtx['db'] }, runnerId: string) => ctx.db.query('memoryOff').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).unique();
+
+/** Keeps the user's no for a runner, or ends it. */
+export async function noteMemoryOff(ctx: Db, runnerId: string, off: boolean): Promise<void> {
+  const row = await offRow(ctx, runnerId);
+  if (off && !row) await ctx.db.insert('memoryOff', { runnerId });
+  if (!off && row) await ctx.db.delete('memoryOff', row._id);
 }

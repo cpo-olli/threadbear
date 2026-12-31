@@ -7,7 +7,7 @@ import type { Dump } from '../support/driver.ts';
 import type { ThreadbearWorld } from '../support/world.ts';
 
 type AppPanel = { title: string; open: boolean; showing: boolean; shows: 'start' | 'reading' | 'page' | 'rows' | 'signIn' | 'note'; signIn: { says: string; about: string | null }[] | null; line: string | null; rows: string[]; start: string[] | null };
-type Button = { title: string; badge?: number | null; says?: string };
+type Button = { title: string; tip?: string; badge?: number | null; says?: string };
 type PageInfo = { key: string; title?: string; hidden?: boolean; loading?: boolean; loads?: number };
 
 const called = (d: Dump, title: string) => (d as { appPanels?: AppPanel[] }).appPanels?.find((p) => p.title === title);
@@ -22,8 +22,7 @@ const shown = (world: ThreadbearWorld, title: string, what: string, test: (p: Ap
 const next = (world: ThreadbearWorld, title: string, says: object) => world.app.do({ cmd: 'mock', method: 'appPanelSays', params: { title, says } });
 
 Then('the right rail ends with {string}', async function (this: ThreadbearWorld, titles: string) {
-  // Less Setup and hooks, which is at the foot.
-  await this.until(`the right rail ending ${titles}`, (d) => right(d).map((b) => b.title).filter((t) => t !== 'Setup and hooks').slice(-titles.split(' | ').length).join(' | ') === titles);
+  await this.until(`the right rail ending ${titles}`, (d) => right(d).map((b) => b.title).slice(-titles.split(' | ').length).join(' | ') === titles);
 });
 
 Then('the right rail has only {string}', async function (this: ThreadbearWorld, titles: string) {
@@ -43,12 +42,38 @@ Then("the rail's {string} button is for {string}", async function (this: Threadb
   await this.until(`${title} for ${project}`, (d) => right(d).some((b) => b.title === title && b.says?.split('\n')[0] === `${title}, for ${project}`));
 });
 
+/** The middle of a button on the right rail, by its tip as the dump has it. */
+const where = async (world: ThreadbearWorld, title: string) => {
+  const d = await world.until(`${title} on the right rail`, (x) => right(x).some((b) => b.title === title) && x);
+  const tip = right(d).find((b) => b.title === title)!.tip ?? title;
+  const drawn = (JSON.parse(await world.app.do({ cmd: 'labels' })) as { label: string; role: string | null; x: number; y: number }[]).filter((l) => l.role === 'Button' && l.label === tip.slice(0, 80));
+  assert.equal(drawn.length, 1, `one button called "${tip}"`);
+  return { x: drawn[0]!.x, y: drawn[0]!.y };
+};
+const noted = new WeakMap<ThreadbearWorld, { x: number; y: number }>();
+
+Then("I note where the rail's {string} button is", async function (this: ThreadbearWorld, title: string) {
+  noted.set(this, await where(this, title));
+});
+
+Then("the rail's {string} button hasn't moved", async function (this: ThreadbearWorld, title: string) {
+  assert.deepEqual(await where(this, title), noted.get(this));
+});
+
 Then('the app-wide panel {string} shows {string}', async function (this: ThreadbearWorld, title: string, rows: string) {
   await shown(this, title, `showing ${rows}`, (p) => p.shows === 'rows' && p.rows.join(' | ') === rows);
 });
 
 Then('the app-wide panel {string} is closed', async function (this: ThreadbearWorld, title: string) {
   await this.until(`${title} closed`, (d) => called(d, title)?.open === false);
+});
+
+Given('an agent has worked with Full access in the project of the app-wide panel {string}', async function (this: ThreadbearWorld, title: string) {
+  await this.app.do({ cmd: 'mock', method: 'appPanelSays', params: { title, says: {}, panel: { opens: true } } });
+});
+
+Given('an agent that asks first has just started there', async function (this: ThreadbearWorld) {
+  await this.app.do({ cmd: 'mock', method: 'appPanelAsks', params: {} });
 });
 
 Then("there's no app-wide panel {string}", async function (this: ThreadbearWorld, title: string) {
