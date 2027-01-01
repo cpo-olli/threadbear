@@ -45,7 +45,18 @@ while it's on its own; a thin strip along its top still lets you drag it.
 The same menu closes the panel, or folds the sidebar away with Collapse
 Sidebar, and shows the key for each that has one.
 
-The icons down the right edge of the window open and close the thread's own
+Click **Hide Panels** at the top of the right edge (⌥⌘P) to give the
+conversation more room. The side pane slides out with all its tabs,
+including files saved with the window. The icons stay put. With Reduce
+Motion on, the pane opens and closes instantly.
+Click **Show Panels** in the same spot to bring back your tabs at the same width,
+with the same one selected. If there are no tabs to restore and Highlights
+is in a separate window, **Show Panels** opens Files on the right. If Files
+also has its own window, it moves back into the main window. Highlights
+stays separate. Clicking another icon opens that panel straight away.
+Files you dragged into their own split or window stay visible.
+
+The icons below it open and close the thread's own
 panels: Highlights at the top, one for each panel its plugins add, the
 Browser while it has pages for the thread, and Files. At the foot are the ones
 that are there whatever's open, which plugins add too (see [Plugins](plugins.md)),

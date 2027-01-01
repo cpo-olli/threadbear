@@ -262,6 +262,19 @@ limit (see Usage below). None of these have a sandbox or
 going back to an earlier message yet, and Threadbear only updates
 their CLIs when you press Update in the Updates panel.
 
+**Settings > Models > New threads** sets the default pool, model and reasoning
+for new threads. Pick a provider's tab (Codex, Claude or another login), then
+choose its model with the usual model picker and its reasoning level. Levels
+follow the selected model; a provider without reasoning controls says so.
+Use provider defaults clears that provider's model and reasoning choices.
+Changes save automatically and take effect for new threads straight away.
+
+Once you save here, a model, reasoning level or pool you pick in a new thread's
+message box is for that thread only. The next thread goes back to these saved
+defaults. A folder with its own pool still starts there, and existing threads
+keep their settings. Before you save here, Threadbear keeps its previous
+last-used behavior. Background jobs have their own settings below.
+
 Titles, the librarian and Wake when… run on any small-job provider in the
 pool you pick in Settings > Models (Claude, Codex, Grok or OpenCode); with
 none picked or no supported login in the pool, threads keep the first line
@@ -511,6 +524,21 @@ options for something you're exploring), and asks before starting any.
 Each one you say yes to starts on that login, so it spends the week that
 would otherwise go to waste. Pressing it again while that thread is still
 open takes you back to it.
+
+That original thread collects the results too. It links to each independent
+job's full report, waits for the jobs that are still running, then reads
+their reports and gives a dated digest here. The jobs stay in your inbox
+when they finish, and their reports still open from those links after you
+archive them; desktop Highlights also lists **Threads it started**.
+
+Each batch gets at most one fallback check, two hours after launch. If
+everything is accounted for earlier, the agent cancels the check. Otherwise
+it reports what is ready and what failed, stopped, needs you or is still
+pending, then closes that collection round. Unfinished jobs carry on;
+ask the original thread to collect them again later. This is guidance to
+the agent using ordinary waits and schedules, not a guarantee against
+duplicate summaries after an interrupted session. A repeat nudge does not
+approve or launch the same jobs again.
 
 Threadbear also does this by itself, with "Tell me when a week's about to
 go unused" in Settings › General › Usage (on to begin with). A day before

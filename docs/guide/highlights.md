@@ -6,7 +6,7 @@
 Highlights is the panel beside the thread that collects what the thread
 has made and shared, so you can find it without scrolling back through
 the conversation. It fills in by itself as the agent works. Its icon is
-the pin at the top of the right-hand edge, which gets a dot while the
+the pin below the panel toggle on the right. It gets a dot while the
 last reply has things for you to do.
 
 From the top, and only when there's something to show:
@@ -124,7 +124,8 @@ or a row under Pull requests in Highlights, opens as a panel beside Highlights i
 browser, as does Open in Panel in its right-click menu (⌘-click still goes to
 the browser). In the desktop app only, and it needs the `gh` command line
 tool installed and signed in (`gh auth login`); it acts on GitHub as
-whoever that is. A PR a reply names (`#72`) is a pill with its number and the
+whoever that is, or as the login the PR's project uses (see GitHub logins
+below). A PR a reply names (`#72`) is a pill with its number and the
 first words of its title. The tab at its front is green while it's open, grey as
 a draft, purple once merged and red if closed, and it's what tells a PR from a
 task with the same number. Click it to open the PR, or drag it into the message
@@ -218,6 +219,33 @@ into another split or a window of its own and it stays open across threads
 until you close it. To open pull request links like any other web link
 instead, turn off Settings > Appearance > Panels > Open pull requests in the
 pane.
+
+### GitHub logins
+
+With more than one account signed in to `gh` (`gh auth status` lists
+them), `gh` uses the active one for everything. To have a project's threads
+use another, name it for the project in runner.json in the data folder:
+
+```json
+"githubLogins": {
+  "projects": { "p_4b413d77": "work-login" },
+  "owners": { "Work-Org": "work-login" }
+}
+```
+
+The project's id is in `read_project`'s answer (ask a thread). Then for
+threads in that project, following workflow runs (Highlights' Runs and
+`waitForRuns`), the done card's look for a pushed branch's PR, and PR auto-fix
+run as that login. So does `gh` in the thread's own shell, from its next
+start: the thread is told the login's name, and the `gh` Threadbear puts first
+on its `PATH` reads that login's token from `gh` for each call, so the token
+never sits in the thread's environment. The PR panel, the marks on PR links,
+Highlights' Pull requests and a project's Pull requests list don't know which
+thread asked, so they use the
+login of a thread in such a project that has a PR or run in that repo, else
+the repo owner's login under `owners`, else the active one. A thread in no
+project with a login, or a login `gh` hasn't got, works as before. Changes to
+runner.json count straight away; no restart.
 
 ### Pins
 
