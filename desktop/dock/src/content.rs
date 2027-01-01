@@ -51,7 +51,8 @@ pub trait DockContent: 'static {
         None
     }
 
-    /// False for a panel the app always keeps (the transcript): no ×, no Close.
+    /// False for a panel the app always keeps (the transcript, the sidebar):
+    /// no ×, no Close.
     fn closable(&self, panel: &str, cx: &App) -> bool {
         let _ = (panel, cx);
         true
@@ -90,13 +91,29 @@ pub trait DockContent: 'static {
         let _ = (panel, cx);
         Vec::new()
     }
+
+    /// The key that closes the panel he's in, shown beside Close on the
+    /// right-click menu ("⌘W"). None: no key shown.
+    fn close_shortcut(&self) -> Option<SharedString> {
+        None
+    }
+
+    /// What the menu has where Close would be, for a panel that isn't
+    /// `closable` but can be put out of sight (Threadbear's sidebar, folded).
+    fn in_place_of_close(&self, panel: &str, cx: &App) -> Option<DockMenuItem> {
+        let _ = (panel, cx);
+        None
+    }
 }
 
-/// One of the app's items in a panel's right-click menu (`menu_items`).
+/// One of the app's items in a panel's right-click menu (`menu_items`,
+/// `in_place_of_close`).
 #[derive(Clone)]
 pub struct DockMenuItem {
     pub label: SharedString,
     pub icon: Option<gpui_kit::assets::IconName>,
+    /// Its key as the menus show it ("⌘/"), if it has one.
+    pub shortcut: Option<SharedString>,
     pub on_click: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
@@ -173,6 +190,9 @@ pub(crate) fn popup_item(item: DockMenuItem) -> gpui_kit::component::menu::Popup
     let mut row = gpui_kit::component::menu::PopupMenuItem::new(item.label);
     if let Some(icon) = item.icon {
         row = row.icon(gpui_kit::component::Icon::new(icon));
+    }
+    if let Some(shortcut) = item.shortcut {
+        row = row.shortcut(shortcut);
     }
     row.on_click(move |_, window, cx| on_click(window, cx))
 }

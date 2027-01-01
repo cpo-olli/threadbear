@@ -433,9 +433,10 @@ The machine's own [boot step](../convex/cloudFly.ts) puts the release on the
 disk and hands over to [fly-runner.sh](../runner/scripts/fly-runner.sh),
 under the unprivileged `node` user, with its home at `/data`. The image
 brings Node and git. Each boot then runs the
-[tools script](../runner/scripts/cloud-tools.sh), which puts Claude Code and
-GitHub's `gh` in `/data/.local/bin` when they aren't there, checking each
-download first. The runner installs its own Codex and keeps Claude Code and
+[tools script](../runner/scripts/cloud-tools.sh), which puts Claude Code,
+GitHub's `gh` and Bun in `/data/.local/bin` when they aren't there, checking each
+download first. It also gives `/data` a `.profile` with that folder on the PATH,
+as Codex runs commands in a login shell, which wouldn't look there. The runner installs its own Codex and keeps Claude Code and
 Codex up to date, as on any machine. Fly's disk reads about 16 MB a second,
 so the runner remembers its check of the Codex files
 ([codex-integrity.ts](../runner/src/updates/codex-integrity.ts)) and reads

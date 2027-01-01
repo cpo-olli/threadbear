@@ -1,0 +1,10 @@
+# What install.sh downloads for GitHub's Android jobs: SHA-256, then the address.
+# In order: Temurin JDK 17, Android platform 37.0, and build-tools 36.0.0 (the
+# version this Android Gradle plugin uses by itself). To move one on: take
+# Temurin's hash from its release's own .sha256.txt, and for Google's check the
+# download against the SHA-1 in https://dl.google.com/android/repository/repository2-3.xml
+# before writing its SHA-256 here. install.sh names both SDK versions too, and
+# platform-package.xml describes the platform, so change those with them.
+0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4 https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz
+840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d https://dl.google.com/android/repository/platform-37.0_r02.zip
+5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b https://dl.google.com/android/repository/build-tools_r36_linux.zip

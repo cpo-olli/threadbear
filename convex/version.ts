@@ -1067,4 +1067,13 @@
 //    runner or app is right too. An `off` is kept in memoryOff, through a purge,
 //    a new key and a rollback, and can be set (and is listed) before a runner
 //    first connects.
-export const API_VERSION = 202;
+// 203: agents outside Threadbear, over MCP (mcp.ts, outsideAgents.ts;
+//    docs/protocol/outside.md, "Agents connected over MCP"), an experiment.
+//    sync:heartbeat takes `outsideAgents`, on or off at that computer, and
+//    sync:upsertThreads takes a thread's `offered` ({ folder }), the ones such
+//    an agent may see and write in. What it sends is an `outside` command, queued
+//    only for a runner that says on, whose answer is kept (`result`, and
+//    `resultThreadId` for a thread it started). relay:queueCommand and
+//    relay:fileRequest refuse `outside: "mcp"` for a runner that says neither.
+//    A runner sends any of it, and passes that mark on, only with 203 or later.
+export const API_VERSION = 203;

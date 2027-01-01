@@ -28,6 +28,12 @@ test('sender extracts agent thread title and id for Desktop-style left-aligned c
     body: 'Carry on.',
     kind: 'move',
   });
+  assert.deepEqual(sender({ role: 'user', text: '[Sent by the connected agent "Claude"]\n\nIs it done?' }), {
+    who: 'From Claude, an agent outside Threadbear',
+    body: 'Is it done?',
+    kind: 'agent',
+  });
+  assert.equal(sender({ role: 'user', origin: 'phone', text: '[Sent by the connected agent "Claude"]\n\nHi' }), undefined, 'typed on the phone');
 });
 
 test("a follow-up's links read as their words, not raw Markdown", () => {

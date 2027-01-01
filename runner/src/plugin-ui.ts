@@ -719,7 +719,9 @@ function reachOf(ui: PluginUi): PluginReach[] {
         // Not the yes to a page at a port of the plugin's own choosing, which
         // a later version could then swap this for without asking.
         add('page', [c.id, c.url], `Show the page it serves${c.url.includes('{threadId}') ? ", and tell it which of your threads you're in" : ''}`, c.url);
-        if (c.countAt !== undefined) add('ask', [c.id, c.countAt], `Ask what it started for a count, by itself while it runs, at most every minute${c.countAt.includes('{threadId}') ? ' for each thread in your inbox, and tell it which thread' : ''}:`, countAddress(c.url, c.countAt));
+        // The yes is to asking what this button starts, there: a later version
+        // that starts another, or asks at another address, asks you again.
+        if (c.countAt !== undefined) add('ask', [c.id, c.title, countAddress(c.url, c.countAt), ...c.run!], `Ask what “Start ${name}” started for a count, by itself while it runs, at most every minute${c.countAt.includes('{threadId}') ? ' for each thread in your inbox, and tell it which thread' : ''}:`, countAddress(c.url, c.countAt));
         continue;
       }
       const which = portIsRead(c.url) ? 'Show this page from this computer, at whatever port it picks' : c.url.includes('{threadId}') ? 'Show this page' : 'Show the page';

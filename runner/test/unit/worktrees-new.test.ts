@@ -52,6 +52,9 @@ test('a new thread in an opted-in repo gets its own worktree, cwd, setup run, br
   assert.equal(s.opts.cwd, path.join(wt, 'runner'), 'the same subfolder of the worktree');
   assert.match(s.opts.instructions ?? '', new RegExp(`own git worktree of proj at ${wt}, on the branch thread/${id8}, made from main`));
   assert.match(s.opts.instructions ?? '', /run `tb land` in the worktree/);
+  assert.match(s.opts.instructions ?? '', /Full access[^.]*background/);
+  assert.match(s.opts.instructions ?? '', /Auto or Ask[^.]*foreground[^.]*approval/);
+  assert.match(s.opts.instructions ?? '', /7200000 ms/);
   assert.equal(sh(wt, 'git rev-parse --abbrev-ref HEAD'), `thread/${id8}`);
   assert.equal(sh(wt, 'git rev-parse HEAD'), sh(main, 'git rev-parse main'));
   assert.ok(fs.existsSync(path.join(wt, '.setup-ran')), 'setup ran in the worktree root');

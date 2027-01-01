@@ -44,6 +44,9 @@ export type CloudStartsDeps = {
   repo(cwd: string): Promise<{ repo?: Repo; note?: string }>;
   // The login it's on, or with a pool, all it could be on.
   logins(rec: ThreadRecord): Login[];
+  // What a thread with no model or effort of its own runs on here, from its
+  // login's settings: Cloud's login has none of those.
+  loginDefaults(rec: ThreadRecord): { model?: string; effort?: string };
   // This Mac's Claude logins sent there, if they're to be.
   shareLogins(runnerId: string): Promise<{ state: string; message?: string }>;
   prepare(runnerId: string, p: { id: string; repo?: Repo; logins: { provider: string; email: string }[] }): Promise<Prepared>;
@@ -410,7 +413,12 @@ export class CloudStarts {
       }
       if (!next) throw new Error('Its message was taken back, so there is nothing to start on Cloud.');
       if (next.videos?.length) throw new Error(given.size || !place.cwd ? "Videos can't go to Cloud yet, and the rest of this has started there. Take that message back, then try again." : "Videos can't go to Cloud yet. Run this here, or send it without them.");
-      const ask = (rec: ThreadRecord, q: QueuedSend): Ask => ({ ...asCloudMessage(q), ...place, ...(rec.model ? { model: rec.model } : {}), ...(rec.effort ? { effort: rec.effort } : {}), permissionMode: rec.permissionMode });
+      const ask = (rec: ThreadRecord, q: QueuedSend): Ask => {
+        const own = this.deps.loginDefaults(rec);
+        const model = rec.model ?? own.model;
+        const effort = rec.effort ?? own.effort;
+        return { ...asCloudMessage(q), ...place, ...(model ? { model } : {}), ...(effort ? { effort } : {}), permissionMode: rec.permissionMode };
+      };
       const first = !given.size && place.cwd !== undefined;
       const p = ask(now, next);
       // Its pictures go up first, and any of this may change meanwhile: then nothing's sent.

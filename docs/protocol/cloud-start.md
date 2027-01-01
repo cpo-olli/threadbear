@@ -107,6 +107,8 @@ wrote it, outside content, the most access its sender had).
   { id, messageId, note?, notOwner?, outside?, ceiling?, origin? }`: the new
   thread's id, the message's, and a line shown under the first. It makes the
   thread if it isn't there, and gives it the message if it hasn't had it.
+  A Codex thread with no `model` or `effort` picked goes with what its login
+  here is set to in `config.toml`, as Cloud's own sign-in has no such file.
 
 ## `cloudRunner.changed`
 

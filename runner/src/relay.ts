@@ -52,6 +52,7 @@ import { picturesSaid, withoutCountLine } from './pictures.ts';
 import { mayHaveArrived } from './network-cause.ts';
 import { CARRY_ON_API_VERSION, CARRY_ON_GONE, CARRY_ON_TEXT_MAX, EFFORT_LEVELS, ErrorCode, MISSING_LOGIN_PREFIX, REMOTE_ACCESS_MODES, RpcError, isEffortLevel, isPermissionMode, isRemoteAccessMode, remoteCreateMode, type Account, type AgentMark, type AskAnswer, type CouncilProgress, type DesignReview, type ImageRef, type LabReviewLedger, type MailReply, type ReviewDraft, type ReviewShot } from './protocol.ts';
 import type { FromMac } from './runner/new-threads.ts';
+import { heldWhatever, strictest } from './runner/outside.ts';
 import { WAITING_FOR } from './wait-state.ts';
 import { wireAnswers } from './runner/messages.ts';
 import { PUT_AWAY, RelayOverrides, UNTIL_RESTART, type OverrideKey, type OverridePatch } from './relay-overrides.ts';
@@ -127,6 +128,9 @@ const PICTURES_API = 63;
 const AGENT_SEND_API = 134;
 // A `create` command says the thread that asked is held back by outside content.
 const HELD_CREATE_API = 135;
+// From this one it refuses an agent outside Threadbear's mark (`outside: "mcp"`)
+// for a runner too old to keep a thread held by it (convex/relay.ts).
+const HELD_BY_AGENTS_API = 203;
 // A `create` command says an agent's thread asked for it, and which (`by:
 // "agent"`, `starter`).
 const AGENT_CREATE_API = 136;
@@ -2313,6 +2317,7 @@ export class Relay {
         const tools = !agent && p.origin === 'runner';
         if (tools) this.needsBackend(w, RUNNER_SEND_API, "A note from Threadbear's own tools to a thread");
         const reach = { ...(isPermissionMode(p.ceiling) ? { ceiling: p.ceiling } : {}), ...(typeof p.outside === 'string' && p.outside ? { outside: p.outside.slice(0, 40) } : {}) };
+        if (heldWhatever(reach.outside)) this.needsBackend(w, HELD_BY_AGENTS_API, 'A message from a thread held by an agent outside Threadbear, to a thread');
         const whose = agent
           ? { by: 'agent', ...reach }
           : tools
@@ -2714,7 +2719,8 @@ export class Relay {
     // The thread asking is held back by outside content: the new one starts
     // held back there too (runner/outside.ts). A backend from before would
     // drop the mark and start it free, so nothing is sent through one.
-    if (typeof p.outside === 'string' && p.outside) {
+    const outside = strictest(typeof p.outside === 'string' ? p.outside : undefined, own.cloud?.outside);
+    if (outside) {
       let src: RelaySource;
       try {
         src = this.src();
@@ -2722,8 +2728,8 @@ export class Relay {
         throw notSent(e);
       }
       // Nothing went: a request the main Mac claimed for this can be started again (cross-runner.ts).
-      if ((src.apiVersion ?? 0) < HELD_CREATE_API) throw notSent(new RpcError(ErrorCode.other, `Starting a thread on ${this.runnerName(runnerId)} from a thread outside content holds back works once your Convex backend is updated, which happens with the next runner update.`));
-      args.outside = p.outside.slice(0, 40);
+      if ((src.apiVersion ?? 0) < (heldWhatever(outside) ? HELD_BY_AGENTS_API : HELD_CREATE_API)) throw notSent(new RpcError(ErrorCode.other, `Starting a thread on ${this.runnerName(runnerId)} from a thread outside content holds back works once your Convex backend is updated, which happens with the next runner update.`));
+      if (typeof p.outside === 'string' && p.outside) args.outside = p.outside.slice(0, 40);
     }
     if (own.cloud) args.cloud = own.cloud;
     const started = this.deps.clock.now();

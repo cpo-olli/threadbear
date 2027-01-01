@@ -458,8 +458,8 @@ function network(t: string): View | undefined {
 }
 
 function outside(t: string): View | undefined {
-  if (t.startsWith('An email started this, so') || t.startsWith('Something from outside started this, so')) {
-    return view('outside', false, t.startsWith('An email') ? 'Held after an email' : 'Held after outside content', t.includes('read-only') ? 'read-only until you write' : 'asks before sending');
+  if (t.startsWith('An email started this, so') || t.startsWith('An agent outside Threadbear started this, so') || t.startsWith('Something from outside started this, so')) {
+    return view('outside', false, t.startsWith('An email') ? 'Held after an email' : t.startsWith('An agent') ? 'Held after an outside agent' : 'Held after outside content', t.includes('read-only') ? 'read-only until you write' : 'asks before sending');
   }
   if (t.startsWith("You've written here, so its agent is back") || t.startsWith('You switched to Full access, so ') || t.startsWith('You turned off holding threads after an email')) return view('outside', false, 'Hold lifted');
   return undefined;

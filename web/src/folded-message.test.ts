@@ -38,6 +38,7 @@ test('schedules and other threads fold to their gist', () => {
   assert.ok(long!.gist.endsWith('…'));
 
   assert.equal(user('[Sent by the agent in the thread "T" (12345678)]\n\n**Doorbell is live**\n\nIt ran. More.')?.gist, 'Doorbell is live', "send_message's subject leads");
+  assert.deepEqual(user('[Sent by the connected agent "Claude"]\n\nIs it done? Say when.'), { kind: 'agent', title: 'Claude, outside Threadbear', threadId: '', gist: 'Is it done?' });
   assert.equal(user('[Sent by the agent before moving to /tmp]\n\nGo.'), undefined, "a move's note stays a card");
   assert.equal(user('Woke for mail', 'runner'), undefined);
   assert.equal(user("Mike's own words"), undefined);

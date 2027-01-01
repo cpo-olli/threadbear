@@ -124,7 +124,7 @@ Feature: Tasks across projects
     And I choose "Changed column" in the menu
     # No room for it beside the threads list. With the list gone there is.
     Then the thread has 0 task controls named "Sort by when it last changed, newest first"
-    When I choose "Collapse Threads" from the menu bar
+    When I choose "Collapse Sidebar" from the menu bar
     Then the thread has 1 task control named "Sort by when it last changed, newest first"
 
   @projects.tasks @task-workspace

@@ -795,6 +795,11 @@ private func properties(of data: Data) -> [CFString: Any] {
     let move = PhoneMessage(seq: 2, role: .user, text: "[Sent by the agent before moving to ~/code/x]\nCarry on.", at: at)
     #expect(move.agentHeader?.movedTo == "~/code/x")
     #expect(move.agentHeader?.body == "Carry on.")
+    let outside = PhoneMessage(seq: 6, role: .user, text: "[Sent by the connected agent \"Claude\"]\n\nIs it done?", at: at)
+    #expect(outside.agentHeader?.connected == "Claude")
+    #expect(outside.agentHeader?.threadId == "")
+    #expect(outside.agentHeader?.body == "Is it done?")
+    #expect(PhoneMessage(seq: 7, role: .user, text: "[Sent by the connected agent \"\"]\nHi", at: at).agentHeader == nil)
     // Mike's own words, a schedule's and the assistant's never are.
     #expect(PhoneMessage(seq: 3, role: .user, text: "Ship it", at: at).agentHeader == nil)
     #expect(PhoneMessage(seq: 4, role: .user, text: move.text, origin: "schedule", at: at).agentHeader == nil)

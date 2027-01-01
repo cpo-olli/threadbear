@@ -5,6 +5,7 @@
 // until a restart). No CLI is ever spawned: claudePath points nowhere.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -12,6 +13,7 @@ import { makeHarness } from '../helpers/fakes.ts';
 import { tmpDir } from '../helpers/tmp.ts';
 import { patiently } from '../helpers/patience.ts';
 import { readToken } from '../../src/config.ts';
+import { connectedHeader } from '../../src/connected-agent.ts';
 import { PLUGIN_SCHEMA_V1 } from '../../src/agent-plugins.ts';
 import { engineProblem } from '../../src/plugin-engine.ts';
 import { PLUGIN_NAMESPACE } from '../../src/plugin-ui.ts';
@@ -23,7 +25,7 @@ import { ErrorCode } from '../../src/protocol.ts';
 import { nullLogger } from '../../src/log.ts';
 
 // The real runner on `home`, and what it's said and logged.
-function startRunner(t: TestContext, home: string, more: () => string = () => '') {
+function startRunner(t: TestContext, home: string, more: () => string = () => '', env: NodeJS.ProcessEnv = {}) {
   let out = '';
   const proc = spawn(process.execPath, ['src/main.ts'], {
     cwd: path.join(import.meta.dirname, '..', '..'),
@@ -41,6 +43,7 @@ function startRunner(t: TestContext, home: string, more: () => string = () => ''
       THREADBEAR_CLI_UPDATES: 'off',
       THREADBEAR_SUPERVISED: '',
       THREADBEAR_DEV_RUNNER: '',
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -134,6 +137,87 @@ test('threads handed over all through startup are taken in by the real runner', 
   assert.ok(inTime >= EARLY, `some while it started (${inTime})`);
   // Its own now: an older runner's are listed too, but its drain port has let go of them all.
   assert.deepEqual(await listed(client), [...ids].sort());
+});
+
+// The third review of agents over MCP (31 Dec 2026): a queue starts here before
+// most of main.ts has run. Whether agents may reach a thread wasn't known yet,
+// and that was taken for no, so what they'd sent was thrown away.
+test("what an agent over MCP left waiting goes in as the real runner takes its thread in, held, and never where it's private", { timeout: 240_000, skip: process.platform === 'win32' }, async (t) => {
+  const h = makeHarness();
+  const { home } = h;
+  const token = readToken(home);
+  const [cliHome, main, open, secret] = ['cli', 'main', 'open', 'secret'].map((n) => fs.realpathSync(tmpDir(n))) as [string, string, string, string];
+  const cli = path.join(cliHome, 'claude');
+  fs.writeFileSync(cli, `#!/bin/sh\nHOME='${cliHome}' exec '${process.execPath}' '${path.join(import.meta.dirname, '..', 'helpers', 'fake-sprite-claude.mjs')}' "$@"\n`, { mode: 0o755 });
+  const message = `${connectedHeader('Claude')}\n\nsay shipped`;
+  const start = (cwd: string) => {
+    const { id } = h.runner.create({ text: 'Release', accountId: 'claude-main', cwd, permissionMode: 'full' }).thread;
+    h.adapter.last.init();
+    return id;
+  };
+  // Each mid-turn on the older runner: one with the message queued, one with it kept from when
+  // the thread was on Codex and the user's own queued, and one whose folder is private by now.
+  const [queued, kept, hidden] = [start(open), start(open), start(secret)];
+  for (const id of [queued, hidden]) h.runner.send(id, message, [], { notOwner: true, outside: 'mcp', queue: true, ceiling: 'full' });
+  h.runner.threads.get(kept)!.rec.heldMail = [{ text: message, at: new Date().toISOString(), source: 'mcp' }];
+  h.runner.send(kept, 'say mine', [], { queue: true });
+  const ids = [queued, kept, hidden];
+  const turns = [...h.adapter.sessions];
+  // And one no runner has: hibernating with it queued, its time up while none was running.
+  const woken = start(open);
+  h.adapter.last.result('completed');
+  await patiently(() => h.runner.get(woken).status === 'idle');
+  const asleep = structuredClone(h.runner.threads.get(woken)!.rec);
+  fs.writeFileSync(path.join(home, 'runner.json'), JSON.stringify({ outsideHold: false, experiments: { outsideAgents: true }, models: { privateFolders: [secret] } }));
+  const old = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'main.ts'], { stdio: 'ignore' });
+  t.after(() => old.kill('SIGKILL'));
+  const left = new Set(ids);
+  await h.runner.beginDrain(ids, {
+    onHandedOver: (threadId) => {
+      left.delete(threadId);
+      h.runner.publish({ method: 'drain.handedOver', params: { threadId } });
+    },
+  });
+  h.runner.store.save({ ...asleep, snoozedUntil: new Date(Date.now() - 1000).toISOString(), queue: [{ turnId: randomUUID(), text: message, images: [], notOwner: true, outside: 'mcp', ceiling: 'full' }] });
+  // All handed over while the new runner is still connecting, so they're the first thing it starts.
+  const backlog = h.runner.backlog.bind(h.runner);
+  const subscribed = new Set<string>();
+  h.runner.backlog = (threadId, afterSeq) => {
+    const r = backlog(threadId, afterSeq);
+    if (subscribed.add(threadId).size < ids.length) return r;
+    for (const s of turns.splice(0)) s.result('completed');
+    return patiently(() => !left.size).then(() => r) as unknown as typeof r;
+  };
+  const drain = new RpcServer({ host: '127.0.0.1', port: 0, token, runner: h.runner, log: nullLogger, onlyOwn: true, methods: { 'drain.hello': () => ({ pid: old.pid, version: 'old', threads: ids, holdsAgents: true }) } });
+  t.after(() => drain.close());
+  const { port } = await drain.listen();
+  writeDrainInfo(home, { pid: old.pid!, port, version: 'old', since: new Date().toISOString(), threads: ids, auth: 'challenge' });
+  const { logged, reached, listening } = startRunner(t, home, () => `${left.size} still on the older runner, `, { THREADBEAR_CLAUDE_PATH: cli, THREADBEAR_CLAUDE_MAIN_DIR: main });
+  const client = await (await listening())();
+  type Row = { type: string; text?: string; outside?: true };
+  const rows = new Map<string, Row[]>();
+  const said = (id: string, type: string) => (rows.get(id) ?? []).filter((e) => e.type === type).map((e) => e.text ?? '');
+  const settled = (id: string) => said(id, 'assistant.text').length > 0 || said(id, 'system.note').some((n) => n.includes('was waiting here'));
+  const look = setInterval(() => {
+    for (const id of [...ids, woken]) void client.call<{ events: Row[] }>('threads.events', { threadId: id }).then((r) => rows.set(id, r.events)).catch(() => {});
+  }, 100);
+  t.after(() => clearInterval(look));
+  await reached('done with them all', () => [...ids, woken].every(settled));
+  const dropped = (id: string) => said(id, 'system.note').filter((n) => n.includes("agents outside Threadbear can't reach this thread any more"));
+  assert.deepEqual(ids.map((id) => dropped(id).length), [0, 0, 1]);
+  // Known before the first queue starts: none had to wait, with the error that puts up.
+  assert.ok(!logged().includes('could not start a queued message'));
+  for (const id of [queued, woken]) {
+    assert.deepEqual([said(id, 'user.message').at(-1), said(id, 'assistant.text').at(-1)], [message, 'shipped']);
+    assert.ok(said(id, 'system.note').some((n) => n.startsWith('An agent outside Threadbear started this')), 'held');
+  }
+  assert.deepEqual(said(hidden, 'assistant.text'), []);
+  const { threads } = await client.call<{ threads: { id: string; outside?: { source: string }; permissionMode: string }[] }>('threads.list', { include: ['inbox', 'snoozed'] });
+  assert.deepEqual([...ids, woken].map((id) => threads.find((x) => x.id === id)).map((x) => [x?.outside?.source, x?.permissionMode]), [['mcp', 'auto'], [undefined, 'full'], [undefined, 'full'], ['mcp', 'auto']]);
+  // The kept one went along with the user's own.
+  assert.deepEqual(said(kept, 'assistant.text'), ['mine']);
+  const heard = fs.readdirSync(path.join(cliHome, '.claude', 'projects')).map((f) => (JSON.parse(fs.readFileSync(path.join(cliHome, '.claude', 'projects', f), 'utf8')) as { heard?: string[] }).heard?.join('\n') ?? '');
+  assert.equal(heard.filter((x) => x.includes('say mine') && x.includes(message)).length, 1);
 });
 
 test("a thread whose record can't be read as the real runner starts is said to be on its way, and is taken in once it can", { timeout: 240_000 }, async (t) => {

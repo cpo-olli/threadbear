@@ -7,7 +7,8 @@
 //
 // Menus: sort (the Inbox's sort button), moon (a row's Hibernate), row (a
 // row's right-click menu), plus (the composer's +), permission (its
-// permission chip) and panel (the Highlights panel's body, right-clicked).
+// permission chip), panel (the Highlights panel's body, right-clicked) and
+// sidebar (the sidebar's, on the Projects page).
 // Writes <menu>-<look>.png for each. TB_PLACE="x,y" moves the window first.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -63,7 +64,7 @@ const run = (...args: string[]) => execFileSync(helper, args).toString().trim();
 
 type Menu = {
   /** What's clicked, by its label (a prefix with `prefix`), and with which button. */
-  target: (row: string) => { label: string; prefix?: boolean; right?: boolean; hoverFirst?: string; below?: number; fromRight?: [number, number] };
+  target: (row: string) => { label: string; prefix?: boolean; right?: boolean; hoverFirst?: string; below?: number; fromRight?: [number, number]; fromLeft?: [number, number]; view?: string };
   /** The line put under the pointer once it's open. */
   item: string;
   /** The piece of the screen taken, from the click: left, top, width, height. */
@@ -77,6 +78,7 @@ const menus: Record<string, Menu> = {
   plus: { target: () => ({ label: 'Attach images or Markdown, change the folder or schedule the message' }), item: 'Attach images or Markdown…', region: [-20, -330, 340, 350] },
   permission: { target: () => ({ label: 'Full access' }), item: 'Ask before edits', region: [-60, -260, 410, 280] },
   panel: { target: () => ({ label: '', right: true, fromRight: [160, 620] }), item: 'Open in New Window', region: [-20, -10, 330, 200] },
+  sidebar: { target: () => ({ label: '', right: true, fromLeft: [250, 600], view: 'Projects (⌘3)' }), item: 'Collapse Sidebar', region: [-20, -10, 330, 200] },
 };
 
 const app = new GpuiDriver();
@@ -122,9 +124,13 @@ try {
         run('move', String(hx), String(hy));
         await sleep(600);
       }
+      if (target.view) {
+        await app.do({ cmd: 'click', tip: target.view });
+        await sleep(600);
+      }
       // A point in from the window's top right (the Highlights panel's
       // empty body), or the middle of what has the label.
-      const [x, y0] = target.fromRight ? [frame[0] + frame[2] - target.fromRight[0], frame[1] + target.fromRight[1]] : await at(target.label, target.prefix);
+      const [x, y0] = target.fromRight ? [frame[0] + frame[2] - target.fromRight[0], frame[1] + target.fromRight[1]] : target.fromLeft ? [frame[0] + target.fromLeft[0], frame[1] + target.fromLeft[1]] : await at(target.label, target.prefix);
       // Below the label: the panel's body under its bar, which has the menu.
       const y = y0 + (target.below ?? 0);
       await inFront(x, y);

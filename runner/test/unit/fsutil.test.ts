@@ -1,13 +1,13 @@
 // A new runner's start sweeps up temp files from atomic writes a crash cut
 // short. During a handover the old runner is still writing them without the
 // lock, so the sweep must leave a living process's alone (THREADBEAR-9).
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atomicWriteFileSync, copyRegular, guardRunnerPaths, inRunnerHome, openRegular, readRegular, removeTempFiles, removeTempFilesAsync } from '../../src/fsutil.ts';
+import { atomicWriteFileSync, copyRegular, guardRunnerPaths, inRunnerHome, openRegular, readRegular, removeTempFiles, removeTempFilesAsync, sleepSync } from '../../src/fsutil.ts';
 import { onlyOnWindows } from '../helpers/platform.ts';
 
 function tmpDir(): string {
@@ -22,18 +22,33 @@ const temps = (dir: string) => fs.readdirSync(dir).filter((n) => n.endsWith('.tm
 
 // Opens a file the way many Windows programs do (antivirus, the indexer, a
 // backup, a viewer): readable by others, but nobody may delete or rename it
-// while it is open. node can't open a file that way, so PowerShell does, and
-// lets go after `ms`. Resolves once the file is held.
-async function holdOpen(file: string, ms: number): Promise<ChildProcess> {
-  const q = file.replace(/'/g, "''");
-  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = [IO.File]::Open('${q}', 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${ms}; $s.Close()`], {
+// while it is open. node can't open a file that way, so PowerShell does.
+// Resolves once the file is held; letGo() returns once it no longer is. Both
+// ends talk through files, as the write under test holds this thread. It lets
+// go by itself after a minute, so a test that dies leaves nothing behind.
+async function holdOpen(file: string): Promise<{ letGo(): void; exited: Promise<void> }> {
+  const dir = tmpDir();
+  const go = path.join(dir, 'go');
+  const gone = path.join(dir, 'gone');
+  const q = (p: string) => `'${p.replace(/'/g, "''")}'`;
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = [IO.File]::Open(${q(file)}, 'Open', 'Read', 'Read'); $end = [DateTime]::UtcNow.AddMinutes(1); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); while (-not [IO.File]::Exists(${q(go)}) -and [DateTime]::UtcNow -lt $end) { [Threading.Thread]::Sleep(20) }; $s.Close(); [IO.File]::WriteAllText(${q(gone)}, '')`], {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
+  const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
   await new Promise<void>((resolve, reject) => {
     holder.stdout!.once('data', () => resolve());
+    holder.once('error', reject);
     holder.once('exit', () => reject(new Error('the holder ended before it held the file')));
   });
-  return holder;
+  return {
+    letGo() {
+      fs.writeFileSync(go, '');
+      for (const end = Date.now() + 90_000; !fs.existsSync(gone); sleepSync(20)) {
+        if (Date.now() > end) throw new Error('the holder never let go of the file');
+      }
+    },
+    exited,
+  };
 }
 
 test("the sweep leaves a living process's temp file, so its rename still works", (t) => {
@@ -102,23 +117,33 @@ test('atomicWriteFileSync writes a file, replaces it, and leaves no temp file', 
   assert.equal(removeTempFiles(dir), 0);
 });
 
-test('a file another program has open without allowing renames is replaced once it lets go, not reported as an error', onlyOnWindows('Only Windows refuses to replace a file that is open elsewhere'), async () => {
+test('a file another program has open without allowing renames is replaced once it lets go, not reported as an error', onlyOnWindows('Only Windows refuses to replace a file that is open elsewhere'), async (t) => {
   const dir = tmpDir();
   const file = path.join(dir, 'trust.json');
   fs.writeFileSync(file, '{"v":1}\n');
-  // The retries wait about 3.2 s in all (10, 25, 50, 100, 200, 400, 800, 1600 ms).
-  // The hold is short: 250 ms still makes the first four tries fail, so the
-  // retry is what is tested. The write still gave up now and then on GitHub's
-  // runner when the rest of the suite was busy, with the holder long gone, so
-  // something else (antivirus, scanning the new file) had it busy too; the
-  // budget was 1.6 s then.
-  const holder = await holdOpen(file, 250);
+  const holder = await holdOpen(file);
+  // The holder lets go when the fourth try is refused, not after a time: on a
+  // busy GitHub runner a PowerShell told to hold it for 250 ms could keep it
+  // past every retry (about 3.2 s), and the write rightly gave up.
+  const real = fs.renameSync.bind(fs);
+  let refused = 0;
+  const m = mock.method(fs, 'renameSync', (from: string, to: string) => {
+    try {
+      real(from, to);
+    } catch (e) {
+      if (++refused === 4) holder.letGo();
+      throw e;
+    }
+  });
+  t.after(() => m.mock.restore());
   try {
     atomicWriteFileSync(file, '{"v":2}\n');
+    assert.ok(refused >= 4, `refused ${refused} times`);
     assert.equal(fs.readFileSync(file, 'utf8'), '{"v":2}\n');
     assert.deepEqual(temps(dir), []);
   } finally {
-    await new Promise((r) => (holder.exitCode !== null ? r(null) : holder.once('exit', r)));
+    if (refused < 4) holder.letGo();
+    await holder.exited;
   }
 });
 

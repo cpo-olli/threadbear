@@ -255,7 +255,7 @@ export async function runner(extra: Extra = {}) {
     restart: async (between?: (db: DatabaseSync) => void) => {
       await c.s.close();
       if (between) {
-        const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'));
+        const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { timeout: 10_000 });
         between(db);
         db.close();
       }
@@ -401,7 +401,7 @@ export function cutAtEach(c: Runner, on: () => boolean = () => true) {
 
 // What the index has of the last try at the period starting at `t0` (-1: the last failure that was none's own).
 export function tryOf(c: { home: string }, t0: number) {
-  const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return db.prepare('SELECT at, fails, dseq, needs, put, early, lost FROM seg_tries WHERE t0 = ?').get(t0) as { at: number; fails: number; dseq: number; needs: number | null; put: number | null; early: number | null; lost: number | null } | undefined;
   } finally {

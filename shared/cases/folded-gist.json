@@ -60,6 +60,13 @@
         "text": "[Sent by the agent in the thread \"T\" (12345678)]\n\nNo full stop here"
       },
       "expect": "No full stop here"
+    },
+    {
+      "name": "a message from an agent outside Threadbear",
+      "input": {
+        "text": "[Sent by the connected agent \"Claude\"]\n\nIs the deploy done? Say when."
+      },
+      "expect": "Is the deploy done?"
     }
   ]
 }

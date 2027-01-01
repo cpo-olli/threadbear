@@ -224,6 +224,9 @@ class EngineProcess {
         this.send({ t: 'drop', id });
         this.settle(id, new PluginReadError(`took over ${Math.round((this.opts.readMs ?? READ_MS) / 1000)} seconds`));
       }, ms);
+      // It isn't pinged with nothing to do, so its silence counts from now. One
+      // that's already on a read gets no more time for being given another.
+      if (!this.jobs.size) this.heardAt = Date.now();
       this.idleChars = 0;
       this.idleMs = r.idleMs ?? this.opts.idleMs ?? IDLE_MS;
       this.jobs.set(id, { host: r.host, resolve, reject, timer, stop: new AbortController(), asks: 0, running: 0, queue: [] });

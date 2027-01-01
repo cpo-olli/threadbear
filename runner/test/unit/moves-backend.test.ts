@@ -409,7 +409,7 @@ test('the main Mac drops its own chunks for a move that ended before it was pack
 test("a thread moved to another Mac leaves the old Mac's projects at the switch", async () => {
   const s = await setup();
   await call(s.ctx, sync.setProjects, { key: OWNER, runnerId: LAPTOP, projects: [{ id: 'p_main', title: 'Main', folders: [], goals: '', state: '', notes: '', createdBy: 'mike', archived: false, createdAt: 'c', updatedAt: 'u', threadCount: 1 }] });
-  await s.owner.upsert(thread('T1', LAPTOP, { projects: [{ id: 'p_main', title: 'Main' }] }));
+  await s.owner.upsert(thread('T1', LAPTOP, { projects: [{ id: 'p_main', title: 'Main' }], offered: { folder: '/Users/m/x' } }));
   assert.equal(s.rows('projectThreads').length, 1);
   const { moveId } = await s.owner.start('T1', MINI);
   await s.owner.info(moveId);
@@ -420,6 +420,8 @@ test("a thread moved to another Mac leaves the old Mac's projects at the switch"
   const row = s.rows('threads').find((t) => t.threadId === 'T1')!;
   assert.equal(row.runnerId, MINI);
   assert.equal(row.projects, undefined);
+  // Nor is it on offer to agents outside Threadbear until the new Mac says so.
+  assert.equal(row.offered, undefined);
   assert.deepEqual(s.rows('projectThreads'), []);
   // And it stays out while Mac mini only adds replies.
   await s.mini.append('T1', 'later', 9);

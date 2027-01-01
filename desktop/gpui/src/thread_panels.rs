@@ -115,22 +115,24 @@ impl Threadbear {
     /// brings it back as it was. The activity bar stays. If Hide Threads had
     /// taken the panel out of the layout, this puts it back instead.
     pub(crate) fn toggle_threads_collapsed(&mut self, cx: &mut Context<Self>) {
-        if !self.dock.read(cx).layout().contains(THREADS) {
-            self.set_threads_collapsed(false, cx);
-            self.dock.update(cx, |m, cx| {
-                m.open(THREADS, DockDrop::window(DockEdge::Left), cx)
-            });
-            return;
+        if self.threads_showing(cx) {
+            self.set_threads_collapsed(true, cx);
+        } else {
+            self.unfold_threads(cx);
         }
-        let collapsed = !self.threads_collapsed();
-        self.set_threads_collapsed(collapsed, cx);
     }
 
     /// A view's icon in the activity bar, or Show Inbox and the rest in the
     /// Thread menu, bring the Threads panel back if ⌘/ folded it away, as
-    /// the Swift app's do.
+    /// the Swift app's do, or if Hide Threads took it out of the layout
+    /// (until 30 Dec 2026 the icons did nothing then).
     pub(crate) fn unfold_threads(&mut self, cx: &mut Context<Self>) {
         self.set_threads_collapsed(false, cx);
+        if !self.dock.read(cx).layout().contains(THREADS) {
+            self.dock.update(cx, |m, cx| {
+                m.open(THREADS, DockDrop::window(DockEdge::Left), cx)
+            });
+        }
     }
 
     /// Whether clicking the lit view's icon in the activity bar would change

@@ -35,6 +35,14 @@ Feature: Threads named in a reply
     When I open the message from "Tidy the imports in the uploader"
     Then the message from "Tidy the imports in the uploader" is open and taller
 
+  # One you connect over MCP (docs/protocol/outside.md, "Agents connected
+  # over MCP") has no thread here, so its name is only words.
+  @transcript.agentmessage
+  Scenario: A message from an agent outside Threadbear folds the same way, with no thread to open
+    When I open the thread "Morning brief"
+    And the outside agent "Claude" sends this thread "Is the brief done? Say when."
+    Then the outside agent's message is one line saying "Is the brief done?" with no thread chip
+
   # The GPUI app's dump says whether a row is in view; the Swift one's doesn't.
   @rich.threadchips @sidebar.keys
   Scenario: A thread chip brings that thread's row into view

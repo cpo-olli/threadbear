@@ -1224,7 +1224,9 @@ an image/video or showed visuals in its reply (inline images/pages or
 `mermaid`/`html` blocks outside code), or has a suggested follow-up that
 finishes the job once something happens ("release it once approved", "once he
 forwards them": `pendingStepWhy`), is never a skip, by rule, and no model
-is asked. Nor is a turn after an unread answer (`earlierAnswer`,
+is asked. Nor is one in a thread an agent outside Threadbear has written in
+since Mike last did (`agentWroteHere`; a helper like that isn't archived either):
+it can't read an archived thread. Nor is a turn after an unread answer (`earlierAnswer`,
 `unseenAnswerWhy`): one or more earlier turns ended with a done card
 (`outcome: "completed"` with `needs`; not one that only waited on a shell it
 started) after Mike's latest message (not a tool's, schedule's or thread's

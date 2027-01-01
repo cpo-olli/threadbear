@@ -29,6 +29,7 @@ import { standInFor } from './pools.ts';
 import { CronError, checkZone, describeAt, describeCron, localZone, nextRun, nextRuns, parseCron } from './cron.ts';
 import { cutSafely, firstLineSafely } from './safe-cut.ts';
 import { CEILING_REFUSED, ceilingMode, lowerMode } from './runner/ceiling.ts';
+import { strictest } from './runner/outside.ts';
 import { raises } from './threadbear-mcp.ts';
 import { LOWERED_SINCE } from './access.ts';
 import { scheduleAuthority, storedScheduleAuthority } from './schedule-authority.ts';
@@ -561,8 +562,9 @@ export class Scheduler {
     if (!outside) return;
     const all = this.readAuthors();
     const kept = all[rec.id]?.createdAt === rec.createdAt ? all[rec.id] : undefined;
-    if (kept?.outside) return;
-    all[rec.id] = { createdAt: rec.createdAt, by: kept?.by ?? [], outside };
+    const held = strictest(kept?.outside, outside)!;
+    if (kept?.outside === held) return;
+    all[rec.id] = { createdAt: rec.createdAt, by: kept?.by ?? [], outside: held };
     this.saveAuthors(all);
   }
 
@@ -570,12 +572,7 @@ export class Scheduler {
   // thread that changed it has now.
   private outsideFor(rec: ScheduleRecord): string | undefined {
     const kept = this.readAuthors()[rec.id];
-    if (kept && kept.createdAt === rec.createdAt && kept.outside) return kept.outside;
-    for (const t of [rec.createdBy, ...this.authorsOf(rec)]) {
-      const o = t ? this.outsideNow(t) : undefined;
-      if (o) return o;
-    }
-    return undefined;
+    return strictest(kept?.createdAt === rec.createdAt ? kept.outside : undefined, ...[rec.createdBy, ...this.authorsOf(rec)].map((t) => (t ? this.outsideNow(t) : undefined)));
   }
 
   private saveAuthors(all: Record<string, AuthorsEntry>): void {

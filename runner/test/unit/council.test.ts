@@ -739,6 +739,23 @@ test('council: two labs make a council of two, and one is none', async () => {
   assert.equal(solo.runner.get(lone).status, 'idle');
 });
 
+// The switch for emails (outsideHold) being off frees no thread an agent
+// outside Threadbear holds back (runner/outside.ts).
+test('council: a thread an outside agent holds back starts none, typed or asked for, with the email switch off', async () => {
+  const h = setup({ json: { outsideHold: false } });
+  const id = await asker(h);
+  h.rec(id).outside = { source: 'mcp', since: '2026-12-31T04:00:00Z' };
+  const before = h.runner.list().length;
+  h.runner.send(id, '/council Where should the search index live?');
+  await until('the refusal', () => !h.runner.threads.get(id)!.rt.turn && h.said(id).some((n) => /^An agent outside Threadbear is holding this thread back, and a council would hand its text to other models\./.test(n)));
+  h.runner.send(id, 'Ask the council where the index should live', [], { outside: 'mcp' });
+  await until('its turn', () => Boolean(h.runner.threads.get(id)!.rt.turn && !h.runner.threads.get(id)!.rt.turn!.local));
+  await assert.rejects(h.runner.askCouncil(id, { question: 'Where should the search index live?', why: 'Two ways to go', userAsked: true }), /An agent outside Threadbear is holding this thread back/);
+  assert.equal(h.runner.list().length, before, 'no seat was started');
+  assert.equal(h.rec(id).council, undefined);
+  assert.equal(h.runner.get(id).outside?.source, 'mcp', 'and asking lifted nothing');
+});
+
 test('council: no question says how, a second one is refused, and a seat cannot start one', async () => {
   const h = setup();
   const id = await asker(h);

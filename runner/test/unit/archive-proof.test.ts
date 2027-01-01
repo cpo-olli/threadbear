@@ -1205,7 +1205,7 @@ await import('${src}archive-worker.ts');
     s.start();
     await indexed(s);
     // Convex may hold all of A.
-    const db = new DatabaseSync(s.dbFile);
+    const db = new DatabaseSync(s.dbFile, { timeout: 10_000 });
     db.exec(`UPDATE threads SET sent = seq, cov = 0 WHERE id = '${A}'`);
     db.close();
     fs.writeFileSync(steps, '');
@@ -1580,7 +1580,9 @@ for (const seed of (process.env.LOCAL ?? '1,2,3,4').split(',').map(Number))
           if (how > 0.12) {
             await s.close();
             if (how < 0.16) {
-              const db = new DatabaseSync(dbFile);
+              // close() waits only so long for a worker that's busy, which on a slow
+              // machine can still have the file locked: wait, as the runner's own do.
+              const db = new DatabaseSync(dbFile, { timeout: 10_000 });
               db.exec("UPDATE rows SET vm = 1 WHERE id % 3 = 0; UPDATE meta SET value = 'old' WHERE key = 'format'");
               db.close();
               log.push('built again');

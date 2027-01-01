@@ -10,10 +10,11 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { connectedAgent } from './format.ts';
 
 export type Folded =
   | { kind: 'schedule'; title: string; when: string; found?: string; body: string; gist: string }
-  | { kind: 'agent'; title: string; threadId: string; gist: string };
+  | { kind: 'agent'; title: string; threadId: string; gist: string }; // no threadId: an agent outside Threadbear
 
 export function foldedMessage(m: { role: string; origin?: string; text: string }): Folded | undefined {
   if (m.role !== 'user') return undefined;
@@ -29,6 +30,8 @@ export function foldedMessage(m: { role: string; origin?: string; text: string }
     const body = m.text.trim();
     return { kind: 'schedule', title: '', when: '', found: checkFound(body), body, gist: gist(body) };
   }
+  const outside = m.origin ? undefined : connectedAgent(first);
+  if (outside) return { kind: 'agent', title: `${outside}, outside Threadbear`, threadId: '', gist: gist(rest) };
   const lead = '[Sent by the agent in the thread "';
   if (m.origin || !first.startsWith(lead) || !first.endsWith(')]')) return undefined;
   // The title may hold quotes and brackets; the id never holds `" (`.

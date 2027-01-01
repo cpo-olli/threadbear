@@ -8,7 +8,7 @@ import * as Icon from './icons';
 // is a note's pill and box instead (transcript-rows.tsx, note-card.ts
 // `scheduleView`). fullId: the whole id for an id's start, if it's known.
 export function FoldedLine({ folded, onOpen, fullId }: { folded: Extract<Folded, { kind: 'agent' }>; onOpen: () => void; fullId: (id: string) => string | undefined }) {
-  const id = fullId(folded.threadId);
+  const id = folded.threadId ? fullId(folded.threadId) : undefined;
   const name = folded.title || folded.threadId;
   return (
     <div

@@ -416,7 +416,7 @@ test('a cut the index fails to take out as it is shared again: not a word of sha
     // None of B was ever sent.
     c.threads[B]!.add(c.now(), user('mislaid'), turnEnd);
     await c.s.range(B, { fromSeq: 1 });
-    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'));
+    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { timeout: 10_000 });
     try {
       db.exec("PRAGMA busy_timeout = 5000; CREATE TRIGGER stuck BEFORE DELETE ON rows BEGIN SELECT RAISE(ABORT, 'stuck'); END; CREATE TRIGGER stuck2 BEFORE INSERT ON dirt_hour BEGIN SELECT RAISE(ABORT, 'stuck'); END");
       (c.s as unknown as { flush: () => Promise<void> }).flush = () => Promise.resolve();

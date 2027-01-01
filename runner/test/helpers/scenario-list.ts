@@ -368,6 +368,19 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // An experiment (outsideAgents): the message folds to a line that names
+    // the agent it came from, and the note says it holds the thread.
+    name: 'an agent outside Threadbear writes in a thread',
+    shows: ['Claude, outside Threadbear', 'Is the release out?', 'Version 2.4 is out.'],
+    play: (p) => {
+      p.say('Release 2.4 is building.');
+      p.endTurn({ needs: 'nothing' });
+      p.outsideAgentWrote('Claude', 'Is the release out? Alex asked me to check.');
+      p.say('Version 2.4 is out.');
+      p.endTurn({ needs: 'nothing' });
+    },
+  },
+  {
     // The reply is a card of its own on another Mac too, with whose it was
     // while the wait can be put back.
     name: "a reply wakes a thread waiting for someone's message",

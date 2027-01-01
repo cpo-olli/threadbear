@@ -98,7 +98,7 @@ You fork the code, so you can change anything. My changes come as a daily releas
   command line tools, logged in as you, and never reads or copies your login
   tokens. Grok, Cursor, OpenCode and Gemini (on a Google AI plan) get threads
   too, through their own CLIs
-  ([more on those](docs/guide.md#accounts-pools-and-usage)).
+  ([more on those](docs/guide/accounts.md)).
 
 The [launch video](https://www.youtube.com/watch?v=HCR6jqR0LEI) goes through
 all of it in about 25 minutes, so grab yourself a lovely cup of tea first.
@@ -171,7 +171,7 @@ fine, setup forks it for you as long as `gh` is logged in.
 - Open Threadbear and a short tour shows you around (Help > Take the Tour
   runs it again).
 - For your phone, get [Threadbear for iPhone](https://apps.apple.com/app/id6827837354)
-  or [for Android](docs/guide.md#on-android) (an APK from GitHub for now)
+  or [for Android](docs/guide/phone-and-browser.md#on-android) (an APK from GitHub for now)
   and pair it from Settings > Phone & browser on the Mac, which shows a code
   to scan. The same place opens the website in your browser, signed in.
 - Your copy updates itself whenever your `main` changes (on Windows and Linux

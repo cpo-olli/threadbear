@@ -220,7 +220,8 @@ export const ceilingPart = {
   // and where to read it, and the thread in Needs you (woken, if it was
   // hibernating). No turn: he reads it, and a message from him carries on.
   // `reply`: the message that woke it, for the apps to draw on the note.
-  withhold(this: Runner, st: ThreadState, why: string, note: string, reply?: MailReply): void {
+  // `outside`: an agent over MCP's, so the phone and the website show it too.
+  withhold(this: Runner, st: ThreadState, why: string, note: string, reply?: MailReply, outside = false): void {
     if (st.rec.snoozedUntil && !st.rec.archivedAt) {
       this.wake(st, { why, alone: true });
       this.armSnoozeTimer();
@@ -229,7 +230,7 @@ export const ceilingPart = {
       st.rec.updatedAt = this.isoNow();
       this.markDirty(st);
     }
-    this.emit(st, { type: 'system.note', text: note, ...(reply ? { reply } : {}) });
+    this.emit(st, { type: 'system.note', text: note, ...(reply ? { reply } : {}), ...(outside ? { outside: true as const } : {}) });
     this.log.info('held back words from a thread with less access than this one has now', { threadId: st.rec.id, why });
   },
 

@@ -11,7 +11,7 @@
 // The changelog (/changelog) isn't in src either: scripts/changelog.mjs makes it from site/changelog/.
 //
 // The docs pages (/docs and /docs/<slug>) aren't in src: scripts/docs.mjs makes them from the
-// repo's docs/guide.md, a page per `## ` section, in the same layout.
+// repo's user guide (docs/guide.md and docs/guide/), a page per section, in the same layout.
 //
 // `node scripts/build.mjs --check` is ./check.sh's: the same build and checks, into a temp folder
 // that's removed after, and without git (a check host's copy of the checkout has no .git), so the
@@ -566,12 +566,12 @@ for (const file of pages) {
 const appDocSlugs = JSON.parse(readFileSync(join(root, "app-doc-slugs.json"), "utf8"));
 const guide = readGuide(join(root, ".."), appDocSlugs);
 const docSlugs = new Set(guide.sections.map((s) => s.slug));
-const docsLastmod = lastModified("docs/guide.md", "docs/experiments.md");
+const docsLastmod = lastModified("docs/guide.md", "docs/guide", "docs/experiments.md");
 // Each docs page's icon (docs-icons.json, a slug to a Phosphor icon in src/icons): beside its name
 // in the list and on its title. A section added to the guide without one stops the build.
 const docIcons = JSON.parse(readFileSync(join(root, "docs-icons.json"), "utf8"));
 const docIcon = (slug) => {
-  if (!docIcons[slug]) throw new Error(`docs/guide.md's section ${slug} has no icon in site/docs-icons.json`);
+  if (!docIcons[slug]) throw new Error(`docs/guide/${slug}.md has no icon in site/docs-icons.json`);
   return icon(docIcons[slug]);
 };
 // The docs search (src/docs-search.js): its index, the guide cut at every heading, written with a
@@ -627,7 +627,7 @@ ${docsNav(slug)}
 ${markdown(body, docSlugs)}
         ${next ? `<p class="doc-next"><a href="/docs/${next.slug}">Next: ${escape(next.title)}</a></p>` : `<p class="doc-next"><a href="/docs">All the docs</a></p>`}
       </article>
-    </div>`, `docs/${slug} (docs/guide.md)`);
+    </div>`, `docs/${slug} (docs/guide/${slug}.md)`);
 });
 
 // The changelog (scripts/changelog.mjs): a section per release from site/changelog/.

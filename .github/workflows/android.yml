@@ -69,14 +69,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Android SDK platform and build tools
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" >/dev/null
+      # The release's own, so a pin that no longer works shows up here first.
+      - name: The pinned JDK and Android SDK
+        run: android-native/toolchain/install.sh "$RUNNER_TEMP/toolchain"
       - name: Kit tests, a debug build and the F-Droid build
         run: android-native/gradle-ci.sh :kit:test :app:assembleGithubDebug :app:assembleFdroidRelease
       # F-Droid takes only free software: no Firebase, Play services or ML Kit
@@ -92,7 +87,10 @@ jobs:
   # publishes it; it runs no actions, checks nothing out and runs no Gradle,
   # so the only code that sees the key is GitHub's CLI and the runner
   # image's Android build tools. The Gradle wrapper's download is pinned by
-  # its SHA-256 too (gradle-wrapper.properties). Every `uses:` in every workflow is a full commit SHA
+  # its SHA-256 too (gradle-wrapper.properties), and so are the JDK and SDK
+  # (android-native/toolchain) and every library and plugin (gradle/
+  # verification-metadata.xml), so a swapped download stops the build rather
+  # than being signed (Daybreak 197). Every `uses:` in every workflow is a full commit SHA
   # (workflow-pins.test.ts fails on anything else), so a moved tag can't
   # put new code in either job.
   apk:
@@ -135,17 +133,9 @@ jobs:
             echo "yes=1" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+      - name: The pinned JDK and Android SDK
         if: steps.todo.outputs.yes
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Android SDK platform and build tools
-        if: steps.todo.outputs.yes
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" >/dev/null
+        run: android-native/toolchain/install.sh "$RUNNER_TEMP/toolchain"
 
       - name: Firebase config from the environment
         if: steps.todo.outputs.yes

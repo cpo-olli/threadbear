@@ -2043,11 +2043,11 @@ impl Threadbear {
             ));
         }
         items.push(MenuRow::separator());
-        items.push(MenuRow::item(
-            rows::SNOOZE_PICK_TITLE,
-            "calendar",
-            MenuAction::PickTime,
-        ));
+        items.push(
+            MenuRow::item(rows::SNOOZE_PICK_TITLE, "calendar", MenuAction::PickTime).with_shortcut(
+                self.shortcut_display(threadbear_core::shortcuts::ShortcutCommand::Hibernate),
+            ),
+        );
         items.push(MenuRow::item(
             rows::WAKE_MENU_TITLE,
             "text.bubble",

@@ -329,6 +329,12 @@ test("a measurement from an older perf-lock.pl, waiting without the gate, still 
   assert.equal(await b.done, 0, b.output);
 });
 
+// Whether someone holds a lock on `file`; undefined when it can't be opened.
+function locked(file: string): boolean | undefined {
+  const { status } = spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', file]);
+  return status === 0 ? false : status === 1 ? true : undefined;
+}
+
 // A landing's check, or the app's update build, waiting on the host goes
 // ahead of builds and measurements (scripts/host-turn.sh's first/ marks).
 // 24 Nov: landings waited hours behind agents' builds on Tinker Desk, and the
@@ -371,7 +377,9 @@ test("the app's update build goes ahead of builds waiting before it, and doesn't
   const until2 = (name: string) => ['sh', '-c', `echo ${name} started; while [ ! -e "$HOME/end-${name}" ]; do sleep 0.05; done; echo ${name} ended`];
   const u = h.run(until2('u'), first, undefined, false, shim);
   const marks = () => { try { return fs.readdirSync(path.join(h.home, '.cache/threadbear-check/first')); } catch { return []; } };
-  await until(() => marks().length === 1, 'the update build left no mark');
+  // Held, not just there: a mark nobody holds is a killed run's, and on a busy
+  // host b could be let in between the file being made and its lock.
+  await until(() => marks().length === 1 && locked(path.join(h.home, '.cache/threadbear-check/first', marks()[0])) === true, 'the update build left no mark');
   end('a');
   await until(() => u.output.includes('u started'), 'the update build did not start once a ended');
   assert.doesNotMatch(b.output, /b started/, 'b went ahead of the update build');
@@ -404,7 +412,7 @@ test("a measurement through the gate, waiting for builds to end, gives the gate 
   await until(() => m.output.includes("Letting a landing's check or the app's update build go first"), 'm kept the gate');
   // The gate is free for the landing's check now.
   const gate = path.join(h.home, '.cache/threadbear-check/gate');
-  await until(() => spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, ">>", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', gate]).status === 0, 'the gate stayed taken');
+  await until(() => locked(gate) === false, 'the gate stayed taken');
   mark.kill('SIGKILL');
   end('a');
   await until(() => m.output.includes('m started'), 'm did not start once the landing and a had gone');

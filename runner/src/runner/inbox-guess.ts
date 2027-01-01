@@ -645,13 +645,16 @@ export const inboxGuessPart = {
       // A task of his an agent finished here is his to tick off, so it
       // waits for him (docs/protocol/task-workspace.md, "Closing on the done card").
       const taskWhy = this.taskWaitWhy?.(rec.id);
+      // An agent outside Threadbear can't read an archived thread's reply.
+      const agentWhy = this.agentWroteHere(st) ? 'An agent outside Threadbear wrote here and may still want the reply.' : undefined;
       // The log is read back to his message only when no rule above settled it.
-      const earlier = ends.length || visualWhy || pendingWhy || taskWhy || (helper && !next.length && !cleared) ? undefined : earlierAnswer(this, st, seq);
+      const earlier = ends.length || visualWhy || pendingWhy || taskWhy || agentWhy || (helper && !next.length && !cleared) ? undefined : earlierAnswer(this, st, seq);
       const unseenWhy = unseenAnswerWhy(st, earlier);
       if (ends.length) guesses = [{ by: 'rule', skip: false, why: 'Something is still open or booked.' }];
       else if (visualWhy) guesses = [{ by: 'rule', skip: false, why: visualWhy }];
       else if (pendingWhy) guesses = [{ by: 'rule', skip: false, why: pendingWhy }];
       else if (taskWhy) guesses = [{ by: 'rule', skip: false, why: taskWhy }];
+      else if (agentWhy) guesses = [{ by: 'rule', skip: false, why: agentWhy }];
       else if (unseenWhy) guesses = [{ by: 'rule', skip: false, why: unseenWhy }];
       else if (helper && !next.length && !cleared) return;
       else guesses = await this.askInboxGuess(st, reply, next, earlier && !earlier.putAway && earlier.reply ? earlier.reply : undefined, cleared ? settledAsks(this, st, seq) : undefined);

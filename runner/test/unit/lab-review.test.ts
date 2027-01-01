@@ -18,8 +18,9 @@ import { SettingsService, settingsMethods } from '../../src/settings.ts';
 
 const END_TURN = 'mcp__threadbear__end_turn';
 
-function setup(o: { on?: boolean; accounts?: typeof ACCOUNTS; cfg?: Record<string, unknown> } = {}) {
+function setup(o: { on?: boolean; accounts?: typeof ACCOUNTS; cfg?: Record<string, unknown>; json?: Record<string, unknown> } = {}) {
   const home = tmpDir();
+  if (o.json) fs.writeFileSync(path.join(home, 'runner.json'), JSON.stringify(o.json));
   const h = makeHarness(home, { labReview: o.on !== false, ...o.cfg }, { accounts: new FakeAccounts(o.accounts ?? withCodex()) });
   return h;
 }
@@ -152,6 +153,19 @@ test('labReview: a change by a thread an email holds back is reviewed by Claude,
   const reviewId = h.runner.get(id).waitingOn![0].threadId;
   assert.equal(h.runner.get(reviewId).provider, 'claude');
   assert.equal(h.runner.get(reviewId).outside?.source, 'email', 'held back too');
+  assert.ok(h.events(id).some((e) => e.type === 'system.note' && /only Claude reviews it/.test(e.text)));
+});
+
+// The switch for emails (outsideHold) says nothing about an agent outside
+// Threadbear, whose hold the review takes on all the same.
+test('labReview: a change by a thread an outside agent holds back is reviewed by Claude, held back too, with the email switch off', () => {
+  const h = setup({ json: { outsideHold: false } });
+  const id = start(h);
+  h.runner.mustGet(id).rec.outside = { source: 'mcp', since: '2026-12-31T04:00:00Z' };
+  turn(h, id, { diffs: [codeDiff()] });
+  const reviewId = h.runner.get(id).waitingOn![0].threadId;
+  assert.equal(h.runner.get(reviewId).provider, 'claude');
+  assert.equal(h.runner.get(reviewId).outside?.source, 'mcp', 'held back too');
   assert.ok(h.events(id).some((e) => e.type === 'system.note' && /only Claude reviews it/.test(e.text)));
 });
 

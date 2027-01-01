@@ -24,6 +24,7 @@ import type { PermissionMode, PersistedEvent, ThreadSummary } from './protocol.t
 import type { Notification, Runner } from './runner.ts';
 import { DRAIN_MAX_OLD_MS } from './runner.ts';
 import { CEILING_REFUSED, ceilingMode, lowerMode } from './runner/ceiling.ts';
+import { heldWhatever, strictest } from './runner/outside.ts';
 import type { UsageReading } from './usage.ts';
 import type { AgentApprovalRequest, ProjectControl, RemoteControl, ScheduleControl, ThreadControl } from './threadbear-mcp.ts';
 import type { RemoteThreads } from './thread-index.ts';
@@ -246,7 +247,7 @@ export async function dropScheduled(runner: Pick<Runner, 'dropScheduled' | 'has'
 export type PeerClient = Pick<RunnerClient, 'call' | 'onNotification' | 'waitClosed' | 'close'>;
 
 // abandoned: a startup attempt that failed, whose word counts for nothing.
-type Peer = { info: DrainInfo; client: PeerClient; threads: Map<string, ThreadSummary>; gone: boolean; abandoned?: boolean; processes?: Entry[]; authority?: Record<string, PermissionMode>; registryUnavailable?: boolean; registryRefresh?: Promise<void>; registryAt?: number; registryVerifiedAt?: number };
+type Peer = { info: DrainInfo; client: PeerClient; threads: Map<string, ThreadSummary>; gone: boolean; holdsAgents?: boolean; abandoned?: boolean; processes?: Entry[]; authority?: Record<string, PermissionMode>; registryUnavailable?: boolean; registryRefresh?: Promise<void>; registryAt?: number; registryVerifiedAt?: number };
 
 export type PeersDeps = {
   home: string;
@@ -499,7 +500,8 @@ export class Peers {
     // Before any call, so nothing it says in between is missed.
     const unlisten = client.onNotification((method, params) => this.onNotification(peer, method, params));
     try {
-      const hello = await withTimeout(client.call<{ threads: string[]; version?: string; release?: string }>('drain.hello', {}), left());
+      const hello = await withTimeout(client.call<{ threads: string[]; version?: string; release?: string; holdsAgents?: boolean }>('drain.hello', {}), left());
+      peer.holdsAgents = hello.holdsAgents === true;
       peer.info = { ...info, threads: hello.threads, version: hello.version ?? info.version, release: hello.release ?? info.release };
       const keeps = new Set(hello.threads);
       // Taken as the reply is read (client.ts's `first`), not when this
@@ -989,6 +991,7 @@ export class Peers {
   async call(threadId: string, method: string, params: Record<string, unknown>): Promise<unknown> {
     const peer = this.ownerOf(threadId);
     if (!peer) throw new RpcError(ErrorCode.moved, 'That thread has moved to this runner.');
+    checkHoldKept(peer.holdsAgents, params);
     try {
       return await peer.client.call(method, params);
     } catch (e) {
@@ -1032,6 +1035,22 @@ export function lsofPath(exists: (file: string) => boolean = fs.existsSync): str
   return ['/usr/sbin/lsof', '/usr/bin/lsof'].find(exists) ?? '/usr/sbin/lsof';
 }
 
+// What an agent outside Threadbear wrote (or a thread one holds back, or its
+// schedule) holds the thread it reaches whatever the user's switch for emails
+// says (runner/outside.ts, heldWhatever). A release from before that takes it
+// for an email's, so it's never handed to one that doesn't say it knows
+// (`holdsAgents`). Both ways across go through here (Peers.call,
+// PrimaryLink.call), and the old runner is gone within minutes.
+function checkHoldKept(holdsAgents: boolean | undefined, params: Record<string, unknown>): void {
+  if (holdsAgents || !heldWhatever(typeof params.outside === 'string' ? params.outside : undefined)) return;
+  throw new RpcError(ErrorCode.busy, "Threadbear is finishing an update, and its other release can't hold a thread back for an agent outside Threadbear, so nothing was sent. Try again in a few minutes.");
+}
+
+// What a draining runner says of itself to the primary (drain.hello).
+export function drainHello(runner: Pick<Runner, 'keeping'>, release: string | undefined) {
+  return { pid: process.pid, version: RUNNER_VERSION, release, threads: runner.keeping() ?? [], holdsAgents: true };
+}
+
 // ------------------------------------------------------------ PrimaryLink
 
 // A draining runner's connection to the primary, on the runner's port,
@@ -1040,6 +1059,7 @@ export class PrimaryLink {
   private url: string;
   private token: string;
   private client?: Promise<RunnerClient>;
+  private holdsAgents = false;
 
   constructor(host: string, port: number, token: string) {
     this.url = `ws://${host}:${port}/rpc`;
@@ -1055,7 +1075,7 @@ export class PrimaryLink {
       // big first call can't be cut off. Refuse the link if hello fails:
       // its mutation capability must be acknowledged before forwarding.
       const c = RunnerClient.connect(this.url, this.token).then(async (cl) => {
-        try { await cl.call('hello', { client: 'threadbear-drain', version: RUNNER_VERSION, pid: process.pid, threadMutationGuard: 1, scheduleMutationGuard: 1, creationGuard: 1 }); }
+        try { this.holdsAgents = (await cl.call<{ holdsAgents?: boolean } | undefined>('hello', { client: 'threadbear-drain', version: RUNNER_VERSION, pid: process.pid, threadMutationGuard: 1, scheduleMutationGuard: 1, creationGuard: 1 }))?.holdsAgents === true; }
         catch (e) { cl.close(); throw e; }
         return cl;
       });
@@ -1079,6 +1099,7 @@ export class PrimaryLink {
     } catch {
       throw new RpcError(ErrorCode.busy, "The new runner isn't answering yet; try again in a moment.");
     }
+    checkHoldKept(this.holdsAgents, params);
     try {
       return await client.call<T>(method, params);
     } catch (e) {
@@ -1277,7 +1298,7 @@ export class ThreadRouter implements ThreadControl {
     // Its starter is here, where the primary can't see its mark: passed on
     // (runner/outside.ts).
     const by = params.startedBy?.threadId;
-    const outside = params.outside ?? (by && this.runner.has(by) ? this.runner.get(by).outside?.source : undefined);
+    const outside = strictest(params.outside, by && this.runner.has(by) ? this.runner.get(by).outside?.source : undefined);
     return e.call('threads.create', { ...params, ...(outside ? { outside } : {}) });
   }
 
@@ -1446,7 +1467,7 @@ export function scheduleRouter(local: Scheduler, link: () => PrimaryLink | undef
     // Its maker's mark, which the primary can't see from here (runner/outside.ts).
     create: async (p) => {
       const l = link();
-      const outside = p.outside ?? (p.createdBy ? local.outsideOf(p.createdBy) : undefined);
+      const outside = strictest(p.outside, p.createdBy ? local.outsideOf(p.createdBy) : undefined);
       return l ? (await l.call('schedules.create', { ...p, ...(outside ? { outside } : {}) })).schedule : local.create(p);
     },
     list,
@@ -1458,7 +1479,7 @@ export function scheduleRouter(local: Scheduler, link: () => PrimaryLink | undef
     },
     update: async (p) => {
       const l = link();
-      const outside = p.outside ?? (p.by ? local.outsideOf(p.by) : undefined);
+      const outside = strictest(p.outside, p.by ? local.outsideOf(p.by) : undefined);
       return l ? (await l.call('schedules.update', { ...p, ...(outside ? { outside } : {}) })).schedule : local.update(p);
     },
     delete: async (scheduleId, expectedAuthority) => {

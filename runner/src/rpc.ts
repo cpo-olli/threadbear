@@ -909,7 +909,8 @@ export class RpcServer {
         // Move to menu). Read at each hello: a switch takes effect on the
         // app's next connect.
         const experiments = helloExperiments(r.cfg.home);
-        return { ...r.hello(), supportsPersistentOnce: true, ...(updates ? { updates } : {}), experiments };
+        // To the runner it's taking over from (handover.ts, checkHoldKept).
+        return { ...r.hello(), supportsPersistentOnce: true, ...(updates ? { updates } : {}), ...(conn.drainLink ? { holdsAgents: true } : {}), experiments };
       }
       case 'threads.list': {
         // A bucket this runner doesn't know is left out, not refused: a

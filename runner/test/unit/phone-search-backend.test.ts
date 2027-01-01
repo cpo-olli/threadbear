@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { call, load, memoryBackend, THREAD_BASICS } from '../helpers/convex-memory.ts';
 import { assertLinear } from '../helpers/linear.ts';
-import { searchLine } from '../../src/search-line.ts';
+import { searchLine, whoSaid } from '../../src/search-line.ts';
 
 const TOKEN = 'phone-token';
 const { sha256 } = load('lib') as { sha256: (s: string) => Promise<string> };
@@ -147,6 +147,11 @@ test("a search's line: about two rows, the word near its start, cut between word
   assert.equal(searchLine('- one\n- two *walnut*\n```sh\nrun it\n```', 'walnut'), 'one two *walnut* run it');
   // The last word is a prefix, the others whole.
   assert.match(searchLine(`${long}dentistry ${long}dentist rang`, 'dentist ran'), /[^y] dentist rang$/);
+  // Another agent's words, a connected one's from outside Threadbear included, are never said to be the user's.
+  for (const header of ['[Sent by the agent in the thread "T" (12345678)]', '[Sent by the connected agent "Claude"]']) {
+    assert.equal(searchLine(`${header}\n\nThe walnut boards`, 'walnut'), 'The walnut boards');
+    assert.equal(whoSaid({ role: 'user', text: `${header}\n\nThe walnut boards` }), 'agent');
+  }
   assert.match(searchLine(`the ${long}the walnut`, 'the walnut'), /the walnut$/, 'where the most of the words are');
   // Only in a link's address.
   assert.equal(searchLine('see [it](https://example.com/walnut)', 'walnut'), 'see [it](https://example.com/walnut)');

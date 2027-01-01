@@ -739,6 +739,9 @@ restart wait for busy threads. It hands over instead:
 The methods between runners (`drain.hello`, `drain.openCards`,
 `drain.stop`) and
 `drain.handedOver`, `drain.usage`, `drain.projects` and `drain.tasks` are for runners only.
+`drain.hello`'s answer, and `hello`'s to a `threadbear-drain`, say `holdsAgents: true`:
+without it, nothing marked `outside: "mcp"` is passed to that runner (outside.md,
+"Agents connected over MCP").
 
 ### Stopped background work
 

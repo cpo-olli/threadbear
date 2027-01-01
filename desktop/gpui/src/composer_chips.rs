@@ -3504,7 +3504,10 @@ pub(crate) fn model_pick(
     // An existing thread names the row even when it's the default one: there
     // that's the model last in use, and null would run the login's own default
     // instead (Sonnet, then Opus, then back to Sonnet before sending ran Opus).
-    let model = (!row.is_default || !data.is_new).then(|| row.id.clone());
+    // A new one names a default only some of the pool's logins have too: with no
+    // model named, the pool could start it on a login without it.
+    let model =
+        (!row.is_default || !data.is_new || row.availability.is_some()).then(|| row.id.clone());
     if settings.uses_pools() {
         if column == UNPOOLED_COLUMN {
             if settings.is_pinned_to_unpooled() && provider == settings.provider {
@@ -3665,12 +3668,16 @@ fn model_row(
         (Some(label), None) => Some(label),
         (None, sub) => sub,
     };
+    let spoken = match &row.availability {
+        Some(note) => format!("{}, {note}", row.title),
+        None => row.title.clone(),
+    };
     h_flex()
         .id(SharedString::from(format!("model-{provider}-{}", row.id)))
         .group(group_name.clone())
         .test_support()
         .role(Role::Button)
-        .aria_label(SharedString::from(row.title.clone()))
+        .aria_label(SharedString::from(spoken))
         .gap(px(10.))
         .px(px(8.))
         .py(px(6.))
@@ -3712,6 +3719,15 @@ fn model_row(
                             .text_color(cx.theme().muted_foreground)
                             .truncate()
                             .child(sub),
+                    )
+                })
+                .when_some(row.availability.clone(), |s, note| {
+                    s.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(style::faint_text(cx))
+                            .truncate()
+                            .child(note),
                     )
                 }),
         )
@@ -3915,6 +3931,9 @@ fn picker_lines_with(
             }
             if let Some(sub) = row.subtitle.filter(|s| !s.is_empty()) {
                 line.push_str(&format!(" - {sub}"));
+            }
+            if let Some(note) = row.availability {
+                line.push_str(&format!(" - {note}"));
             }
             lines.push(line);
         }
@@ -4232,14 +4251,19 @@ mod model_pick_tests {
     use threadbear_core::inbox::ThreadSummary;
     use threadbear_core::logins::RunnerLogins;
 
-    /// What picking Sonnet sends, on a thread that last ran it.
-    fn picking_sonnet(model: Option<&str>, is_new: bool) -> Value {
+    /// What picking Sonnet sends, on a thread that last ran it. `others` are
+    /// the models of a second login in its pool, by id.
+    fn picking_sonnet_beside(model: Option<&str>, is_new: bool, others: &[&str]) -> Value {
+        let others: Vec<Value> = others.iter().map(|id| json!({ "id": id })).collect();
         let logins = RunnerLogins::from_hello(&json!({
-            "accounts": [{ "id": "claude-main", "provider": "claude", "defaultModel": "opus", "models": [
-                { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
-                { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" }
-            ]}],
-            "pools": [{ "id": "main", "title": "Main", "accountIds": ["claude-main"] }],
+            "accounts": [
+                { "id": "claude-main", "provider": "claude", "defaultModel": "opus", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" }
+                ]},
+                { "id": "claude-1", "provider": "claude", "models": others }
+            ],
+            "pools": [{ "id": "main", "title": "Main", "accountIds": ["claude-main", "claude-1"] }],
             "defaults": { "cwd": "/x", "accountId": "claude-main", "models": { "claude": "sonnet" } }
         }));
         let data = ChipData {
@@ -4264,6 +4288,19 @@ mod model_pick_tests {
             .unwrap();
         assert!(row.is_default);
         model_pick(row, "main", "claude", &data).unwrap().params
+    }
+
+    fn picking_sonnet(model: Option<&str>, is_new: bool) -> Value {
+        picking_sonnet_beside(model, is_new, &["opus", "sonnet"])
+    }
+
+    #[test]
+    fn a_default_only_some_of_the_pools_logins_have_is_named_on_a_new_thread() {
+        // With no model named, the pool can start it on the login without Sonnet.
+        assert_eq!(
+            picking_sonnet_beside(None, true, &["opus"]),
+            json!({ "model": "sonnet" })
+        );
     }
 
     #[test]
@@ -4308,6 +4345,7 @@ mod unpooled_switch_tests {
             is_default: true,
             is_selected: false,
             is_older: false,
+            availability: None,
         };
         assert_eq!(
             unpooled_provider_switch(&starred, "codex", &logins),

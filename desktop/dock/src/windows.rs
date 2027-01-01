@@ -710,10 +710,12 @@ impl FloatingPanelView {
             if content.closable(&panel, cx) {
                 let (m3, p3) = (model.clone(), panel.clone());
                 let title = content.title(&panel, cx);
-                menu = menu.separator().item(
-                    PopupMenuItem::new(format!("Close {title}"))
-                        .on_click(move |_, _, cx| m3.update(cx, |m, cx| m.close(&p3, cx))),
-                );
+                let mut close = PopupMenuItem::new(format!("Close {title}"))
+                    .on_click(move |_, _, cx| m3.update(cx, |m, cx| m.close(&p3, cx)));
+                if let Some(key) = content.close_shortcut() {
+                    close = close.shortcut(key);
+                }
+                menu = menu.separator().item(close);
             }
             menu
         }

@@ -9,9 +9,9 @@ import { boundedReviewResult } from './reviewResult';
 import { ConvexError, v, type GenericValidator, type Infer } from 'convex/values';
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
-import { changingRelease, cloudPlace, movable, releaseName, type CloudPlace } from './cloudControl';
+import { changingRelease, cloudPlace, movable, placeOf, releaseName, type CloudPlace } from './cloudControl';
 import { internal } from './_generated/api';
-import { mailReply, messageButton, NOTE_CARD_KINDS, noteCardSent, type NoteCardKind, projectTask, taskActivityItem, taskActivityPage, resetHint, runnerDefaults, screenKept, taskBadgeValidator, taskBadgesValidator, TASK_BADGES_MAX, TASK_BADGE_VIEW_MAX, agentFinishedValidator, AGENT_FINISHED_MAX, threadFields, updateFailedValidator, usagePool, usageResets, userPrefsPatch, userPrefsSnapshot, views } from './schema';
+import { mailReply, messageButton, NOTE_CARD_KINDS, noteCardSent, type NoteCardKind, projectTask, taskActivityItem, taskActivityPage, resetHint, runnerDefaults, screenKept, taskBadgeValidator, taskBadgesValidator, TASK_BADGES_MAX, TASK_BADGE_VIEW_MAX, agentFinishedValidator, AGENT_FINISHED_MAX, offeredV, threadFields, updateFailedValidator, usagePool, usageResets, userPrefsPatch, userPrefsSnapshot, views } from './schema';
 import { API_VERSION } from './version';
 import { badProjectTask, MAX_TASK_BYTES_PER_RUNNER, MAX_TASKS_PER_CALL, MAX_TASKS_PER_RUNNER, TASK_DOC_MAX, taskBytes } from '../runner/src/project-task-limits';
 import { endpointProblem } from './webPushEndpoint';
@@ -34,6 +34,7 @@ import { type Full, UPLOAD_CLAIM_MS, newClaim } from './uploads';
 import { sizeText } from '../runner/src/storage-full';
 import { cleanReply, shownWords } from '../runner/src/mail-reply';
 import { allowArchive, clearArchive, clearArchiveAllowed, type ClearBudget, dropNum, dropTextFile, endArchive, expireIndexParts, markGone, pruneTextUploads, PURGE_SEGMENTS, purgeRetiredSegments, PUT_MAX_PARTS } from './archiveFiles';
+import { closeConnectWindow } from './outsideAgents';
 import { issueToken as makeToken, issuePairingCode as makePairingCode, listTokens as allTokens, revokeToken as revokeOne, tokenInfo, tokenKind, MAX_DAYS } from './tokens';
 import {
   ACCESS_REQUEST_LIMITS,
@@ -345,7 +346,7 @@ const PRUNE_BATCH = 1_000;
 const PRUNE_MESSAGES = 5;
 const PRUNE_COMMAND_BYTES = 4 * 1024 * 1024;
 
-const threadDoc = v.object({ ...threadFields, view: v.union(...views.map((x) => v.literal(x))) });
+const threadDoc = v.object({ ...threadFields, offered: v.optional(offeredV), view: v.union(...views.map((x) => v.literal(x))) });
 
 async function threadRow(ctx: QueryCtx | MutationCtx, threadId: string) {
   return ctx.db
@@ -929,6 +930,8 @@ function fitThread<T extends Record<string, any>>(t: T): T | undefined {
   // push every other Mac's threads off them.
   if (typeof out.lastActivityMs === 'number') out.lastActivityMs = Math.min(out.lastActivityMs, Date.now());
   holdThreadTimes(out);
+  // A folder cut short would be another folder: the thread isn't on offer then.
+  if (out.offered && docBytes(out.offered.folder) > CAP.threadText) delete out.offered;
   for (const f of ['title', 'preview', 'cwd', 'working', 'asked']) if (typeof out[f] === 'string') out[f] = cutBytes(out[f], f === 'title' ? 300 : CAP.threadText);
   if (typeof out.recap === 'string') out.recap = cutBytes(out.recap, CAP.recap);
   if (Array.isArray(out.looseEnds)) out.looseEnds = out.looseEnds.slice(0, 10).map((e: any) => ({ ...e, text: cutBytes(String(e.text ?? ''), 300) }));
@@ -1931,6 +1934,8 @@ export const heartbeat = mutation({
       askTask: v.optional(v.boolean()),
       // API 183: thread search there, and whether its threads are shared for it (runner/src/archive-share.ts).
       threadSearch: v.optional(v.union(v.literal('off'), v.literal('here'), v.literal('shared'))),
+      // API 203: agents outside Threadbear, over MCP, on or off there (outsideAgents.ts).
+      outsideAgents: v.optional(v.union(v.literal('off'), v.literal('on'))),
       // API 195: its user switched on sending them at that computer (archive-share.ts byUser). Acted on, never kept.
       sendsThreads: v.optional(v.boolean()),
       // API 161: the tasks an agent says it finished (runner/src/project-tasks-store.ts agentFinished).
@@ -2003,7 +2008,10 @@ export const heartbeat = mutation({
     // "+////" once crashed the app's date parser; Daybreak, 7 Nov 2026).
     // The app checks them too, for rows written before this.
     if (!caller.owner) runner = { ...runner, startedAt: isIsoTime(runner.startedAt) ? runner.startedAt : '', threadCount: wholeIn(runner.threadCount, 1_000_000) ? runner.threadCount : 0 };
-    const name = caller.owner ? runner.name : await uniqueName(ctx, runner.runnerId, runner.name);
+    // Read once: it holds Cloud's sealed keys, so it's big for a call every
+    // runner makes each minute (it doubled what they all cost, 29 Dec 2026).
+    let host = await ctx.db.query('cloudHosts').first();
+    const name = caller.owner ? runner.name : await uniqueName(ctx, runner.runnerId, runner.name, host);
     const existing = await ctx.db
       .query('runners')
       .withIndex('by_runnerId', (q) => q.eq('runnerId', runner.runnerId))
@@ -2040,7 +2048,7 @@ export const heartbeat = mutation({
     const row = { ...runner, name, lastSeenAt: Date.now(), ...(caller.owner ? { byOwner: true } : {}) };
     // A new cloud runner's first heartbeat, or its first on the release it's
     // being moved to: it's up (cloudHostMachine.ts).
-    const booting = !caller.owner && caller.keyId ? await ctx.db.query('cloudHosts').first() : null;
+    const booting = !caller.owner && caller.keyId ? host : null;
     if (!caller.owner && booting && booting.keyId === caller.keyId) {
       const state = booting.hostState;
       // The new machine of a move: the old one was deleted before that was made.
@@ -2049,17 +2057,21 @@ export const heartbeat = mutation({
       // Only one that says it's on the release being put back. From before 196
       // none says, and any other may be the one that's about to be stopped.
       else if (state.kind === 'reverting' && runner.release === releaseName(booting.commit)) await cloudHost.send(ctx, booting._id, { type: 'BACK' });
+      if (state.kind !== 'ready') host = await ctx.db.query('cloudHosts').first();
     }
-    const grant = await cloudPlace(ctx);
+    const grant = placeOf(host);
     const seconds = Number(process.env.CLOUD_RUNNER_IDLE_SECONDS);
     // The authenticated runner can still idle when Fly access expires.
     const cloudIdle: { machineId: string; seconds: number; changing?: true } | undefined = !caller.owner && grant?.runnerId === runner.runnerId && caller.keyId === grant.keyId
       // One that's to be moved goes to sleep as soon as it's quiet, as it's moved then.
-      ? { machineId: grant.machineId, seconds: booting && movable(booting) ? 10 : Number.isInteger(seconds) && seconds >= 10 && seconds <= 7200 ? seconds : 300, ...(grant.updating ? { changing: true } : {}) }
+      ? { machineId: grant.machineId, seconds: host && movable(host) ? 10 : Number.isInteger(seconds) && seconds >= 10 && seconds <= 7200 ? seconds : 300, ...(grant.updating ? { changing: true } : {}) }
       : undefined;
-    if (cloudIdle && existing && existing.startedAt !== runner.startedAt) await askAgain(ctx, Date.now());
+    if (cloudIdle && existing && existing.startedAt !== runner.startedAt) {
+      await askAgain(ctx, Date.now());
+      host = await ctx.db.query('cloudHosts').first();
+    }
     // Not for ever, if that broke: Cloud stays up until it's told.
-    if (cloudIdle && ((await ctx.db.query('cloudHosts').first())?.askingAgain ?? 0) > Date.now() - 10 * 60_000) cloudIdle.changing = true;
+    if (cloudIdle && (host?.askingAgain ?? 0) > Date.now() - 10 * 60_000) cloudIdle.changing = true;
     if (grant && cloudIdle && grant.expiresAt > row.lastSeenAt) {
       const identity = { machineId: grant.machineId, keyId: grant.keyId };
       const boot = !existing?.lastSeenAt || existing.startedAt !== runner.startedAt;
@@ -2070,6 +2082,10 @@ export const heartbeat = mutation({
       if (boot || Math.floor(existing.lastSeenAt / interval) !== Math.floor(row.lastSeenAt / interval)) {
         await ctx.scheduler.runAfter(interval + 90_000, internal.cloudRunner.sample, identity);
       }
+    }
+    if (existing?.outsideAgents === 'on' && runner.outsideAgents !== 'on') {
+      await dropOutsideEverywhere(ctx);
+      await closeConnectWindow(ctx);
     }
     if (!!existing?.taskWorkspace !== !!runner.taskWorkspace) {
       const optIn = await ctx.db.query('taskWorkspaces').withIndex('by_runnerId', (q) => q.eq('runnerId', runner.runnerId)).unique();
@@ -2140,12 +2156,12 @@ export const heartbeat = mutation({
 // left goes by its runner id. One that looks like another runner's
 // (nameSkeleton: case, "rn" for "m", 0 for O, 1 for l) gets its id after it,
 // and the name it ends with is checked the same way.
-async function uniqueName(ctx: MutationCtx, runnerId: string, raw: string): Promise<string> {
+async function uniqueName(ctx: MutationCtx, runnerId: string, raw: string, host: Doc<'cloudHosts'> | null): Promise<string> {
   const name = normalName(raw) || runnerId;
   const taken = new Set<string>();
   // A cloud runner that's been deleted keeps its row, for its threads, but not
   // its name: the next one is Cloud again. There's one at a time (cloudHost.ts).
-  const cloud = (await ctx.db.query('cloudHosts').first())?.runnerId;
+  const cloud = host?.runnerId;
   const deleted = (id: string) => id !== cloud && /^cloud-[0-9a-f]{8}$/.test(id);
   for await (const r of ctx.db.query('runners')) if (r.runnerId !== runnerId && !deleted(r.runnerId)) taken.add(nameSkeleton(r.name));
   // The base is cut so the suffix always fits; a few tries, then the id alone
@@ -2274,7 +2290,7 @@ export const threadsOf = query({
         .withIndex('by_runner_thread', (q) => q.eq('runnerId', runnerId).eq('threadId', row.threadId))
         .unique();
       if (index) got.charge(index);
-      const { _id, _creationTime, pushedAt: _p, pushHeldAt: _h, alertedAt: _a, updatedMs: _u, wantView, ...rest } = row;
+      const { _id, _creationTime, pushedAt: _p, pushHeldAt: _h, alertedAt: _a, updatedMs: _u, offered: _o, wantView, ...rest } = row;
       out.push({
         ...rest,
         view: rest.view === 'overflow' ? (wantView ?? 'inbox') : rest.view,
@@ -4325,6 +4341,26 @@ export const dropSenderCommands = internalMutation({
   },
 });
 
+// The same for what agents over MCP left waiting, once their switch is off or
+// one is disconnected (outsideAgents.ts): it's never handed out from then on
+// (senderGone), and this clears it away. One job a runner (dropOutsideEverywhere).
+export const dropOutsideCommands = internalMutation({
+  args: { runnerId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { runnerId }) => {
+    // queue() (phone.ts) keeps a runner's waiting commands under what one mutation reads.
+    for await (const c of ctx.db.query('commands').withIndex('by_runner_state', (q) => q.eq('runnerId', runnerId).eq('state', 'pending'))) {
+      if (c.kind !== 'outside') continue;
+      const gone = await senderGone(ctx, c);
+      if (gone) await failUntaken(ctx, c, 'SENDER_GONE', gone);
+    }
+    return null;
+  },
+});
+export async function dropOutsideEverywhere(ctx: MutationCtx): Promise<void> {
+  for await (const r of ctx.db.query('runners')) await ctx.scheduler.runAfter(0, internal.sync.dropOutsideCommands, { runnerId: r.runnerId });
+}
+
 // The same for a Cloud thread's tidying, as soon as anything new comes for that thread (cloudTidy.ts letGone).
 export const endGone = internalMutation({
   args: { commandIds: v.array(v.id('commands')) },
@@ -4345,7 +4381,8 @@ export const endGone = internalMutation({
 // missed run or two still gets them, a page of tokens at a time so however
 // many ran out together all get swept; a second sweep of one finds nothing.
 // Their hosted pages' tickets and owner tokens go too (artifacts.ts
-// dropSignInViews, Daybreak 247).
+// dropSignInViews, Daybreak 247), and the agents outside Threadbear they let
+// in (outsideAgents.ts dropConnections).
 const EXPIRED_SENDER_WINDOW_MS = 24 * 60 * 60_000;
 const EXPIRED_SENDER_TOKENS = 100;
 export const dropExpiredSenders = internalMutation({
@@ -4361,6 +4398,8 @@ export const dropExpiredSenders = internalMutation({
     for (const t of page.page) {
       await ctx.scheduler.runAfter(0, internal.sync.dropSenderCommands, { tokenId: t._id });
       await ctx.scheduler.runAfter(0, internal.artifacts.dropSignInViews, { tokenId: t._id });
+      // This looks again next hour, so no second look of its own.
+      await ctx.scheduler.runAfter(0, internal.outsideAgents.dropConnections, { tokenId: t._id, last: true });
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.sync.dropExpiredSenders, { from, until, cursor: page.continueCursor });
     if (args.cursor === undefined) await ctx.scheduler.runAfter(0, internal.sync.dropLegacyCommands, {});
@@ -4417,12 +4456,13 @@ export const finishCommand = mutation({
     if (c.commandState.kind !== 'taken' && c.commandState.kind !== 'lapsed' && !hadIt) return null;
     // A call's answer, a slashCommands list (API 62), a design review (API 86)
     // a saved view read in words (API 159), PRs' states (API 175) or the
-    // librarian's answer about a task (API 177).
+    // librarian's answer about a task (API 177), and where a message from an
+    // agent over MCP got to (API 203).
     // And (API 77; effort from API 112) a login, model or effort change's:
     // what that runner applied, which may not be what was asked for. An
     // access change's too (API 187).
     const settings = c.kind === 'update' && (c.args?.permissionMode !== undefined || c.args?.accountId !== undefined || c.args?.model !== undefined || c.args?.effort !== undefined);
-    let kept = ok && (c.kind === 'call' || c.kind === 'slashCommands' || c.kind === 'designReviews' || c.kind === 'parseView' || c.kind === 'prStates' || c.kind === 'askTask' || settings) && result !== undefined && utf8Bytes(result) <= RESULT_MAX_BYTES ? cleanResult(result) : undefined;
+    let kept = ok && (c.kind === 'call' || c.kind === 'slashCommands' || c.kind === 'designReviews' || c.kind === 'parseView' || c.kind === 'prStates' || c.kind === 'askTask' || c.kind === 'outside' || settings) && result !== undefined && utf8Bytes(result) <= RESULT_MAX_BYTES ? cleanResult(result) : undefined;
     if (kept !== undefined && c.kind === 'designReviews') {
       try { if (!boundedReviewResult(JSON.parse(kept))) kept = undefined; }
       catch { kept = undefined; }
@@ -4437,7 +4477,8 @@ export const finishCommand = mutation({
     // then open as this runner's new thread.
     let made: string | undefined;
     // A press (API 59) names the thread its button started or messaged, also the runner's own.
-    if (resultThreadId && (c.kind === 'create' || c.kind === 'press')) {
+    // So does the thread an agent over MCP started (API 203).
+    if (resultThreadId && (c.kind === 'create' || c.kind === 'press' || (c.kind === 'outside' && c.threadId === undefined))) {
       const t = await ctx.db.query('threads').withIndex('by_threadId', (q) => q.eq('threadId', resultThreadId)).unique();
       // An "any" one the owner key made names a thread of a runner on the main key, never one with its own (lib.ts ownerFenced).
       if (t && (c.runnerId === 'any' ? (caller.owner && !(await ownerFenced(ctx, caller, t.runnerId))) || t.runnerId === (caller as { runnerId?: string }).runnerId : t.runnerId === c.runnerId)) made = resultThreadId;

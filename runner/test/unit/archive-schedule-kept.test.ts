@@ -614,7 +614,7 @@ test('S7: a newer period Convex refuses: the older one that needs it first is no
     // The block's drop is the most pressing, today first for it.
     assert.deepEqual(spanOf(await c.pass()), [TODAY]);
     assert.equal(c.builds() - built, 1);
-    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true });
+    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
     assert.deepEqual((db.prepare('SELECT t0 FROM seg_tries WHERE fails > 0').all() as { t0: number }[]).map((w) => w.t0), [Date.UTC(2026, 11, 22)], 'only the one refused waits');
     db.close();
     refuse = false;

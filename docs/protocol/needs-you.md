@@ -971,7 +971,7 @@ sub-agents above. `HELD_NUDGE` keeps the next turn from dropping the asks. No sa
   are read together), and when a turn ends with a card (one its CLI opened by itself too), against threads he wrote in
   during the last day. A thread's opening prompt counts as his only when nothing else started the thread. Not for ticked asks or rule asks.
   Mike, 9 Dec 2026: he picked a fix in one thread and started a job in another, and a third thread's card, written
-  before either, still asked whether to start both. More in docs/guide.md, "Between related threads".
+  before either, still asked whether to start both. More in docs/guide/librarian.md, "Between related threads".
 
 ```ts
 type Ask = { action: string; where?: string; reply?: string; why?: string; options?: string[]; optionNotes?: string[]; suggested?: number; links?: AskLink[]; rule?: AskRule }

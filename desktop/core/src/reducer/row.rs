@@ -294,7 +294,8 @@ impl UserMessage {
     }
 }
 
-/// The line the runner starts a message from another thread's agent with
+/// The line the runner starts a message from another thread's agent with,
+/// or one from an agent outside Threadbear, connected over MCP
 /// (`AgentHeader`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AgentHeader {
@@ -303,6 +304,9 @@ pub struct AgentHeader {
     pub thread_id: String,
     /// For a move's `then`: the folder the thread moved to.
     pub moved_to: Option<String>,
+    /// For a connected agent's (runner/src/connected-agent.ts): its name for
+    /// itself. It has no thread, so no title or id.
+    pub connected: Option<String>,
     /// The message without the header line.
     pub body: String,
 }
@@ -313,6 +317,7 @@ impl AgentHeader {
         let first = text::trim_whitespace(first_raw);
         const THREAD: &str = "[Sent by the agent in the thread \"";
         const MOVE: &str = "[Sent by the agent before moving to ";
+        const CONNECTED: &str = "[Sent by the connected agent \"";
         let mut header = AgentHeader::default();
         if first.starts_with(THREAD) && first.ends_with(")]") {
             let inner = &first[THREAD.len()..first.len() - 2];
@@ -326,7 +331,11 @@ impl AgentHeader {
         {
             header.moved_to = Some(first[MOVE.len()..first.len() - 1].to_owned());
         } else {
-            return None;
+            let name = first
+                .strip_prefix(CONNECTED)
+                .and_then(|rest| rest.strip_suffix("\"]"))
+                .filter(|name| !name.is_empty())?;
+            header.connected = Some(name.to_owned());
         }
         header.body = rest
             .map(|r| text::trim_newlines(r).to_owned())
@@ -814,12 +823,14 @@ impl RowContent {
         matches!(self, RowContent::Note(text) if STARTS.iter().any(|s| text.starts_with(s)))
     }
 
-    /// The notes that an email holds the thread back until Mike writes, and
+    /// The notes that an email, or an agent outside Threadbear, holds the
+    /// thread back until Mike writes, and
     /// that his message lifted it (`outside`, runner/src/runner/outside.ts):
     /// they say why its agent asks before sending, so they never fold.
     pub fn is_outside_note(&self) -> bool {
         const STARTS: &[&str] = &[
             "An email started this, so",
+            "An agent outside Threadbear started this, so",
             "Something from outside started this, so",
             "You've written here, so its agent is back",
             "You switched to Full access, so ",

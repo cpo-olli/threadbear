@@ -1146,6 +1146,28 @@ test('a private folder named through a link covers the folder it leads to', () =
   assert.equal(privacy.thread({ cwd: path.join(dir, 'other') }), false);
 });
 
+test('a private folder that’s a link is followed again within the half hour, as the folders judged by it are', () => {
+  const dir = fs.realpathSync.native(tmpDir());
+  for (const name of ['a', 'b']) fs.mkdirSync(path.join(dir, name));
+  const link = path.join(dir, 'link');
+  fs.symlinkSync(path.join(dir, 'a'), link, 'junction');
+  let now = 0;
+  const privacy = new FolderPrivacy({ folders: () => [link], mainCheckout: (d) => d, now: () => now });
+  const both = () => ['a', 'b'].map((name) => privacy.thread({ cwd: path.join(dir, name) }));
+  assert.deepEqual(both(), [true, false]);
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(dir, 'b'), link, 'junction');
+  now += 29 * 60_000;
+  assert.deepEqual(both(), [true, false]);
+  now += 60_000;
+  assert.deepEqual(both(), [false, true]);
+  // For another half hour, not at every look from then on.
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(dir, 'a'), link, 'junction');
+  now += 60_000;
+  assert.deepEqual(both(), [false, true]);
+});
+
 test('the private check keeps each folder’s answer, forgets them all when the private list changes, and reads a thread’s folders each time', () => {
   let folders = ['/work/secret'];
   let walks = 0;

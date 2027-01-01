@@ -17,7 +17,7 @@ Feature: Tables and lists fit their words
 
   @rich.table
   Scenario: A wide table breaks out symmetrically on a wide window while prose stays narrow
-    When I choose "Collapse Threads" from the menu bar
+    When I choose "Collapse Sidebar" from the menu bar
     And I make the window wide enough for table breakout
     And a reply with prose, a wide table and a short table streams in
     Then the wide table extends past both sides of the prose while the short table stays aligned

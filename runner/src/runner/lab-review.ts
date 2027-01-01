@@ -39,13 +39,14 @@
 import path from 'node:path';
 import type { Runner, ThreadState } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
+import { MCP_SOURCE } from '../connected-agent.ts';
 import type { Account, Hunk, LabReviewLedger, PanelReviewer, PermissionMode, Pool, Provider, ReviewFinding, ReviewOutcome, ReviewSeverity } from '../protocol.ts';
 import type { LabLedger, LedgerFinding, ReviewVerdict, ThreadRecord } from '../store.ts';
 import { loginOk, pickInPool, poolAccounts, poolForFolder } from '../pools.ts';
 import { providerName } from '../providers.ts';
 import { cutSafely, safeEnd } from '../safe-cut.ts';
 import { DEFAULT_LAB_REVIEWERS, type LabReviewer } from '../lab-reviewers.ts';
-import { heldMode } from './outside.ts';
+import { heldMode, strictest } from './outside.ts';
 import { keptFrom } from './pools.ts';
 import { ceilingMode } from './ceiling.ts';
 
@@ -100,7 +101,8 @@ export const labReviewPart = {
   // none to do.
   startLabReview(this: Runner, st: ThreadState, turnId: string, reply: string | undefined, upTo?: number, turnOutside?: string): string[] | undefined {
     const { rec } = st;
-    const effectiveOutside = rec.outside ?? (turnOutside ? { source: turnOutside, since: rec.outsideAt ?? '' } : undefined);
+    const heldFor = strictest(rec.outside?.source, turnOutside);
+    const effectiveOutside = heldFor ? { source: heldFor, since: rec.outside?.since ?? rec.outsideAt ?? '' } : undefined;
     const effectiveRec = effectiveOutside && !rec.outside ? { ...rec, outside: effectiveOutside } : rec;
     // Nor a council's seat or chair (runner/council.ts): a seat's edits are
     // in a throwaway copy, and nobody's change.
@@ -180,7 +182,7 @@ export const labReviewPart = {
       ? `A review panel is checking this change before it's done: ${who}, at once, in threads ${threads}.${started.every((x) => x.independent) ? '' : ' Not all of it is another lab.'}`
       : independent
         ? `Another lab is reviewing this change before it's done: ${who}, in thread ${threads}.`
-        : `A fresh ${who} session is reviewing this change before it's done, in thread ${threads}. It isn't another lab: ${effectiveOutside ? 'while an email holds this thread back, only Claude reviews it' : "none of this folder's logins are"}.`;
+        : `A fresh ${who} session is reviewing this change before it's done, in thread ${threads}. It isn't another lab: ${effectiveOutside ? `while ${effectiveOutside.source === MCP_SOURCE ? 'an agent outside Threadbear' : 'an email'} holds this thread back, only Claude reviews it` : "none of this folder's logins are"}.`;
     this.emit(st, { type: 'system.note', text });
     this.log.info('lab review started', { threadId: rec.id, reviewers: ids, accounts: logins.map((l) => l.account.id), round });
     return ids;
@@ -282,7 +284,8 @@ export const labReviewPart = {
     // The rest of a panel's labs, the ones done and gone too.
     // A member moved to another login since counts as where it is now.
     const rest = panel ? (source.reviewers ?? []).filter((r) => r.threadId !== rec.id).map((r) => this.threads.get(r.threadId)?.rec.provider ?? r.provider) : [];
-    const outside = parent.rec.outside ?? (source.outside ? { source: source.outside, since: parent.rec.outsideAt ?? '' } : undefined);
+    const heldFor = strictest(parent.rec.outside?.source, source.outside);
+    const outside = heldFor ? { source: heldFor, since: parent.rec.outside?.since ?? parent.rec.outsideAt ?? '' } : undefined;
     const effective = outside ? { ...parent.rec, outside } : parent.rec;
     let next: ReturnType<Runner['startReviewer']> | undefined;
     // A login that won't start (its model list still loading) leaves it to

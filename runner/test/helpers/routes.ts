@@ -21,6 +21,7 @@ import type { AdapterOutput } from '../../src/adapters/types.ts';
 import { ConvexSync } from '../../src/sync.ts';
 import { Relay } from '../../src/relay.ts';
 import { nullLogger } from '../../src/log.ts';
+import { connectedHeader, MCP_SOURCE } from '../../src/connected-agent.ts';
 import { isPlaceNote } from '../../src/place-notes.ts';
 import type { Ask, ImageRef, LabReviewLedger, LooseEnd, MailReply } from '../../src/protocol.ts';
 import type { Post, Upload } from '../../src/sync.ts';
@@ -123,6 +124,8 @@ export type Play = {
   carryOn(index: number, text: string): Promise<void>;
   /** The email watcher passes the idle thread an email (runner/mail.ts passMail), which holds it back until Alex writes (runner/outside.ts). */
   emailPassed(email: string): void;
+  /** An agent outside Threadbear, connected over MCP, writes in the thread (outside-agents.ts). */
+  outsideAgentWrote(name: string, text: string): void;
   /** The idle thread hibernates until `person` has done something, and this reply wakes it (runner/mail.ts wakeForMail). */
   replyWoke(person: string, reply: Omit<MailReply, 'id'>): void;
   /** Alex presses "Not it, keep waiting" (threads.keepWaiting). */
@@ -345,6 +348,10 @@ export async function playInto(post: Post, runner: { key: string; runnerId: stri
       },
       emailPassed: (email) => {
         if (!h.runner.passMail(thread.id, email, {})) throw new Error('emailPassed: the runner would not pass it');
+        h.adapter.last.init();
+      },
+      outsideAgentWrote: (name, text) => {
+        h.runner.send(thread.id, `${connectedHeader(name)}\n\n${text}`, [], { notOwner: true, outside: MCP_SOURCE, queue: true, ceiling: 'full' });
         h.adapter.last.init();
       },
       replyWoke: (person, reply) => {

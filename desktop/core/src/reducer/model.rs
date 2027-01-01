@@ -65,7 +65,8 @@ fn leaves_card_open(origin: Option<&str>, text: &str, tasks: bool) -> bool {
     let project_wake = origin == Some("schedule")
         || (origin.is_none()
             && (text.starts_with("[Sent by the agent in the thread ")
-                || text.starts_with("[Sent by the agent before moving to ")));
+                || text.starts_with("[Sent by the agent before moving to ")
+                || text.starts_with("[Sent by the connected agent ")));
     origin == Some("runner") || (tasks && project_wake)
 }
 

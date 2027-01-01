@@ -77,6 +77,21 @@ Feature: The chips under the message box
     Then the "model" menu has a row "## Codex"
     And the "model" menu has a row "## Claude"
 
+  # The picker showed one login's list for the whole pool, so a model only
+  # another login had (Mythos) was nowhere to be picked (Seth's PR, 17 Dec).
+  @composer.modelpicker
+  Scenario: A pool lists a model only one of its logins has, and says which
+    Given the Claude pool also has a login called "deep" with a newer Mythos than the others
+    Then the "model" menu has a row "[ ] Mythos 5.2 - Only on deep"
+    And the "model" menu has a row "    [ ] Mythos 5.1"
+    And the "model" menu has no row "    [ ] Mythos 5.1 - Only on"
+    And the "model" menu has a row "[x] Fable 5.1 * - For your toughest challenges"
+    And the "model" menu has no row "[x] Fable 5.1 * - For your toughest challenges - Only on"
+    When I open the model picker
+    And I click "Mythos 5.2, Only on deep" in the model picker
+    Then the model chip says "Claude · Mythos 5.2"
+    And the open thread runs on the login "claude-deep"
+
   # Pool strip across the top, provider rail down the left, models on the right
   # (Mike's pick, Option A, 26 Nov): the Swift app is frozen.
   @composer.modelpicker

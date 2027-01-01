@@ -26,7 +26,7 @@ function turn(n: number, texts: string[], opts: { tools?: boolean; summary?: str
   ];
 }
 
-function fake(dir = tmpDir('far-reports')) {
+function fake(dir = tmpDir('far-reports'), more: { unreadSource?: () => string | undefined } = {}) {
   const sent: { to: string; text: string; outside?: string }[] = [];
   const s = {
     row: { status: 'running', lastActivityAt: '2026-11-20T10:00:00Z', title: 'Check the "update"] (now)' } as { status: string; lastActivityAt?: string; title?: string } | null,
@@ -72,6 +72,7 @@ function fake(dir = tmpDir('far-reports')) {
       active: () => s.active,
       log: { warn: () => {} },
       now: () => s.now,
+      ...more,
     });
   const set = (status: string, at: string, rows: FarRow[]) => {
     s.row = { ...s.row!, status, lastActivityAt: at };
@@ -198,6 +199,31 @@ test('an email that reaches the thread there after it started holds back what it
   assert.equal(holdOfNote(OUTSIDE_LIFTED), null);
   assert.equal(holdOfNote(OUTSIDE_LIFTED_BY_MODE), null);
   assert.equal(holdOfNote('Resumed session'), undefined);
+});
+
+// The starter's runner holds what `mcp` marks whatever its switch for emails
+// says (runner/outside.ts), so a report has to say it was an agent's.
+test('a thread an outside agent holds back there says so in what it passes on, and one that cannot be read counts as held by one where they are let in', async () => {
+  const f = fake();
+  const fr = f.make();
+  fr.add({ threadId: 'fa07aaaa-0000', runnerName: 'Pixel', starter: 'starter1', by: 'full' });
+  const note = (seq: number, text: string): FarRow => ({ seq, role: 'note', text });
+  f.set('idle', '2026-11-20T10:01:00Z', [...turn(1, ['Done.']), ...turn(2, ['Did as it asked.']), note(205, outsideNote('mcp', 'claude', 'full'))]);
+  await f.tick(fr);
+  await f.tick(fr);
+  assert.deepEqual(f.sent.map((x) => x.outside), [undefined, 'mcp']);
+  for (const mode of ['full', 'auto'] as const) assert.equal(holdOfNote(outsideNote('mcp', 'claude', mode)), 'mcp');
+  // More than a look can read.
+  for (const [i, source] of [[8, 'mcp'], [9, undefined]] as const) {
+    const g = fake(undefined, { unreadSource: () => source });
+    const gr = g.make();
+    gr.add({ threadId: `fa0${i}aaaa-0000`, runnerName: 'Pixel', starter: 'starter1', by: 'full' });
+    g.s.page = 1;
+    g.set('idle', '2026-11-20T10:01:00Z', [...turn(1, Array.from({ length: 20 }, (_, n) => `Line ${n}.`))]);
+    await g.tick(gr);
+    await g.tick(gr);
+    assert.equal(g.sent[0]?.outside, source ?? 'outside');
+  }
 });
 
 test('a mid-turn Full-access lift keeps that turn held for far-reports, while the next turn starts clear', async () => {

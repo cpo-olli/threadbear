@@ -441,10 +441,10 @@ anyone's); "any runner" is any good key. Anything not sorted is owner only.
 
 | Function | Who | What "its own" means |
 |---|---|---|
-| `heartbeat` | its own | `runner.runnerId` is the key's; a name another runner has gets its id after it; a `startedAt` that isn't an ISO time is left empty and a `threadCount` that isn't a whole number up to 1,000,000 is 0 (the Mac app reads them as a time and a count). `sendsThreads: true` (API 195), with a runner key: its user turned Thread search on there, in a version that sends with it, so its archive text is taken from then on ("Archive text" below); acted on, not kept |
+| `heartbeat` | its own | `runner.runnerId` is the key's; a name another runner has gets its id after it; a `startedAt` that isn't an ISO time is left empty and a `threadCount` that isn't a whole number up to 1,000,000 is 0 (the Mac app reads them as a time and a count). `sendsThreads: true` (API 195), with a runner key: its user turned Thread search on there, in a version that sends with it, so its archive text is taken from then on ("Archive text" below); acted on, not kept. `outsideAgents: "on"` or `"off"` (API 203): how it has that experiment, kept on its row; without it, it's a runner from before, and nothing from an agent outside Threadbear goes to it (outside.md, "Agents connected over MCP") |
 | `bye` | its own | `runnerId` |
 | `setPresence` | its own | `runnerId` |
-| `upsertThreads` | its own | each row's `runnerId` is the key's, and so is the row it replaces: no taking or moving another runner's thread, its secret card's key or where its commands go. A new row only under an id that's had nothing but its runner (Thread ids, above) |
+| `upsertThreads` | its own | each row's `runnerId` is the key's, and so is the row it replaces: no taking or moving another runner's thread, its secret card's key or where its commands go. A new row only under an id that's had nothing but its runner (Thread ids, above). `offered: { folder }` (API 203), on one agents outside Threadbear may see, is kept from phones, browsers and other runners |
 | `removeThreads` | its own | the row's runner; for an id with no row a runner key leaves what's there alone. With `runnerId` (API 92, which the runner sends) only that runner's rows go, whatever the key, so the main Mac can't remove a thread it moved to another runner |
 | `prune` | its own | `runnerId`; each pruned thread's messages and pictures go too, and it gets a tombstone. From API 128 with `cursor` (null first): a page of 200 rows a call, at most 25 dropped, `{ removed, cursor, done }`; without it at most 25, its rows read as far as 2,000 or 8 MB, and the count |
 | `sharedThreads` | its own | `runnerId`: the ids of its rows shared by link (API 60); in pages with `cursor` (API 128) |
@@ -556,7 +556,7 @@ anyone's); "any runner" is any good key. Anything not sorted is owner only.
 | `remoteTail` | owner only | another runner's messages (`convex/relay.ts`, Other runners' threads through the backend) |
 | `remoteMessages` | owner only | the same, a page at a time |
 | `remoteThread` | owner only | another runner's thread row, its open approval and card |
-| `queueCommand` | owner only | work for another runner: a thread's command goes to the runner the backend says has it |
+| `queueCommand` | owner only | work for another runner: a thread's command goes to the runner the backend says has it. One that carries `outside: "mcp"` is refused for a runner that has never sent `outsideAgents` (API 203) |
 | `commandState` | owner only | |
 | `pictureUploadUrl` | owner only | a one-use `/relay/upload` URL for a picture going to another runner's thread, recorded in `relayUploads` |
 | `discardPictures` | owner only | deletes pictures uploaded through `pictureUploadUrl` for a command that wasn't queued, only ones nothing names |
@@ -566,7 +566,7 @@ anyone's); "any runner" is any good key. Anything not sorted is owner only.
 | `picturesAtSeqs` | owner only | the pictures pasted into the messages at up to 50 seqs of another runner's thread (`replyImages` with `src` `picture:N`), each with its file's URL (API 87) |
 | `replyPicture` | owner only | one picture an agent shows in its reply on another runner (`replyImages` by `src`, at that reply's seq): its file's URL and media type, or null when it isn't up |
 | `reviewImages` | owner only | another runner's design review stills, clips, sounds and HTML files (`replyImages` by `src`), each with its file's URL and media type (API 131) |
-| `fileRequest` | its own | a request for a thread on another runner, from one of its own threads (Asking another runner); never changed after; at most 5 waiting (one over two hours old doesn't count) and 50 kept, oldest going first, for a week at most |
+| `fileRequest` | its own | a request for a thread on another runner, from one of its own threads (Asking another runner); never changed after; at most 5 waiting (one over two hours old doesn't count) and 50 kept, oldest going first, for a week at most. One with `outside: "mcp"` is refused while the main Mac has never sent `outsideAgents` (API 203) |
 | `runnerRequest` | its own | a request its runner filed; the owner reads any |
 | `decideRequest` | owner only | claims a pending request, marks a claimed one allowed (with where it started) or hands it back, or denies a pending one |
 | `closeRequest` | its own | closes a pending request its runner filed, once its card has closed without it starting |

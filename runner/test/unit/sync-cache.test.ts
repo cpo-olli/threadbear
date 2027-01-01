@@ -20,6 +20,7 @@ function setup(opts: { apiVersion?: number; firstSeen?: () => boolean; heads?: {
   const firstSeen = { value: false };
   const failing: { value?: string } = {};
   const holdRemove: { value?: Promise<void> } = {};
+  const holdPrune: { value?: Promise<void> } = {};
   const holdUpsert: { value?: Promise<void> } = {};
   const failUpsert = { value: false };
   const icon: { value?: string } = {};
@@ -51,6 +52,7 @@ function setup(opts: { apiVersion?: number; firstSeen?: () => boolean; heads?: {
         calls.push({ kind, fn, args });
         if (fn === failing.value) throw new Error('down');
         if (fn === 'sync:removeThreads' && holdRemove.value) await holdRemove.value;
+        if (fn === 'sync:prune' && holdPrune.value) await holdPrune.value;
         if (fn === 'sync:upsertThreads' && holdUpsert.value) await holdUpsert.value;
         if (fn === 'sync:upsertThreads' && failUpsert.value) throw new Error('down');
         if (fn === 'sync:heartbeat') {
@@ -73,7 +75,7 @@ function setup(opts: { apiVersion?: number; firstSeen?: () => boolean; heads?: {
     });
   const named = (fn: string) => calls.filter((c) => c.fn === fn);
   const docs = () => named('sync:upsertThreads').flatMap((c) => c.args.threads as ThreadDoc[]);
-  return { h, make, calls, named, docs, cachePath, firstSeen, failing, holdRemove, holdUpsert, failUpsert, icon, rejectIcon, apiVersion, shared, elsewhere, moved };
+  return { h, make, calls, named, docs, cachePath, firstSeen, failing, holdRemove, holdPrune, holdUpsert, failUpsert, icon, rejectIcon, apiVersion, shared, elsewhere, moved };
 }
 
 const settle = async () => {
@@ -1021,6 +1023,196 @@ test('a thread kept by the release before has what it wrote during the handover 
   assert.ok(sent.includes('written after it came across'), JSON.stringify(sent));
   assert.ok(sent.includes('written during the handover'), JSON.stringify(sent));
   await again.stop();
+});
+
+// 29 Dec 2026: the sync of a release handing over is stopped without waiting for
+// its flush, and its threads let go. The flush then noted a new thread's history
+// as up, and wrote the file with only the threads still there, so the new
+// release sent every thread's whole history again.
+test('a flush still finishing as its threads are let go leaves the others noted as up', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'long since up', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  await firstStart(s);
+  const old = s.make();
+  old.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await old.flushNow();
+  s.h.runner.create({ text: 'new as it hands over', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' });
+  let release = () => {};
+  s.holdUpsert.value = new Promise<void>((r) => (release = r));
+  const flushing = old.flushNow();
+  await settle();
+  const stopping = old.stop();
+  await s.h.runner.letGo(s.h.runner.threads.get(t.id)!);
+  s.holdUpsert.value = undefined;
+  release();
+  await flushing;
+  await stopping;
+  s.h.runner.adopt(t.id);
+  s.calls.length = 0;
+  const next = s.make();
+  next.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await next.flushNow();
+  const again = s.named('sync:appendMessages').flatMap((c) => c.args.messages as { threadId: string; text: string }[]).filter((m) => m.threadId === t.id && m.text === 'long since up');
+  assert.deepEqual(again, []);
+  await next.stop();
+});
+
+// The smaller half of it: a new release's own save dropped each thread still
+// finishing on the one before, so a second restart sent that thread whole.
+test('a thread still on the release before stays noted as up when this one saves', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'a long turn', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  await firstStart(s);
+  await s.h.runner.letGo(s.h.runner.threads.get(t.id)!);
+  s.elsewhere.add(t.id);
+  const second = s.make();
+  second.start();
+  await settle();
+  s.h.runner.create({ text: 'new meanwhile', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' });
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await second.flushNow();
+  await second.stop();
+  const third = s.make();
+  third.start();
+  await settle();
+  s.calls.length = 0;
+  s.elsewhere.delete(t.id);
+  s.h.runner.adopt(t.id);
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await third.flushNow();
+  const again = s.named('sync:appendMessages').flatMap((c) => c.args.messages as { threadId: string; text: string }[]).filter((m) => m.threadId === t.id && m.text === 'a long turn');
+  assert.deepEqual(again, []);
+  await third.stop();
+});
+
+// Not for one that's gone from here: back again, it needs its whole history.
+test('a thread that moved away and came back has its whole history sent', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'there and back', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  await firstStart(s);
+  await s.h.runner.letGo(s.h.runner.threads.get(t.id)!);
+  s.moved.add(t.id);
+  const away = s.make();
+  away.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await away.flushNow();
+  await away.stop();
+  s.moved.delete(t.id);
+  s.h.runner.adopt(t.id);
+  s.calls.length = 0;
+  const back = s.make();
+  back.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await back.flushNow();
+  const sent = s.named('sync:appendMessages').flatMap((c) => c.args.messages as { threadId: string; text: string }[]).map((m) => m.text);
+  assert.ok(sent.includes('there and back'), JSON.stringify(sent));
+  await back.stop();
+});
+
+// From Gemini's and Codex's reviews (31 Dec 2026): a thread the file says is up
+// but with no head noted would lose what it wrote on the release before.
+test('a kept thread with no head noted has its whole history sent when it comes across', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'just begun', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  await firstStart(s);
+  const cache = JSON.parse(fs.readFileSync(s.cachePath, 'utf8'));
+  delete cache.heads[t.id];
+  fs.writeFileSync(s.cachePath, JSON.stringify(cache));
+  s.h.runner.send(t.id, 'written during the handover');
+  await settle();
+  await s.h.runner.letGo(s.h.runner.threads.get(t.id)!);
+  s.elsewhere.add(t.id);
+  s.calls.length = 0;
+  const next = s.make();
+  next.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await next.flushNow();
+  s.elsewhere.delete(t.id);
+  s.h.runner.adopt(t.id);
+  s.h.clock.advance(2000);
+  await settle();
+  await next.flushNow();
+  const sent = s.named('sync:appendMessages').flatMap((c) => c.args.messages as { threadId: string; text: string }[]).map((m) => m.text);
+  assert.ok(sent.includes('just begun') && sent.includes('written during the handover'), JSON.stringify(sent));
+  await next.stop();
+});
+
+// From Codex's review (31 Dec 2026): pruned with only the few threads left as
+// it handed over, the mirror lost every other thread's rows and messages.
+test('a full write still going as its release hands over prunes nothing', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'one', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  let release = () => {};
+  s.holdUpsert.value = new Promise<void>((r) => (release = r));
+  const old = s.make();
+  old.start();
+  await settle();
+  const flushing = old.flushNow();
+  await settle();
+  assert.equal(s.named('sync:upsertThreads').length, 1);
+  const stopping = old.stop();
+  await s.h.runner.letGo(s.h.runner.threads.get(t.id)!);
+  release();
+  await flushing;
+  await stopping;
+  assert.deepEqual(s.named('sync:prune'), []);
+});
+
+test('a prune under way as its release stops asks for no more pages', async () => {
+  const s = setup({ paged: true, heads: [] });
+  s.h.runner.create({ text: 'one', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' });
+  let release = () => {};
+  s.holdPrune.value = new Promise<void>((r) => (release = r));
+  const old = s.make();
+  old.start();
+  await settle();
+  const flushing = old.flushNow();
+  for (let i = 0; i < 10 && !s.named('sync:prune').length; i++) await settle();
+  assert.equal(s.named('sync:prune').length, 1);
+  const stopping = old.stop();
+  release();
+  await flushing;
+  await stopping;
+  assert.equal(s.named('sync:prune').length, 1);
+});
+
+// The thread that's taken out is still noted when the runner is stopped first.
+test('a thread removed as the runner stops is taken off the list of sent histories', async () => {
+  const s = setup();
+  const t = s.h.runner.create({ text: 'one', cwd: s.h.cfg.defaults.cwd, accountId: 'claude-3' }).thread;
+  await firstStart(s);
+  const state = path.join(path.dirname(s.cachePath), 'sync-state.json');
+  assert.match(fs.readFileSync(state, 'utf8'), new RegExp(t.id));
+  const sync = s.make();
+  sync.start();
+  await settle();
+  s.h.clock.advance(SETTLE_MS);
+  await settle();
+  await sync.flushNow();
+  let release = () => {};
+  s.holdRemove.value = new Promise<void>((r) => (release = r));
+  s.h.runner.delete(t.id);
+  const flushing = sync.flushNow();
+  await settle();
+  const stopping = sync.stop();
+  release();
+  await flushing;
+  await stopping;
+  assert.doesNotMatch(fs.readFileSync(state, 'utf8'), new RegExp(t.id));
 });
 
 // From Codex's review of that fix: where the gap starts was kept only in

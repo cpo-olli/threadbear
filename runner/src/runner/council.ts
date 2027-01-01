@@ -35,6 +35,7 @@ import type { Runner, ThreadState } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { TimerHandle } from '../clock.ts';
 import type { Account, Action, Pool, TurnOutcome } from '../protocol.ts';
+import { MCP_SOURCE } from '../connected-agent.ts';
 import { ErrorCode, LIMITS, RpcError, sentByAgent } from '../protocol.ts';
 import type { QueuedSend, ThreadRecord } from '../store.ts';
 import { experimentOn } from '../experiments.ts';
@@ -276,7 +277,7 @@ export const councilPart = {
     if (rec.reviewOf) return "This thread is reviewing another thread's change, so it can't start a council.";
     if (councilRunning(rec.council)) return 'A council is already working in this thread. /council stop ends it.';
     if (rec.sample) return "This is one of the tour's sample threads. Start a new thread to try a council.";
-    if (rec.outside) return 'An email is holding this thread back, and a council would hand its text to other models. Write to the thread first, then /council again.';
+    if (rec.outside) return `${rec.outside.source === MCP_SOURCE ? 'An agent outside Threadbear' : 'An email'} is holding this thread back, and a council would hand its text to other models. Write to the thread first, then /council again.`;
     // Its seats are other CLIs, which can't work in a Sprite.
     if (this.sprites?.holds(rec.cwd)) return "This thread works in its own Sprite, so it can't start a council.";
     if (rec.confined) return "This thread runs shut in a sandbox, so it can't start a council.";

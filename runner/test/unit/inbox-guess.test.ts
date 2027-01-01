@@ -638,6 +638,44 @@ test("Opus's skip archives his finished thread quietly, says why, and marks it",
   assert.deepEqual({ ...quiet, at: undefined }, { at: undefined, kind: 'quiet', threadId: id, seq: guess.seq, why: 'A receipt for what he asked.' });
 });
 
+test('a thread an agent outside Threadbear wrote in stays, so it can read the reply, until Mike writes there', async () => {
+  const h = setup();
+  fs.writeFileSync(path.join(h.cfg.home, 'runner.json'), JSON.stringify({ quietInbox: true, experiments: { outsideAgents: true } }));
+  h.runner.agentsReach = () => true;
+  const says = (text: string) => `[Sent by the connected agent "Claude"]\n\n${text}`;
+  const started = h.runner.create({ text: says('Run the tests'), accountId: 'claude-main', outside: 'mcp', startedBy: { kind: 'tool', label: 'Claude' } }).thread.id;
+  // One a thread started, which would archive itself with no guess made.
+  const helper = h.runner.create({ text: 'Fix the panel reload', accountId: 'claude-main', startedBy: { kind: 'thread', label: 'Agent', threadId: mine(h) } }).thread.id;
+  h.runner.send(helper, says('How is it going?'), [], { notOwner: true, outside: 'mcp', queue: true });
+  finish(h, started);
+  finish(h, helper);
+  await until(() => !h.runner.threads.get(helper)!.rec.queue.length, 'its message to go in');
+  finish(h, helper);
+  await until(() => h.lines().filter((l) => l.kind === 'guess').length === 2, 'both guesses');
+  assert.equal(h.asked.length, 0);
+  assert.deepEqual([started, helper].map((id) => h.runner.get(id).archivedAt), [undefined, undefined]);
+  // A plan of its he approves isn't him writing: the hold stays, and so does this.
+  h.runner.send(started, 'Go ahead', [], { notOwner: true, mikesAct: true });
+  assert.ok(h.runner.threads.get(started)!.rec.outside);
+  assert.equal(h.runner.agentWroteHere(h.runner.threads.get(started)!), true);
+  finish(h, started);
+  await until(() => h.lines().filter((l) => l.kind === 'guess').length === 3, 'its guess');
+  assert.equal(h.runner.get(started).archivedAt, undefined);
+  // His own message ends that: judged as any thread of his.
+  h.runner.send(started, 'And the lint');
+  finish(h, started);
+  await until(() => Boolean(h.runner.get(started).archivedAt), 'the thread archived');
+  // Nor does its hold coming back with another thread's report count as the agent's.
+  h.runner.update({ threadId: started, archived: false });
+  h.runner.threads.get(started)!.rec.outside = { source: 'mcp', since: new Date(h.clock.now()).toISOString() };
+  assert.equal(h.runner.agentWroteHere(h.runner.threads.get(started)!), false);
+  assert.equal(h.runner.agentWroteHere(h.runner.threads.get(helper)!), true);
+  // One started by a held thread carries its hold and not the agent's words.
+  const passed = h.runner.create({ text: 'Look at the logs', accountId: 'claude-main', outside: 'mcp', startedBy: { kind: 'thread', label: 'Agent', threadId: helper } }).thread.id;
+  finish(h, passed);
+  await until(() => Boolean(h.runner.get(passed).archivedAt), 'the helper archived');
+});
+
 test('strong model out of room archives nothing', async () => {
   const h = setup({ strong: { ok: false, reason: 'no-room', message: 'none' } });
   const id = mine(h);

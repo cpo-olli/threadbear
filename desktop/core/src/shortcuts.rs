@@ -362,7 +362,7 @@ impl ShortcutCommand {
             Self::ToggleTerminalAlso => "Show Terminal (second key)",
             Self::ToggleThreadsAlso => "Show Threads (second key)",
             Self::ResetPanelLayout => "Reset Panel Layout",
-            Self::CollapseThreads => "Collapse Threads",
+            Self::CollapseThreads => "Collapse Sidebar",
             Self::ToggleSidebarPanels => "Show Sidebar Panels",
             Self::AttachFiles => "Attach Images or Markdown",
             Self::FindInThread => "Find in Thread",

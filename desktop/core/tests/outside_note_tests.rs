@@ -102,3 +102,36 @@ fn the_note_that_full_access_lifted_the_hold_stays_on_show() {
         );
     }
 }
+
+// An agent outside Threadbear, connected over MCP, holds a thread as an email
+// does (runner/src/runner/outside.ts): its note stays on show too, and its
+// message is drawn as an agent's, never as Mike's.
+#[test]
+fn the_note_a_connected_agent_held_the_thread_back_stays_on_show() {
+    const HELD: &str = "An agent outside Threadbear started this, so until you next write here its agent works on Auto and asks you before sending anything.";
+    let events = vec![
+        event_turn(
+            1,
+            "system.note",
+            json!({"text": HELD, "outside": true}),
+            Some("t1"),
+        ),
+        event_turn(
+            2,
+            "user.message",
+            json!({"text": "[Sent by the connected agent \"Claude\"]\n\nIs it done?", "images": [], "notOwner": true}),
+            Some("t1"),
+        ),
+        event_turn(
+            3,
+            "assistant.text",
+            json!({"itemId": "m1", "text": "It is."}),
+            Some("t1"),
+        ),
+        done_turn(4, "t1"),
+    ];
+    let model = from_events(events);
+    assert!(ids(&model).contains(&"n:1".to_owned()), "{:?}", ids(&model));
+    let card = threadbear_core::reducer::note_view(HELD);
+    assert_eq!(card.headline, "Held after an outside agent");
+}

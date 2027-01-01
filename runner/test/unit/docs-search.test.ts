@@ -1,11 +1,13 @@
-// The docs site's search (site/src/docs-search.js, issue #32): its index is the real guide cut at
+// The docs pages (site/scripts/docs.mjs) and their search (site/src/docs-search.js, issue #32): its index is the real guide cut at
 // every heading (searchEntries in site/scripts/docs.mjs), and every result opens where it should.
 import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error plain .mjs without types
-import { readGuide, searchEntries, slugify } from '../../../site/scripts/docs.mjs';
+import { markdown, readGuide, searchEntries, slugify } from '../../../site/scripts/docs.mjs';
 // @ts-expect-error plain .js without types
 import { href, nth, parts, search, snippet } from '../../../site/src/docs-search.js';
 
@@ -31,6 +33,36 @@ test('every anchor in the index is a heading id on its built page', () => {
       assert.ok(raw.includes(e.anchor), `${e.anchor} isn't a heading on /docs/${s.slug}`);
     }
   }
+});
+
+test('the build refuses a guide file its index leaves out, and one whose heading or slug differs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'guide-'));
+  try {
+    cpSync(join(repo, 'docs/guide'), join(root, 'docs/guide'), { recursive: true });
+    for (const f of ['guide.md', 'experiments.md']) cpSync(join(repo, 'docs', f), join(root, 'docs', f));
+    const tasks = join(root, 'docs/guide/tasks.md');
+    const was = readFileSync(tasks, 'utf8');
+    assert.equal(readGuide(root).sections.length, guide.sections.length);
+    writeFileSync(tasks, was.replace('## Tasks', '## Jobs'));
+    assert.throws(() => readGuide(root), /tasks\.md starts with "## Jobs"/);
+    writeFileSync(tasks, was.replace('slug: tasks', 'slug: jobs'));
+    assert.throws(() => readGuide(root), /tasks\.md needs <!-- slug: tasks -->/);
+    writeFileSync(tasks, `${was}\n## Another\n`);
+    assert.throws(() => readGuide(root), /second ## heading/);
+    writeFileSync(tasks, was);
+    writeFileSync(join(root, 'docs/guide/extra.md'), '## Extra\n<!-- slug: extra -->\n');
+    assert.throws(() => readGuide(root), /extra\.md isn't listed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('links between sections become pages, and inline code that holds backticks opens no code block', () => {
+  const slugs = new Set(['threads']);
+  assert.equal(markdown('[a](threads.md) [b](threads.md#the-list)', slugs), '<p><a href="/docs/threads">a</a> <a href="/docs/threads#the-list">b</a></p>');
+  assert.throws(() => markdown('[a](nope.md)', slugs), /no such file/);
+  assert.throws(() => markdown('[a](#threads)', slugs), /only take slug\.md/);
+  assert.equal(markdown('in a\n```` ```draft ```` block\n\nmore', slugs), '<p>in a <code>```draft</code> block</p>\n<p>more</p>');
 });
 
 test('a heading match comes before a mention in the text, and every word has to match', () => {

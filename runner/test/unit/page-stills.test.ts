@@ -88,8 +88,8 @@ test('pages are drawn with their scripts run, sealed, each on its own', { skip: 
     resizes: page('resizes', '<body><p id="p">Here</p><script>let w=300;new ResizeObserver(()=>{p.style.width=(w=w===300?200:300)+"px"}).observe(p)</script>'),
     // An address the Mac opens in an app: Dictionary.
     opens: page('opens', `<body><script>${red};location='dict://threadbear'</script>`),
-    // Red if it can reach outside its picture.
-    acts: page('acts', `<body><script>const act=()=>{if(navigator.clipboard||'speechSynthesis' in window||'MediaRecorder' in window||'VideoEncoder' in window||'WebTransport' in window||navigator.gpu){${red}}};act()</script>`),
+    // Red if it, or a frame it adds, can reach outside its picture.
+    acts: page('acts', `<body><script>const act=(w)=>{if(w.navigator.clipboard||'speechSynthesis' in w||'MediaRecorder' in w||'VideoEncoder' in w||'WebTransport' in w||w.navigator.gpu){${red}}};act(window);const f=document.createElement('iframe');f.style.display='none';document.body.append(f);act(f.contentWindow)</script>`),
     // The renderer's own call of this counts as a click, so the copy is allowed.
     copies: page('copies', `<body>drawn<script>document.getAnimations=()=>{const t=document.createElement('textarea');t.value='page-stills-copy';document.body.append(t);t.select();document.execCommand('copy');t.remove();return []}</script>`),
     // Stopped before its answer came, so what it would have used is gone.
@@ -114,4 +114,41 @@ test('pages are drawn with their scripts run, sealed, each on its own', { skip: 
   const spread = (y: number) => Math.max(...glass(y).slice(200, 600)) - Math.min(...glass(y).slice(200, 600));
   assert.ok(spread(100) > 200, 'sharp above the glass');
   assert.ok(spread(450) < 20, `blurred behind it, not ${spread(450)} apart`);
+});
+
+// macOS 15 leaves speech on the page with its switch off (a fork's Mac, Dec
+// 2026), so here the switch is left on. Silent whatever happens: volume 0.
+test('a page that still has speech on it is never heard', { skip: process.platform !== 'darwin' && 'only a Mac draws pages', timeout: 60_000 }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-speech-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = fs.readFileSync(new URL('../../src/page-stills/draw.jxa', import.meta.url), 'utf8');
+  const open = source.replace('for (const { f } of features) prefs', "for (const { f, key } of features) if (key !== 'SpeechSynthesisAPIEnabled') prefs");
+  assert.notEqual(open, source);
+  const script = path.join(dir, 'draw.jxa');
+  fs.writeFileSync(script, open);
+  // Green once it has asked to speak, red if it's heard, blue if speech isn't there.
+  const speak = (from: string) => `<!doctype html><body><script>const paint=(c)=>{document.body.style.background=c};${from};if('speechSynthesis' in w){const u=new SpeechSynthesisUtterance('hello');u.volume=0;u.onstart=u.onend=()=>paint('#f00');paint('#0f0');w.speechSynthesis.speak(u)}else paint('#00f')</script>`;
+  const frame = "const f=document.createElement('iframe');f.style.display='none';";
+  const pages = Object.entries({
+    page: speak('const w=window'),
+    frame: speak(`${frame}document.body.append(f);const w=f.contentWindow`),
+    // Read while it loads, before anything has been taken off it.
+    loading: speak(`${frame}f.src='child.html';document.body.append(f);const w=f.contentWindow`),
+  }).map(([name, html]) => {
+    const file = path.join(dir, name, 'index.html');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, html);
+    fs.writeFileSync(path.join(dir, name, 'child.html'), '<p>Here');
+    return { file, out: path.join(dir, `${name}.png`), width: 400, height: 300, px: 400 };
+  });
+  const list = path.join(dir, 'pages.json');
+  fs.writeFileSync(list, JSON.stringify({ settleMs: 4000, pageMs: 20_000, pages }));
+  const ran = spawnSync('/usr/bin/osascript', ['-l', 'JavaScript', script, list], { encoding: 'utf8', timeout: 50_000 });
+  assert.equal(ran.status, 0, ran.stderr);
+  const colours = ran.stdout.trim().split('\n').map((line) => JSON.parse(line) as { i: number; tiny: string }).sort((a, b) => a.i - b.i).map(({ tiny }) => {
+    const small = Buffer.from(tiny, 'base64');
+    const at = small.readUInt32LE(10);
+    return ['blue', 'green', 'red'].filter((_, i) => small[at + i]! > 128).join('+');
+  });
+  assert.deepEqual(colours, ['blue', 'blue', 'green'], ran.stderr);
 });

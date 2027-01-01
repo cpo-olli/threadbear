@@ -580,6 +580,7 @@ pub struct PickerRow {
     pub is_default: bool,
     pub is_selected: bool,
     pub is_older: bool,
+    pub availability: Option<String>,
 }
 
 /// One provider's models in a picker column (ModelPicker.Section), with
@@ -674,9 +675,42 @@ pub fn picker_rows(
         id.filter(|s| !s.is_empty())
             .is_some_and(|id| c.id == id || c.model == id)
     };
+    // A family Claude gives no alias (Mythos has no `mythos`) gets its
+    // newest id as a main row. By version, not the first listed: a pool's
+    // list starts with the thread's own login, whose newest can be older.
+    let aliased: std::collections::HashSet<String> = known
+        .iter()
+        .filter(|c| c.id.chars().all(char::is_alphabetic))
+        .map(|c| c.id.to_lowercase())
+        .chain(["opus", "sonnet", "haiku", "fable"].map(str::to_owned))
+        .collect();
+    // Each model has one row: the chosen or default one of those that list it,
+    // else the first. Another made the main row would take its place.
+    let has_the_row = |choice: &ModelChoice| {
+        let mut same = known.iter().filter(|c| c.model == choice.model);
+        same.clone()
+            .find(|c| matches(c, selected) || matches(c, default_id))
+            .or_else(|| same.next())
+            .is_some_and(|c| c.id == choice.id)
+    };
+    let mut newest: HashMap<String, (ClaudeId, &str)> = HashMap::new();
+    for choice in known.iter().filter(|c| has_the_row(c)) {
+        let Some(id) = claude_id(&choice.id).filter(|id| !aliased.contains(&id.family)) else {
+            continue;
+        };
+        let newer = newest
+            .get(&id.family)
+            .is_none_or(|(best, best_id)| id.is_newer_than(best, &choice.id, best_id));
+        if newer {
+            newest.insert(id.family.clone(), (id, choice.id.as_str()));
+        }
+    }
+    let newest_unaliased: std::collections::HashSet<&str> =
+        newest.values().map(|(_, id)| *id).collect();
     let is_main = |c: &ModelChoice| {
         codex
             || c.id.chars().all(char::is_alphabetic)
+            || newest_unaliased.contains(c.id.as_str())
             || matches(c, default_id)
             || matches(c, selected)
     };
@@ -691,6 +725,7 @@ pub fn picker_rows(
                 is_default: matches(c, default_id),
                 is_selected: matches(c, selected),
                 is_older: older,
+                availability: None,
             });
         }
     };
@@ -706,6 +741,7 @@ pub fn picker_rows(
                 is_default: false,
                 is_selected: true,
                 is_older: false,
+                availability: None,
             });
         }
     }
@@ -729,6 +765,141 @@ pub fn picker_rows(
             r
         })
         .collect()
+}
+
+/// A full Claude id taken apart: `claude-mythos-5-2-20261001` is Mythos 5.2,
+/// dated. None for an alias (`opus`), or an id that starts with its version
+/// (`claude-3-opus-20240229`).
+struct ClaudeId {
+    family: String,
+    version: Vec<u64>,
+    date: Option<u64>,
+    /// The id is only that: no `[1m]` or other variant.
+    bare: bool,
+}
+
+impl ClaudeId {
+    /// The same answer whichever is listed first, as switching logins changes
+    /// which that is: the higher version, then no variant, then no date or the
+    /// later one, then by name.
+    fn is_newer_than(&self, other: &ClaudeId, id: &str, other_id: &str) -> bool {
+        let date = |c: &ClaudeId| c.date.unwrap_or(u64::MAX);
+        cmp_model_version(&self.version, &other.version)
+            .then(self.bare.cmp(&other.bare))
+            .then(date(self).cmp(&date(other)))
+            .then_with(|| other_id.cmp(id))
+            .is_gt()
+    }
+}
+
+fn claude_id(id: &str) -> Option<ClaudeId> {
+    let lower = id.to_lowercase();
+    let (name, variant) = lower
+        .split_once('[')
+        .map_or((&*lower, false), |(n, _)| (n, true));
+    let mut parts = name.strip_prefix("claude-")?.split('-').peekable();
+    let family = parts.next()?.to_owned();
+    if family.is_empty() || !family.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let digits = |part: &str| part.parse::<u64>().ok();
+    let mut version = Vec::new();
+    // Eight digits are a date, not a version.
+    while let Some(number) = parts.peek().filter(|p| p.len() < 8).and_then(|p| digits(p)) {
+        version.push(number);
+        parts.next();
+    }
+    let date = parts
+        .peek()
+        .filter(|p| p.len() == 8)
+        .and_then(|p| digits(p));
+    if date.is_some() {
+        parts.next();
+    }
+    Some(ClaudeId {
+        family,
+        version,
+        date,
+        bare: !variant && parts.next().is_none(),
+    })
+}
+
+/// The logins' models in one list, the first login's whole. A later one adds
+/// only what no login before it lists, by id or by the model behind it. A
+/// model listed again under another id (`opus`, or its full id) would take the
+/// first login's row away, and its star with it; an id listed again for
+/// another model would run whichever login the runner picks.
+fn merged_choices(logins: &[&Account]) -> Vec<ModelChoice> {
+    let mut out = Vec::new();
+    for (i, login) in logins.iter().enumerate() {
+        let before = &logins[..i];
+        let is_new = |m: &&ModelChoice| {
+            !before
+                .iter()
+                .flat_map(|a| a.models.iter())
+                .any(|c| c.id == m.id || c.model == m.model)
+        };
+        out.extend(login.models.iter().filter(is_new).cloned());
+    }
+    out
+}
+
+/// The logins a model picked by this id can run on, as the runner finds them
+/// (modelAccounts in runner/src/runner/models.ts): those listing the id
+/// itself, else those listing it as the model behind another.
+fn logins_offering<'a>(id: &str, logins: &[&'a Account]) -> Vec<&'a Account> {
+    let listing = |by_id: bool| -> Vec<&'a Account> {
+        logins
+            .iter()
+            .copied()
+            .filter(|a| {
+                a.models
+                    .iter()
+                    .any(|c| if by_id { c.id == id } else { c.model == id })
+            })
+            .collect()
+    };
+    let exact = listing(true);
+    if exact.is_empty() {
+        listing(false)
+    } else {
+        exact
+    }
+}
+
+fn mark_availability(rows: &mut [PickerRow], logins: &[&Account], accounts: &[Account]) {
+    let listing: Vec<&Account> = logins
+        .iter()
+        .copied()
+        .filter(|a| !a.models.is_empty())
+        .collect();
+    if listing.len() < 2 {
+        return;
+    }
+    for row in rows.iter_mut() {
+        let on = logins_offering(&row.id, &listing);
+        if on.is_empty() || on.len() == listing.len() {
+            continue;
+        }
+        let names = on
+            .iter()
+            .map(|a| short_account_name(&a.id, accounts))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let state = match on.as_slice() {
+            [only] => crate::new_thread::chip_badge(Some(only)).map(|b| match b {
+                crate::new_thread::ChipBadge::Low(left) => format!("{left} left"),
+                crate::new_thread::ChipBadge::Blocked => "at its limit".to_owned(),
+                crate::new_thread::ChipBadge::SignedOut => "signed out".to_owned(),
+                crate::new_thread::ChipBadge::PlanEnded => "plan ended".to_owned(),
+            }),
+            _ => None,
+        };
+        row.availability = Some(match state {
+            Some(state) => format!("Only on {names} \u{00B7} {state}"),
+            None => format!("Only on {names}"),
+        });
+    }
 }
 
 /// ModelPicker.effortLevels: the levels the picker offers for a model.
@@ -789,10 +960,25 @@ pub struct ChipSettings<'a> {
 }
 
 impl<'a> ChipSettings<'a> {
+    /// The model list the chosen model is in, for its title and effort levels.
     pub fn choices(&self) -> &'a [ModelChoice] {
-        self.logins
-            .account(&self.account)
-            .map_or(&[], |a| a.models.as_slice())
+        self.model_login().map_or(&[], |a| a.models.as_slice())
+    }
+
+    /// The login whose list the chosen model is in: the thread's own, or the
+    /// one of its pool that has the model when its own doesn't, as that's
+    /// where its next turn runs.
+    fn model_login(&self) -> Option<&'a Account> {
+        let own = self.logins.account(&self.account);
+        let (Some(model), Some(pool)) = (self.model.as_deref(), self.pool()) else {
+            return own;
+        };
+        if own.is_some_and(|a| choice_for(model, &a.models).is_some()) {
+            return own;
+        }
+        let logins =
+            crate::new_thread::pool_logins(pool, &self.logins.accounts, Some(&self.provider));
+        logins_offering(model, &logins).first().copied().or(own)
     }
 
     pub fn default_model(&self) -> Option<String> {
@@ -831,7 +1017,7 @@ impl<'a> ChipSettings<'a> {
                 implied_effort(
                     self.effective_model().as_deref(),
                     self.choices(),
-                    self.logins.account(&self.account),
+                    self.model_login(),
                     runner_default,
                 )
             })
@@ -1008,58 +1194,66 @@ impl<'a> ChipSettings<'a> {
 
     fn group_provider_rows(
         &self,
+        pooled: bool,
         own: bool,
         logins: &[&Account],
         provider: &str,
         query: &str,
     ) -> Vec<PickerRow> {
-        // The login whose list it shows: the thread's own, else (or
-        // when its own lists none, signed out or not yet asked) the
-        // first of the group's that lists models.
-        let listing = logins
+        // The thread's own login first, so its model wins when two logins
+        // use one id for different models.
+        let mut ordered: Vec<&Account> = Vec::with_capacity(logins.len());
+        if own {
+            // Even one taken out of the pool since: the thread's still on it
+            // until its next turn.
+            ordered.extend(self.logins.account(&self.account));
+        }
+        ordered.extend(
+            logins
+                .iter()
+                .copied()
+                .filter(|a| !own || a.id != self.account),
+        );
+        // Until one lists its models, the first login's default is still a
+        // model to show. Only the first's: a draft on it that picks the
+        // default sends no model, so another's would never be what runs.
+        let listing = ordered
             .iter()
             .find(|a| !a.models.is_empty())
-            .or(logins.first())
+            .or(ordered.first())
             .copied();
-        if own {
-            let choices = if self.choices().is_empty() {
-                listing.map_or(&[][..], |a| a.models.as_slice())
-            } else {
-                self.choices()
-            };
-            let default = self
-                .default_model()
-                .or_else(|| listing.and_then(|a| a.default_model.clone()));
-            let chosen =
-                resolved_model(&[self.model.as_deref(), default.as_deref()]).map(str::to_owned);
-            picker_rows(
-                choices,
-                default.as_deref(),
-                chosen.as_deref(),
-                query,
-                provider,
-            )
-        } else {
-            let default = self
-                .logins
-                .defaults
-                .model_for(provider)
-                .map(str::to_owned)
-                .or_else(|| listing.and_then(|a| a.default_model.clone()));
-            picker_rows(
-                listing.map_or(&[][..], |a| a.models.as_slice()),
-                default.as_deref(),
-                None,
-                query,
-                provider,
-            )
+        if !pooled {
+            // Nothing moves an unpooled thread to a login that has the model,
+            // so its list can't offer another login's.
+            ordered = listing.into_iter().collect();
         }
+        let choices = merged_choices(&ordered);
+        let default = if own {
+            self.default_model()
+        } else {
+            self.logins.defaults.model_for(provider).map(str::to_owned)
+        }
+        .or_else(|| listing.and_then(|a| a.default_model.clone()));
+        let chosen = if own {
+            resolved_model(&[self.model.as_deref(), default.as_deref()]).map(str::to_owned)
+        } else {
+            None
+        };
+        let mut rows = picker_rows(
+            &choices,
+            default.as_deref(),
+            chosen.as_deref(),
+            query,
+            provider,
+        );
+        mark_availability(&mut rows, &ordered, &self.logins.accounts);
+        rows
     }
 
     fn pool_provider_rows(&self, shown: &Pool, provider: &str, query: &str) -> Vec<PickerRow> {
         let own = self.pool().is_some_and(|p| p.id == shown.id) && provider == self.provider;
         let logins = crate::new_thread::pool_logins(shown, &self.logins.accounts, Some(provider));
-        self.group_provider_rows(own, &logins, provider, query)
+        self.group_provider_rows(true, own, &logins, provider, query)
     }
 
     fn unpooled_provider_rows(&self, provider: &str, query: &str) -> Vec<PickerRow> {
@@ -1069,7 +1263,7 @@ impl<'a> ChipSettings<'a> {
             &self.logins.accounts,
             Some(provider),
         );
-        self.group_provider_rows(own, &logins, provider, query)
+        self.group_provider_rows(false, own, &logins, provider, query)
     }
 
     /// A column's models (ThreadSettings.sections). Without pools a column
@@ -1919,6 +2113,304 @@ mod tests {
         let sections = settings(&l).sections("claude", "");
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].title, None);
+    }
+
+    #[test]
+    fn a_pool_lists_models_only_some_of_its_logins_offer() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "claude-main", "provider": "claude", "email": "alex@example.com", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" }
+                ]},
+                { "id": "claude-1", "provider": "claude", "email": "alex@example.com",
+                  "usage": { "windows": [{ "kind": "five_hour", "title": "5-hour", "remainingPercent": 0 }] },
+                  "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "claude-mythos-5-2", "title": "Mythos 5.2" },
+                    { "id": "claude-mythos-5-1", "title": "Mythos 5.1" }
+                ]}
+            ],
+            "pools": [{ "id": "claude", "title": "Claude", "accountIds": ["claude-main", "claude-1"] }],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let rows = settings(&l).sections("claude", "").remove(0).rows;
+        let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
+        assert!(!row("claude-mythos-5-2").is_older);
+        assert!(row("claude-mythos-5-1").is_older);
+        assert_eq!(
+            row("claude-mythos-5-2").availability.as_deref(),
+            Some("Only on claude-1 \u{00B7} 0% left")
+        );
+        assert_eq!(
+            row("sonnet").availability.as_deref(),
+            Some("Only on claude-main")
+        );
+        assert_eq!(row("opus").availability, None);
+    }
+
+    #[test]
+    fn the_newest_mythos_is_a_main_row_whichever_login_the_thread_is_on() {
+        let logins = |old: &[&str], new: &[&str]| {
+            let models = |ids: &[&str]| -> Vec<Value> {
+                std::iter::once(
+                    json!({ "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" }),
+                )
+                .chain(
+                    ids.iter()
+                        .map(|id| json!({ "id": id, "model": id, "title": id })),
+                )
+                .collect()
+            };
+            RunnerLogins::from_hello(&json!({
+                "accounts": [
+                    { "id": "claude-main", "provider": "claude", "defaultModel": "opus", "models": models(old) },
+                    { "id": "claude-1", "provider": "claude", "defaultModel": "opus", "models": models(new) }
+                ],
+                "pools": [{ "id": "claude", "title": "Claude", "accountIds": ["claude-main", "claude-1"] }],
+                "defaults": { "cwd": "/x", "accountId": "claude-main" }
+            }))
+        };
+        let main_mythos = |l: &RunnerLogins, account: &str| -> Vec<String> {
+            let on = ChipSettings {
+                account: account.to_owned(),
+                ..settings(l)
+            };
+            on.sections("claude", "")
+                .remove(0)
+                .rows
+                .into_iter()
+                .filter(|r| r.id.contains("mythos") && !r.is_older)
+                .map(|r| r.id)
+                .collect()
+        };
+        for (old, new, newest) in [
+            (
+                &["claude-mythos-5-1"][..],
+                &["claude-mythos-5-2"][..],
+                "claude-mythos-5-2",
+            ),
+            // By number, not by text.
+            (
+                &["claude-mythos-5-9"],
+                &["claude-mythos-5-10"],
+                "claude-mythos-5-10",
+            ),
+            // A date isn't a version, and the plain id comes before a dated or [1m] one.
+            (
+                &["claude-mythos-5-20261001"],
+                &["claude-mythos-5-1"],
+                "claude-mythos-5-1",
+            ),
+            (
+                &[
+                    "claude-mythos-5-2-20261001",
+                    "claude-mythos-5-2[1m]",
+                    "claude-mythos-5-2-1m",
+                ],
+                &["claude-mythos-5-2"],
+                "claude-mythos-5-2",
+            ),
+            // With only dated ones, the later.
+            (
+                &["claude-mythos-5-2-20261001"],
+                &["claude-mythos-5-2-20261101"],
+                "claude-mythos-5-2-20261101",
+            ),
+        ] {
+            let l = logins(old, new);
+            assert_eq!(main_mythos(&l, "claude-main"), [newest]);
+            assert_eq!(main_mythos(&l, "claude-1"), [newest]);
+        }
+    }
+
+    #[test]
+    fn another_logins_list_never_takes_a_row_away() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "claude-main", "provider": "claude", "defaultModel": "sonnet", "models": [
+                    { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" },
+                    { "id": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "claude-mythos-5-2[1m]", "model": "claude-mythos-5-2", "title": "Mythos 5.2" }
+                ]},
+                { "id": "claude-1", "provider": "claude", "defaultModel": "opus", "signedOut": true, "models": [
+                    { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" },
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "claude-mythos-5-2", "title": "Mythos 5.2" }
+                ]}
+            ],
+            "pools": [{ "id": "claude", "title": "Claude", "accountIds": ["claude-main", "claude-1"] }],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let on = settings(&l);
+        // Its own rows, by the ids it lists, so a pick stays on this login: the
+        // runner would send the other's plain Mythos to the signed-out one.
+        let ids: Vec<_> = on
+            .sections("claude", "")
+            .remove(0)
+            .rows
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["sonnet", "claude-mythos-5-2[1m]", "claude-opus-5-5"]);
+        let starred = on.starred_rows("claude", &["claude:claude-opus-5-5".to_owned()]);
+        assert_eq!(starred.len(), 1);
+    }
+
+    #[test]
+    fn a_login_listing_one_mythos_twice_keeps_the_row_it_had() {
+        let choice = |id: &str| ModelChoice {
+            id: id.into(),
+            model: "claude-mythos-5-2".into(),
+            title: id.into(),
+            ..Default::default()
+        };
+        let both = [choice("claude-mythos-5-2[1m]"), choice("claude-mythos-5-2")];
+        let rows = picker_rows(&both, None, None, "", "claude");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "claude-mythos-5-2[1m]");
+        assert!(!rows[0].is_older);
+    }
+
+    #[test]
+    fn a_chosen_variant_listed_after_the_plain_id_keeps_its_row() {
+        let choice = |id: &str, model: &str| ModelChoice {
+            id: id.into(),
+            model: model.into(),
+            title: id.into(),
+            ..Default::default()
+        };
+        let listed = [
+            choice("claude-mythos-5-2", "claude-mythos-5-2"),
+            choice("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
+            choice("claude-mythos-5-1", "claude-mythos-5-1"),
+        ];
+        let rows = picker_rows(&listed, None, Some("claude-mythos-5-2[1m]"), "", "claude");
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.is_selected, r.is_older))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("claude-mythos-5-2[1m]", true, false),
+                ("claude-mythos-5-1", false, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_on_a_login_taken_out_of_its_pool_still_lists_its_models() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "claude-main", "provider": "claude", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" }
+                ]},
+                { "id": "claude-1", "provider": "claude", "models": [
+                    { "id": "sonnet", "model": "claude-sonnet-5-5", "title": "Sonnet 5.5" }
+                ]}
+            ],
+            "pools": [{ "id": "claude", "title": "Claude", "accountIds": ["claude-1"] }],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let rows = settings(&l).sections("claude", "").remove(0).rows;
+        let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["opus", "sonnet"]);
+    }
+
+    #[test]
+    fn an_id_two_logins_use_for_different_models_is_never_offered_as_the_second() {
+        let login = |id: &str, models: Value| json!({ "id": id, "provider": "claude", "defaultModel": "sonnet", "models": models });
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                login("claude-main", json!([{ "id": "claude-opus-5-5", "title": "Opus 5.5" }])),
+                login("claude-1", json!([{ "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" }])),
+                login("claude-2", json!([{ "id": "opus", "model": "claude-opus-5-6", "title": "Opus 5.6" }]))
+            ],
+            "pools": [{ "id": "claude", "title": "Claude", "accountIds": ["claude-main", "claude-1", "claude-2"] }],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let rows = settings(&l).sections("claude", "").remove(0).rows;
+        assert!(rows.iter().all(|r| r.title != "Opus 5.6"), "{rows:?}");
+    }
+
+    #[test]
+    fn a_model_only_another_login_has_keeps_its_name_and_effort_levels() {
+        let l = RunnerLogins::from_hello(&json!({
+            "providers": [{ "id": "codex", "name": "Codex", "effort": "codex" }],
+            "accounts": [
+                { "id": "codex-main", "provider": "codex", "defaultEffort": "high", "models": [
+                    { "id": "gpt-6.1-sol", "title": "GPT-6.1-Sol", "effortLevels": ["low", "high"] }
+                ]},
+                { "id": "codex-1", "provider": "codex", "models": [
+                    { "id": "gpt-6.3-astra", "title": "Astra, new", "effortLevels": ["low", "persistent"], "defaultEffort": "low" }
+                ]}
+            ],
+            "pools": [{ "id": "codex", "title": "Codex", "accountIds": ["codex-main", "codex-1"] }],
+            "defaults": { "cwd": "/x", "accountId": "codex-main" }
+        }));
+        let on = |model: &str, pool: Option<&str>| ChipSettings {
+            account: "codex-main".into(),
+            provider: "codex".into(),
+            pool_id: pool.map(str::to_owned),
+            model: Some(model.to_owned()),
+            effort: None,
+            ..settings(&l)
+        };
+        let astra = on("gpt-6.3-astra", Some("codex"));
+        assert!(astra.offers_persistent());
+        assert_eq!(astra.effort_bar_levels(), ["low"]);
+        assert_eq!(astra.model_chip_title(), "Codex · Astra, new · Low");
+        assert!(!on("gpt-6.1-sol", Some("codex")).offers_persistent());
+        // A pinned thread doesn't move, so another login's list says nothing.
+        assert!(!on("gpt-6.3-astra", None).offers_persistent());
+    }
+
+    #[test]
+    fn a_pool_whose_logins_have_not_listed_models_shows_their_default() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "claude-main", "provider": "claude", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" }
+                ]},
+                { "id": "codex-main", "provider": "codex", "defaultModel": "gpt-6.1-sol" },
+                { "id": "codex-1", "provider": "codex", "defaultModel": "gpt-6.3-astra" }
+            ],
+            "pools": [
+                { "id": "claude", "title": "Claude", "accountIds": ["claude-main"] },
+                { "id": "codex", "title": "Codex", "accountIds": ["codex-main", "codex-1"] }
+            ],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let sections = settings(&l).sections("codex", "");
+        let rows: Vec<_> = sections[0]
+            .rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.is_default, r.availability.as_deref()))
+            .collect();
+        assert_eq!(rows, [("gpt-6.1-sol", true, None)]);
+    }
+
+    #[test]
+    fn unpooled_logins_do_not_list_each_others_models() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "codex-main", "provider": "codex", "models": [] },
+                { "id": "claude-main", "provider": "claude", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" }
+                ]},
+                { "id": "claude-1", "provider": "claude", "models": [
+                    { "id": "opus", "model": "claude-opus-5-5", "title": "Opus 5.5" },
+                    { "id": "claude-mythos-5-2", "title": "Mythos 5.2" }
+                ]}
+            ],
+            "pools": [{ "id": "codex", "title": "Codex", "accountIds": ["codex-main"] }],
+            "defaults": { "cwd": "/x", "accountId": "claude-main" }
+        }));
+        let rows = settings(&l).sections(UNPOOLED_COLUMN, "").remove(0).rows;
+        assert!(rows.iter().any(|r| r.id == "opus"));
+        assert!(rows.iter().all(|r| r.id != "claude-mythos-5-2"));
+        assert!(rows.iter().all(|r| r.availability.is_none()));
     }
 
     #[test]

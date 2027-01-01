@@ -422,7 +422,8 @@ Feature: Starting a thread on Cloud
     And Settings' Cloud notes "Fly can't put it back here yet."
     When I click "Move to Virginia…" in Settings
     And I click "Move Cloud" in Settings
-    Then the runner was asked to move Cloud to "iad"
+    Then Settings' Cloud notes "It moves to Virginia once it's asleep."
+    And the runner was asked to move Cloud to "iad"
 
   @cloud.settings @cloud.sprites @cloud-start
   Scenario: Cloud's keys running out is said a month before, and deleting it says what its threads have

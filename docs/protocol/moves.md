@@ -624,7 +624,11 @@ the mirror back as state. The Mac app doesn't use it.
   (from API 85 a finish changes only a taken command, so a repeated or
   late one can't change how it ended, and a command taken 3 hours ago with
   no finish shows as `failed`, "Its runner never said how it went.", which
-  its runner's late finish still settles; it's never handed out again). `send` and
+  its runner's late finish still settles; it's never handed out again). A
+  message or a new thread from an agent outside Threadbear is an `outside`
+  command (API 203), never a `send` or `create`, so it can't be taken for the
+  user's: what's in it, and which runners are ever queued one, is in outside.md,
+  "Agents connected over MCP". `send` and
   `create` give the `user.message` `origin: "phone"`. A `create` can name
   `accountId`, `model` and (backend API 20) `effort`, checked as
   `threads.create` checks them; an effort that isn't a level is dropped. Either can carry

@@ -7,9 +7,9 @@ Feature: The panels round the thread
     Given the app is connected to a runner with the demo threads
 
   @menu.view
-  Scenario: Collapse Threads folds the list away, and ⌘/ brings it back as it was
-    Then the "View" menu has "Collapse Threads" on "⌘/"
-    When I choose "Collapse Threads" from the menu bar
+  Scenario: Collapse Sidebar folds the list away, and ⌘/ brings it back as it was
+    Then the "View" menu has "Collapse Sidebar" on "⌘/"
+    When I choose "Collapse Sidebar" from the menu bar
     Then the Threads panel is folded away
     And the panels are laid out as "row[threads (no title) 29% | thread 47% | highlights 24%]"
     When I press "/" with "cmd"
@@ -19,10 +19,10 @@ Feature: The panels round the thread
   # the menu was opened, so only the GPUI app can say them as they change.
   @menu.view
   Scenario: The View menu's items say what they'll do once the list is folded away
-    When I choose "Collapse Threads" from the menu bar
-    Then the "View" menu has "Expand Threads" on "⌘/"
+    When I choose "Collapse Sidebar" from the menu bar
+    Then the "View" menu has "Expand Sidebar" on "⌘/"
     And the "View" menu has "Show Threads"
-    When I choose "Expand Threads" from the menu bar
+    When I choose "Expand Sidebar" from the menu bar
     Then the Threads panel is showing
     And the "View" menu has "Hide Threads"
 
@@ -33,13 +33,34 @@ Feature: The panels round the thread
     When I click "Threads" in the activity bar
     Then the Threads panel is showing
 
+  # Mike, 30 Dec 2026: Close Threads on the Plugins page's menu took the whole
+  # sidebar away, and the left bar's icons couldn't bring it back.
+  @menu.view @dock.menu
+  Scenario: The sidebar's own menu folds it away, and doesn't close it
+    When I click "Projects" in the activity bar
+    And I right-click the panel at 250, 600
+    Then the open menu offers "Collapse Sidebar"
+    And the open menu doesn't offer "Close Threads"
+    When I choose "Collapse Sidebar" from the panel's open menu
+    Then the Threads panel is folded away
+    When I click "Projects" in the activity bar
+    Then the Threads panel is showing
+
+  @menu.view
+  Scenario: The activity bar brings the list back after Hide Threads too
+    When I choose "Hide Threads" from the menu bar
+    Then the Threads panel is folded away
+    When I click "Projects" in the activity bar
+    Then the Threads panel is showing
+    And the sidebar shows the "projects" view
+
   # David Clark's idea, from his fork. Mike picked "top first, then fold" on
   # 29 Dec 2026: sidebar-sections.feature has the scrolled list.
   @menu.view
   Scenario: Clicking the lit icon in the activity bar folds its list away, and again brings it back
     When I click "Threads" in the activity bar
     Then the Threads panel is folded away
-    And the "View" menu has "Expand Threads" on "⌘/"
+    And the "View" menu has "Expand Sidebar" on "⌘/"
     When I click "Threads" in the activity bar
     Then the Threads panel is showing
     When I click "Projects" in the activity bar

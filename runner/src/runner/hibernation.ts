@@ -23,7 +23,7 @@ import { LAB_REVIEW_REPLY_CHARS, addVerdict, addVerdicts, answerEach, findingLin
 import { cutSafely, safeEnd } from '../safe-cut.ts';
 import { above, LEAST, raises, type Authority } from '../threadbear-mcp.ts';
 import { ceilingMode } from './ceiling.ts';
-import { heldMode, outsideOf } from './outside.ts';
+import { heldMode, outsideOf, strictest } from './outside.ts';
 
 
 const withCeiling = (ceiling: PermissionMode | undefined): { ceiling?: PermissionMode } => (ceiling ? { ceiling } : {});
@@ -163,9 +163,9 @@ export const hibernationPart = {
 
   // Whether nothing of a thread may be shown to a model: its folder is
   // marked private, or it came from one. A sample isn't.
-  isThreadPrivate(this: Runner, rec: ThreadState['rec']): boolean {
+  isThreadPrivate(this: Runner, rec: ThreadState['rec'], fresh = false): boolean {
     if (!this.threadPrivate) return Boolean(rec.wasPrivate || this.models?.isPrivateFolder?.(rec.cwd));
-    return this.threadPrivate(rec.sample ? { ...rec, sample: undefined } : rec);
+    return this.threadPrivate(rec.sample ? { ...rec, sample: undefined } : rec, fresh);
   },
 
   // Threads hibernating until Mike next talks about something, or (`happened`)
@@ -538,7 +538,7 @@ export const hibernationPart = {
       reply = reply ? `${cutSafely(reply, max / 2)}\n\nBefore the reminder:\n${first}` : first;
     }
     if (reply.length > max) reply = reply.slice(0, safeEnd(reply, max)) + '…';
-    const outside = st.rec.outside?.source ?? turnOutside;
+    const outside = strictest(st.rec.outside?.source, turnOutside);
     st.rec.finished = { at: this.isoNow(), ...(reply ? { reply } : {}), ...(outside ? { outside } : {}), ...(completedReview && !st.rec.reviewVerdict ? { retryReview: true } : {}) };
     this.markDirty(st);
     this.reconcileWaits();
@@ -822,7 +822,7 @@ export const hibernationPart = {
     // Checked against its access now: raised again while this waits in the
     // queue, it's held back as it leaves (runner/ceiling.ts).
     // Words from a thread reading an email hold this one back too (runner/outside.ts).
-    const outside = this.waitsOutside(waits) ?? reports?.outside;
+    const outside = strictest(this.waitsOutside(waits), reports?.outside);
     this.sendTo(st, reports ? `${text}\n\n${reports.text}` : text, [], { origin: 'runner', queue: true, ceiling: ceilingMode(me.mode), ...(outside ? { outside } : {}) });
     this.log.info('woke after waiting on threads', { threadId: st.rec.id, on: waits.map((x) => x.threadId) });
   },

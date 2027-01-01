@@ -88,7 +88,7 @@ export type CallerGateDeps = {
 
 const ALL = ['inbox', 'snoozed', 'archived'] as const;
 
-export const OUTSIDE_KEY_REFUSED = "This thread read something from outside (an email), so until the user next writes here it can only read from the command line. Use Threadbear's tools instead, which ask them on a card.";
+export const OUTSIDE_KEY_REFUSED = "This thread read something from outside (an email, or an agent connected over MCP), so until the user next writes here it can only read from the command line. Use Threadbear's tools instead, which ask them on a card.";
 
 function str(p: Params, k: string): string | undefined {
   return typeof p[k] === 'string' ? (p[k] as string) : undefined;

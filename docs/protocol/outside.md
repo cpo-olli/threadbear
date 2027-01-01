@@ -7,7 +7,8 @@ nobody watching are a way in for a stranger (prompt injection). When the
 runner starts or wakes a thread's agent on outside content by itself (the
 email watcher waking a hibernating thread or passing an email to an open
 one: `runner/src/runner/mail.ts`), the message carries `QueuedSend.outside`
-(the source, `"email"`), and as its turn starts the thread is marked:
+(the source, `"email"`, or `"mcp"` for an agent outside Threadbear, "Agents
+connected over MCP" below), and as its turn starts the thread is marked:
 `ThreadSummary.outside: { source, since, savedMode? }` (`savedMode` is set when
 the hold caps the thread below Mike's saved `permissionMode`) and `outsideAt`
 (both kept on the record, `savedMode` computed for the summary). Until a message
@@ -117,7 +118,8 @@ desktop app confirms first via an alert dialog before sending it):
   backend let go since the last one read, until Mike's next message there) hold back the
   thread they reach (`outside` on the message,
   kept with a held report, a finished wait and a
-  far-runner watch). Any message signed with a held-back thread's line
+  far-runner watch). `"mcp"` goes to another runner only if that one keeps it
+  held whatever its email switch says ("Agents connected over MCP"). Any message signed with a held-back thread's line
   (`[Sent by the agent in the thread "…" (id8)]`) holds back the thread it
   reaches, whichever way it came. A schedule or reply button a held-back
   thread makes or changes holds back every run or press, even once that
@@ -137,7 +139,7 @@ desktop app confirms first via an alert dialog before sending it):
   (`capMovedCeilings`).
 - a `system.note` says so as the mark is made ("An email started this, so
   until you next write here its agent works on Auto and asks you before
-  sending anything."), and another as Mike's message or Full access pick lifts
+  sending anything.", or "An agent outside Threadbear started this, so ..."), and another as Mike's message or Full access pick lifts
   it (`OUTSIDE_LIFTED` or `OUTSIDE_LIFTED_BY_MODE`), both with `outside: true`,
   so they go to the phone, the website and other Macs, and the desktop never
   folds them into a turn's work.
@@ -146,7 +148,8 @@ desktop app confirms first via an alert dialog before sending it):
 
 `Settings.outsideHold` (runner.json `outsideHold`, on unless `false`; the
 app's Settings > General > Emails, "Hold a thread after an email") turns all
-of the above off on this runner. Off, `markOutside` records only `outsideAt`
+of the above off on this runner, for emails. It says nothing about an agent
+connected over MCP, which always holds a thread back (`heldWhatever`). Off, `markOutside` records only `outsideAt`
 (so what the thread saves stays an offer, `threadTaint`) and sets no
 `outside`: the thread keeps its own access, no card asks for the hold, the
 chip shows no hold, its key isn't cut to reads, and nothing it passes on is
@@ -159,7 +162,8 @@ because it asks." (`outsideRules`; the "Until the user next writes here"
 half is said only while holding). Switching it off frees every thread held
 now with a note (`OUTSIDE_LIFTED_BY_SETTING`, `dropOutsideHolds`, also run as
 the runner starts, for a hand edit to runner.json, and as it adopts a thread
-held on another runner). A thread whose own pick is Full goes as Mike's Full
+held on another runner), except one held for `"mcp"`, and what that one
+passes on. A thread whose own pick is Full goes as Mike's Full
 pick would (`Runner.update` with `liftNote`): the cards only the hold asked
 are allowed and its agent hears it's on Full (`modeNews`). Below
 Full, the hold changed nothing it may do, so it goes as his message would
@@ -179,6 +183,157 @@ the email watcher runs (below), though a program its shell runs can
 Full access could edit the file from its shell, as it could anything of
 Mike's, which the Full pick already trusts it with. It's
 per runner: each runner reads its own runner.json, and nothing syncs it.
+
+### Agents connected over MCP
+
+An agent outside Threadbear (the Claude app on a phone, Claude Code in a
+terminal) can list threads, read them, write in them and start new ones,
+through the MCP server on the backend (`https://<deployment>.convex.site/mcp`,
+docs/convex-backend.md, "The MCP server"). It's an experiment,
+`outsideAgents`, off unless Mike turns it on
+(`runner/src/experiments/outsideAgents.md`). He let that agent in, but what it
+sends can come from anything it has read, so it's outside content as an
+email's words are, with a source of its own, `"mcp"`
+(`runner/src/connected-agent.ts`).
+
+**What differs from an email.** `outsideHold` is about emails: `"mcp"` holds a
+thread back whatever it says, and switching it off, a restart or a handover
+doesn't free a thread held for it (`heldWhatever`, `holdsBack`,
+`dropOutsideHold`). Where both reach a thread, `"mcp"` wins, in the mark and in
+everything it passes on (`strictest`): a thread held for an email that such an
+agent then writes to is held for the agent from then on, says so in a second
+note and keeps its `since`, and an email reaching one held for an agent changes
+nothing. Mike's own message, or his Full access pick, lifts either.
+
+**Connecting starts from Threadbear.** An OAuth connection can be allowed only
+while Mike has opened connecting, with Connect an agent on the website's
+Connected agents page (`mcp:openConnecting`): for ten minutes, from any browser
+that's signed in, for one approval, and only for a request made since. Anyone
+can make a request with an agent of their own and send him its `/connect` link,
+so outside that time none is made, the page has no Allow, and it says that
+nobody asked and to start from Connected agents, with no button or link that
+would open it. An API key is made on that page itself, so it needs no window.
+
+**How a message arrives.** The backend queues a command of its own kind,
+`outside`, never `send` or `create`: a runner from before API 203 knows no such
+command, and the backend doesn't queue it one (below). Its args are
+
+- `agent: { id, name }`: the connection's id, and the name it goes by, which
+  the agent gave itself (at most 60 characters, no quotes, square brackets,
+  line breaks or control and direction marks, `agentName`);
+- `text`: at most 20,000 characters;
+- for a new thread (no `threadId`), an optional `title` (at most 100
+  characters) and `place: { folder } | { projectId }`.
+
+Nothing else in them is read: there's no mode, account, model or other path to
+ask for, and unknown fields are ignored. The runner (`OutsideAgents.take`)
+checks its own switch, that the thread or place is on offer (below) and the
+sizes again, whatever the backend let through. A message goes in as
+`[Sent by the connected agent "<name>"]`, a blank line, then the text, with no
+`origin` and with `notOwner` and `outside: "mcp"`. So it lifts no hold, answers
+and declines no card, never steers a turn that's running (it queues behind it),
+and counts nowhere as Mike's words (`sentByAgent`). Every app reads the first
+line and draws it as an agent's message, named, with no thread to open. Under
+it the agent alone is told that it came from an agent and is never Mike's
+approval (`CONNECTED_AGENT_RULES`). The command's `result` is
+`{ state, turn? }`: `sent`, `queued` (behind a running turn), `started`, or `kept` on a
+thread that doesn't run on Claude, where it waits for Mike's next message as an
+email does and the tool's answer says so. `turn` is the start of the id of the
+turn it starts, as its rows in the backend carry it, so the reply the tool waits
+for is the one to that message (from a runner that doesn't say, the first after a
+message from an agent of that name).
+
+A new thread always runs on Claude (`onlyProvider`): in the folder's own pool or
+the usual pick when that's a Claude login, else any Claude login that works,
+else it's refused. It starts held back from its first turn, with
+`startedBy: { kind: "tool", label: <name> }`, on the mode new threads start on,
+capped by the hold.
+
+**What's on offer.** The runner says, thread by thread: a row it publishes
+carries `offered: { folder }` when these agents may see it, and `folder` is
+where a new thread beside it would start. A row has none while the experiment is
+off, or for an archived thread, a sample, one in a private folder (or that began
+in one), or one in a project with a private folder. The backend shows and takes
+messages only for rows with it, and drops it from what it gives a phone, a
+browser or another runner. A place is a folder or project of a thread on offer,
+given to the agent as a hashed id, so no path it sends is ever used; with none,
+a new thread starts in the main Mac's usual folder. As one writes to a thread or
+starts one, the runner looks at every folder that thread or place is judged by
+(where it moved from, its worktree, its projects' folders) as it is now and not
+from an answer it kept, and starts a new thread where its folder really leads. A
+thread nobody writes to goes by an answer up to half an hour old, so its row can
+stay on offer that long after a link is pointed somewhere else, one in its path
+or a private folder that's a link itself. Marking a folder private in the app
+counts at once, save for a thread a runner before this one is still finishing:
+its row says so with its next change there, or once it's handed over. Written
+straight into runner.json a private folder counts from the runner's next start,
+as it does for everything else; the switch itself counts within a minute (each
+heartbeat looks again: `markOffered`). A thread that isn't on offer is
+answered as one that isn't there, on a computer that's off or behind too.
+
+An archived thread isn't on offer, so one that such an agent has written in
+since Mike last did isn't archived by itself as it finishes (threads.md, "A quiet
+inbox" and "Inbox guess"): the agent can still read the reply it asked for, and
+Mike sees what it did.
+
+**Off, older and disconnected.** Each runner's heartbeat carries
+`outsideAgents: "on" | "off"`, from API 203. The main Mac's is the switch for
+all of it: unless it says `"on"`, the MCP address refuses every request, no agent
+can be allowed and every tool call is refused. Another runner's is for its own
+threads: with `"off"` they're left out, and one that sends nothing (a runner from
+before) is never queued an `outside` command. The switch, the sign-in that
+allowed the connection and the connection itself are asked about at each tool
+call, at each look while a call waits for a reply, and again as a runner takes
+the command. Switching off or disconnecting also fails whatever is still
+waiting (`dropOutsideCommands`). A sign-in that's revoked, or runs out, takes its
+connections out of the component too (`outsideAgents:dropConnections`), so they
+can't refresh either.
+
+A message a runner has already taken in is judged once more each time it may go
+on to the thread's agent (`agentShut`): as it leaves the queue, as its turn
+starts and its words go, after a cold thread's compaction, kept for a Codex
+thread's next message, or said again after a Sprite was out of reach. If the
+switch there is off, or the thread isn't on offer any more (its folder made
+private, say), it's dropped, and a note in the thread says which, on the phone
+and the website too. What else was sent into the turn it was to start (Mike's own
+words, another thread's) isn't dropped with it (`restGoesOn`): each goes next as
+its own turn, or, where a running CLI has them already, that turn goes on without
+the agent's. As a runner starts, what's on offer is known before any queue is
+(`main.ts`); while it isn't, one waits in its queue, neither passed on nor
+dropped. One still queued behind a turn that a stop of the runner cuts isn't
+sent, as nobody's is: its words are in the note the next start leaves
+(updates.md, "Handovers"). What a held thread itself says to others still goes, held.
+A disconnect doesn't reach that far: the runner isn't told of one, so what it
+has taken still runs. Nor does a private folder added to a project while an older
+runner finishes its last turns: it goes by the project's folders as they were at
+the handover, for a message it had already taken.
+
+**On to another runner.** A held thread's words carry `outside: "mcp"` to other
+threads as an email's do. A runner from before API 203 would take that mark for
+an email's and, with its email switch off, work on it freely. So a runner
+refuses to send one through a backend below 203 (`HELD_BY_AGENTS_API`,
+`relay.ts`; `OUTSIDE_AGENTS_API_VERSION`, `sync.ts`), and the backend refuses a
+`send`, `create` or a runner key's request that carries it for a runner that has
+never said `outsideAgents` (`keepsAgentsHeld`). At an update, one of the two
+runners can be from before too: each says `holdsAgents: true` to the other (in
+`drain.hello`'s answer, and in `hello`'s to a `threadbear-drain`), and nothing
+marked `"mcp"` goes to one that doesn't, by any method. It's refused as busy
+(-32020), to be tried again in a few minutes, and a schedule's run stays due.
+
+These stay open:
+
+- the thread's replies are the way out. A held thread's agent still reads files
+  and runs commands that Auto's check lets through, and the agent that wrote to
+  it reads what it says: the cards are only for what sends elsewhere;
+- a message a runner has already taken into a thread's queue isn't taken back by
+  a disconnect;
+- each runner goes by its own switch: with the main Mac's turned off, a message
+  already in the queue of a thread on another computer, where it's still on, runs
+  there (nothing that runner reads from the backend says the main one's is off);
+- a release from before API 203 put back on the Mac would treat a thread held for
+  `"mcp"` as held for an email, so with the email switch off it would free it,
+  and would take one of these messages still in a queue for an email's too. Turn
+  the experiment off, or let them go through, before putting an older one back.
 
 ### A linked runner.json, and what the watcher runs
 
@@ -361,10 +516,10 @@ stateDiagram-v2
   state "held (outside: source, since)" as held
   [*] --> free
   free --> held: outside content starts a turn, or comes into one (markOutside)
-  held --> held: more outside content (since kept, outsideAt moves)
+  held --> held: more outside content (since kept, outsideAt moves, "mcp" wins as the source)
   held --> free: Mike's message reaches the agent (liftOutside)
   held --> free: Mike picks Full access, confirmed if a turn is on (OUTSIDE_LIFTED_BY_MODE)
-  held --> free: Mike switches outsideHold off (OUTSIDE_LIFTED_BY_SETTING)
+  held --> free: Mike switches outsideHold off, unless held for "mcp" (OUTSIDE_LIFTED_BY_SETTING)
   note right of held
     a call that sends or reaches other threads asks
     (outsideAsks). Allowed: its own card goes through

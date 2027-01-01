@@ -189,7 +189,7 @@ test("S9: today, when it was last uploaded: known when the open hour's only text
     await c.pass();
     assert.deepEqual((await c.exactly()).slice(1), ['2026-12-22T09:00..2026-12-22T10:00']);
     assert.ok((await built()) >= from);
-    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true });
+    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
     const kept = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'builtAt'").get() as { value: string }).value) as object;
     db.close();
     assert.deepEqual(Object.keys(kept).sort(), (await c.cs.live()).segments.map((x) => x.id).sort());

@@ -336,10 +336,30 @@ an Android verdict for the daily tag to wait on.
   15 Nov 2026): `apk` builds an unsigned APK (Gradle, with the Firebase
   config and a read-only token) and hands it on with its SHA-256;
   `release` checks those exact bytes, signs them with `apksigner` and
-  publishes, with no actions, nothing checked out and no Gradle (the Gradle
-  wrapper's download is pinned by its SHA-256 too). Every action in every
+  publishes, with no actions, nothing checked out and no Gradle. Every action in every
   workflow is pinned to a full commit SHA, with its tag in a comment;
   `runner/test/unit/workflow-pins.test.ts` fails on a tag or branch.
+- What the build downloads is pinned too, so a swapped file stops it instead of
+  being signed (Daybreak 197): Gradle in `gradle-wrapper.properties`, the JDK and
+  Android SDK in `toolchain/pins.txt` (GitHub's jobs only), and every library and
+  plugin, down to the ones they bring in, in `gradle/verification-metadata.xml`.
+  Gradle checks that last one in every build, yours included, and says
+  "Dependency verification failed" with the file's name.
+- Adding or updating a library therefore needs its hashes, in the same commit:
+
+  ```sh
+  ./build.sh --write-verification-metadata sha256 :kit:test :app:assembleGithubDebug \
+    :app:assembleGithubRelease :app:assembleFdroidDebug :app:assembleFdroidRelease
+  ```
+
+  Read the diff: only what you changed, and what it brings in, should be new. A
+  changed hash for a version that was already there is the thing this is for, so
+  stop and find out why rather than accept it. Moving the Android plugin on also
+  needs `aapt2`'s `-linux`, `-osx` and `-windows` files, as a build only records its
+  own system's, and the build tools in `toolchain/` if its default moved (the top of
+  `pins.txt` says what to change). The
+  first list (31 Dec 2026) was made on an empty cache on one network and all 1,073
+  files compared with the public repositories from another.
 - The version is the tag's date (`versionName` 2026-11-12, `versionCode`
   20261112), so each release installs over the last: `THREADBEAR_RELEASE`
   in the environment, or `-PthreadbearRelease=2026-11-12` (what F-Droid

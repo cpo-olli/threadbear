@@ -21,7 +21,11 @@ export const releaseName = (commit: string) => `cloud-${commit.slice(0, 12)}`;
 
 /** The cloud runner messages can wake, once it has checked in. There's one at most. */
 export async function cloudPlace(ctx: QueryCtx): Promise<CloudPlace | null> {
-  const row = await ctx.db.query('cloudHosts').first();
+  return placeOf(await ctx.db.query('cloudHosts').first());
+}
+
+/** The same, from its row already read. */
+export function placeOf(row: Doc<'cloudHosts'> | null): CloudPlace | null {
   // Its own deployment only: a copy of the data restored elsewhere has no say over the machine.
   if (!row || row.url !== process.env.CONVEX_CLOUD_URL) return null;
   const state = row.hostState;
@@ -62,7 +66,7 @@ export function requestsCompute(kind: string, args: unknown): boolean {
   // hibernating until something said in words, which its model reads, and turning one of
   // those away ("Not it, keep waiting").
   const onlyThere = kind === 'update' && (inWords(snooze) !== undefined || keepWaiting !== undefined);
-  return (onlyThere || ['create', 'send', 'respond', 'press', 'respondReview'].includes(kind)) && by !== 'runner' && by !== 'agent';
+  return (onlyThere || ['create', 'send', 'respond', 'press', 'respondReview', 'outside'].includes(kind)) && by !== 'runner' && by !== 'agent';
 }
 
 /** How long after its last heartbeat a cloud runner still counts as up. It says when it stops (sync.ts bye), which makes it 0. */

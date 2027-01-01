@@ -10,7 +10,7 @@ import { PHONE_UPLOADS } from './phone';
 import { takeUpload } from './uploads';
 import { safeDecode, withCard } from './shareCard';
 import { capture, TASK_CAPTURE_PATH } from './taskCapture';
-import { cappedJson } from './httpJson';
+import { cappedBytes, cappedJson } from './httpJson';
 import { readPreviewText } from './livePagePreview';
 import { READ_SAMPLE } from './artifacts';
 import { steppingFor } from './stepping';
@@ -30,6 +30,7 @@ import {
   privateArtifactGate,
   readArtifactTicket,
 } from './artifactPage';
+import { mcp } from './mcp';
 
 const http = httpRouter();
 
@@ -507,22 +508,76 @@ http.route({
 // (taskCapture.ts). Off unless the deployment has its env set.
 http.route({ path: TASK_CAPTURE_PATH, method: 'POST', handler: capture });
 
+// The MCP server (mcp.ts): /mcp, its OAuth endpoints under /mcp/oauth/, and
+// the /.well-known/ documents an MCP client reads to find them. Exact
+// paths, so they win over the site's catch-all below. Registered through a
+// stand-in, as the site's are: every one is refused while agents outside
+// Threadbear are switched off (outsideAgents.ts), before the component sees
+// it, a body is read only so far, and none can be put in a frame.
+mcp.registerRoutes({
+  route: (spec: Parameters<typeof http.route>[0]) => http.route({ ...spec, handler: httpAction(async (ctx, request) => noFrames(await gated(ctx, request, madeFrom(spec.handler)))) }),
+} as unknown as typeof http);
+
+// Room for the longest message a tool takes (20,000 characters) and what goes round it.
+const MCP_BODY_MAX = 256 * 1024;
+async function gated(ctx: ActionCtx, request: Request, inner: Handler): Promise<Response> {
+  // A preflight says only which methods there are.
+  if (request.method === 'OPTIONS') return inner(ctx, request);
+  const off = await ctx.runQuery(internal.outsideAgents.off, {});
+  if (off) return refusedMcp(403, 'access_denied', off);
+  if (new URL(request.url).pathname === MCP_AUTHORIZE_PATH) return startConnecting(ctx, request, inner);
+  if (request.method !== 'POST') return inner(ctx, request);
+  const body = await cappedBytes(request, MCP_BODY_MAX);
+  if (!body) return refusedMcp(413, 'invalid_request', 'That is too long.');
+  return inner(ctx, new Request(request.url, { method: request.method, headers: request.headers, body }));
+}
+
+// A browser an agent sent to connect it. The component makes the request and
+// sends the browser on to the site's /connect page with its id. Only while the
+// user has asked for that from Threadbear (outsideAgents.ts openWindow), which
+// is then told whose request it is: outside that the page says so instead.
+const MCP_AUTHORIZE_PATH = '/mcp/oauth/authorize';
+async function startConnecting(ctx: ActionCtx, request: Request, inner: Handler): Promise<Response> {
+  const page = new URL('/connect', process.env.CONVEX_SITE_URL);
+  const windowId = await ctx.runQuery(internal.outsideAgents.connecting, {});
+  if (!windowId) {
+    page.searchParams.set('request', 'closed');
+    return new Response(null, { status: 302, headers: { Location: page.href, 'Cache-Control': 'no-store' } });
+  }
+  const response = await inner(ctx, request);
+  const to = response.headers.get('Location');
+  const sent = to ? new URL(to, page) : undefined;
+  const requestId = sent && sent.origin === page.origin && sent.pathname === page.pathname ? sent.searchParams.get('request') : null;
+  if (requestId) await ctx.runMutation(internal.outsideAgents.noteRequest, { requestId, windowId });
+  return response;
+}
+
+function refusedMcp(status: number, error: string, why: string): Response {
+  return new Response(JSON.stringify({ error, error_description: why }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
+}
+
 // The site's own pages go out with NO_FRAMES too. registerStaticRoutes has
 // no option for headers, so it registers onto this stand-in router, which
-// wraps each handler it's given (an httpAction's _handler is the function it
-// was made from).
+// wraps each handler it's given.
 registerStaticRoutes(
   {
     route: (spec: Parameters<typeof http.route>[0]) => {
-      const inner = (spec.handler as unknown as { _handler?: (ctx: unknown, request: Request) => Promise<Response> })._handler;
-      // A newer Convex without _handler fails the deploy here, rather than
-      // serving pages without the header.
-      if (typeof inner !== 'function') throw new Error("static-hosting's handler can't be wrapped: NO_FRAMES needs another way in");
+      const inner = madeFrom(spec.handler);
       http.route({ ...spec, handler: httpAction(async (ctx, request) => noFrames(await inner(ctx, request))) });
     },
   } as unknown as typeof http,
   components.staticHosting,
 );
+
+// The function an httpAction was made from (its _handler), to run inside
+// another. A newer Convex without it fails the deploy here, rather than
+// serving pages without NO_FRAMES or an MCP server that's never off.
+type Handler = (ctx: ActionCtx, request: Request) => Promise<Response>;
+function madeFrom(handler: unknown): Handler {
+  const inner = (handler as { _handler?: Handler })._handler;
+  if (typeof inner !== 'function') throw new Error("a component's route can't be wrapped: NO_FRAMES and the MCP server's switch need another way in");
+  return inner;
+}
 
 export default http;
 

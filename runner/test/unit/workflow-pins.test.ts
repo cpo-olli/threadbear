@@ -120,6 +120,33 @@ test("the Gradle wrapper's download is pinned by its digest", () => {
   assert.match(props, /^distributionSha256Sum=[0-9a-f]{64}$/m);
 });
 
+test('the Android build only takes the JDK, SDK, libraries and plugins it has hashes for', () => {
+  const android = (file: string) => fs.readFileSync(path.join(repoRoot, 'android-native', file), 'utf8');
+  const jobs = jobsOf(fs.readFileSync(path.join(workflowsDir, 'android.yml'), 'utf8'));
+  for (const name of ['check', 'apk']) {
+    const job = jobs.get(name)!;
+    assert.match(job, /toolchain\/install\.sh/, `${name} installs the pinned JDK and SDK`);
+    assert.doesNotMatch(job, /setup-java|sdkmanager/, `${name} takes neither by name alone`);
+    assert.match(job, /gradle-ci\.sh/);
+    assert.doesNotMatch(job, /gradlew|write-verification-metadata/, `${name} only runs Gradle through gradle-ci.sh, and never writes its own hashes`);
+  }
+  assert.match(android('gradle-ci.sh'), /--dependency-verification strict/);
+  assert.match(android('gradle-ci.sh'), /-Pandroid\.builder\.sdkDownload=false/);
+  assert.match(android('gradle-ci.sh'), /\[ -s gradle\/verification-metadata\.xml \] \|\|/, 'a missing list stops the build');
+  const pins = android('toolchain/pins.txt').split('\n').filter((l) => l && !l.startsWith('#'));
+  assert.equal(pins.length, 3);
+  for (const line of pins) assert.match(line, /^[0-9a-f]{64} https:\/\/\S+$/);
+
+  const metadata = android('gradle/verification-metadata.xml');
+  assert.match(metadata, /<verify-metadata>true<\/verify-metadata>/);
+  assert.doesNotMatch(metadata, /<(trusted-artifacts|trusted-keys|ignored-keys)>/, 'nothing is let through without a hash');
+  const artifacts = metadata.split('<artifact ').slice(1);
+  assert.ok(artifacts.length > 500);
+  for (const a of artifacts) assert.match(a, /<sha256 value="[0-9a-f]{64}"/);
+  // A build records its own system's aapt2 alone, so the others get forgotten.
+  for (const system of ['linux', 'osx', 'windows']) assert.match(metadata, new RegExp(`name="aapt2-[^"]+-${system}\\.jar"`));
+});
+
 test('the Mac release publish job runs no actions, checks nothing out, and verifies the archive digest', () => {
   const jobs = jobsOf(fs.readFileSync(path.join(workflowsDir, 'mac-release.yml'), 'utf8'));
   const build = jobs.get('mac')!;
@@ -131,7 +158,7 @@ test('the Mac release publish job runs no actions, checks nothing out, and verif
   assert.deepEqual(usesOf(publish), [], 'the publish job runs no actions at all');
   assert.doesNotMatch(publish, /checkout|cargo|rustup/, 'the publish job runs no repo code or build tools');
   assert.match(publish, /github\.repository == 'mikecann\/threadbear'/);
-  assert.match(publish, /WANT: \$\{\{ needs\.mac\.outputs\.sha256 \}\}/);
+  assert.match(publish, /WANT: \$\{\{ needs\.sign\.outputs\.sha256 \}\}/);
   assert.match(publish, /\[ "\$got" = "\$WANT" \]/);
   assert.match(build, /grep -qx threadbear-mac-arm64\.zip[\s\S]*grep -qx threadbear-mac-arm64\.sha256/);
   assert.match(publish, /gh release upload "\$TAG" --clobber/);
@@ -238,4 +265,27 @@ test("only the Mac's and Android's workflows make a release GitHub's latest, onc
   const desktop = fs.readFileSync(path.join(workflowsDir, 'desktop-release.yml'), 'utf8');
   assert.match(desktop, /gh release create .* --latest=false/);
   assert.doesNotMatch(desktop, /gh release edit|--latest="/);
+});
+
+test('the Apple certificate only meets the Mac signing job, which builds nothing and checks the archive first', () => {
+  const keyed: string[] = [];
+  for (const [file, text] of workflows()) {
+    for (const [name, body] of jobsOf(text)) if (/secrets\.MAC_/.test(body)) keyed.push(`${file}:${name}`);
+  }
+  assert.deepEqual(keyed, ['mac-release.yml:sign']);
+  const jobs = jobsOf(fs.readFileSync(path.join(workflowsDir, 'mac-release.yml'), 'utf8'));
+  const sign = jobs.get('sign')!;
+  assert.match(sign, /^ {4}environment: mac-release$/m, 'the environment only gives its secrets to main');
+  assert.match(sign, /^ {4}if: github\.ref == 'refs\/heads\/main'/m);
+  assert.match(sign, /ref: \$\{\{ github\.sha \}\}/, "main's signing script, not the release tag's");
+  assert.doesNotMatch(sign, /cargo|rustup|make-bundle|contents: write/);
+  const step = sign.split(/\n {6}- /).filter((st) => /secrets\.MAC_/.test(st));
+  assert.equal(step.length, 1);
+  assert.match(step[0], /WANT: \$\{\{ needs\.mac\.outputs\.sha256 \}\}/);
+  const check = step[0].search(/\[ "\$got" = "\$WANT" \] \|\| \{[^}]*exit 1; \}/);
+  assert.ok(check > 0 && check < step[0].indexOf('sign-mac-release.sh'), 'the digest is checked before anything is signed');
+  for (const name of ['attest', 'publish']) {
+    assert.match(jobs.get(name)!, /--name mac-release-signed/, `${name} takes the signed archive`);
+    assert.doesNotMatch(jobs.get(name)!, /mac-release-archive/, `${name} never takes the unsigned one`);
+  }
 });

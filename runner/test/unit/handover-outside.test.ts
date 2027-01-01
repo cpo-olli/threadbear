@@ -7,11 +7,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
-import { outsideElsewhere, Peers, writeDrainInfo, type PeerClient } from '../../src/handover.ts';
+import { drainHello, outsideElsewhere, Peers, phoneCommands, primaryElsewhere, PrimaryLink, scheduleRouter, sendScheduled, ThreadRouter, writeDrainInfo, type PeerClient } from '../../src/handover.ts';
 import { CallerGate, OUTSIDE_KEY_REFUSED } from '../../src/rpc-gate.ts';
 import { RunnerClient } from '../../src/client.ts';
 import { Scheduler } from '../../src/schedules.ts';
-import { RpcError } from '../../src/protocol.ts';
+import { ErrorCode, RpcError } from '../../src/protocol.ts';
+import { RpcServer } from '../../src/rpc.ts';
 import { nullLogger } from '../../src/log.ts';
 import { makeHarness, tick } from '../helpers/fakes.ts';
 
@@ -22,13 +23,15 @@ const HELD = { outside: { source: 'email' } };
 
 // A draining runner with two threads. `list` is what answering threads.list
 // does besides: by default nothing, so updates come when the test sends them.
-async function drainingPeers(list?: (first: ((r: unknown) => void) | undefined, listed: unknown, notify: (method: string, params: unknown) => void) => void) {
+async function drainingPeers(list?: (first: ((r: unknown) => void) | undefined, listed: unknown, notify: (method: string, params: unknown) => void) => void, hello: Record<string, unknown> = {}) {
   const h = makeHarness();
   writeDrainInfo(h.home, { pid: 424299, port: 1, version: 'old', since: new Date().toISOString(), threads: [KEPT, OTHER] });
   let notify: (method: string, params: unknown) => void = () => {};
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
   const client = {
-    call: async (method: string, _params?: unknown, first?: (r: unknown) => void) => {
-      if (method === 'drain.hello') return { threads: [KEPT, OTHER] };
+    call: async (method: string, params?: unknown, first?: (r: unknown) => void) => {
+      asked.push({ method, params: (params ?? {}) as Record<string, unknown> });
+      if (method === 'drain.hello') return { threads: [KEPT, OTHER], ...hello };
       if (method === 'threads.list') {
         const listed = { threads: [row(KEPT), row(OTHER)] };
         list?.(first, listed, notify);
@@ -59,7 +62,7 @@ async function drainingPeers(list?: (first: ((r: unknown) => void) | undefined, 
       return true;
     }
   };
-  return { peers, held, update: (id: string, more: Record<string, unknown> = {}) => notify('thread.updated', { threadId: id, thread: row(id, more) }), close: () => peers.close() };
+  return { h, peers, asked, held, update: (id: string, more: Record<string, unknown> = {}) => notify('thread.updated', { threadId: id, thread: row(id, more) }), close: () => peers.close() };
 }
 
 test("the old runner's hold reaches the new runner's gate as it's made, and goes as it's lifted", async (t) => {
@@ -231,4 +234,92 @@ test('the hold of a thread no runner has just now is read from its saved record'
   assert.equal(outsideElsewhere({ find: () => undefined }, saved(), KEPT), undefined);
   // Not a thread of this data dir at all (another Mac's, or deleted).
   assert.equal(outsideElsewhere({ find: () => undefined }, saved('email'), 'someone-elses'), undefined);
+});
+
+// An agent outside Threadbear, or a thread one holds back, says something to a
+// thread the other runner has. A release from before those marks takes `mcp`
+// for an email's, which the user's switch for emails can leave free (Codex's
+// review, 31 Dec 2026), so it's asked again in a few minutes, when it's gone.
+const NOT_YET = (e: unknown) => e instanceof RpcError && e.code === ErrorCode.busy && /try again in a few minutes/i.test(e.message);
+
+test("nothing an outside agent holds back goes to a draining runner that doesn't know those holds, by any way there", async (t) => {
+  for (const knows of [false, true]) {
+    const p = await drainingPeers(undefined, knows ? { ...drainHello({ keeping: () => [KEPT, OTHER] }, 'new') } : {});
+    t.after(p.close);
+    const { runner } = p.h;
+    const router = new ThreadRouter(runner, () => ({ owns: (id) => p.peers.owns(id), find: async (id) => p.peers.find(id), list: async () => [], search: async () => [], call: (m, params) => p.peers.call(String(params.threadId ?? ''), m, params) }));
+    const phone = phoneCommands(runner, p.peers);
+    const ways: Record<string, (outside: string) => Promise<unknown>> = {
+      'a tool': (outside) => router.send(KEPT, 'Do it', [], { outside, ceiling: 'auto' }),
+      'the backend': async (outside) => phone.send(KEPT, 'Do it', [], { outside, notOwner: true }),
+      'a schedule': (outside) => sendScheduled(runner, p.peers, KEPT, 'Do it', 's1', undefined, undefined, undefined, undefined, outside),
+      "a schedule's one run": (outside) => sendScheduled(runner, p.peers, KEPT, 'Do it', 's1', 'run-1', 0, undefined, undefined, outside),
+      'a request passed straight on': (outside) => p.peers.call(KEPT, 'threads.send', { threadId: KEPT, text: 'Do it', outside }),
+    };
+    for (const [way, go] of Object.entries(ways)) {
+      p.asked.length = 0;
+      const went = () => p.asked.filter((a) => a.params.outside !== undefined);
+      if (knows) await go('mcp');
+      else await assert.rejects(go('mcp'), NOT_YET, way);
+      assert.equal(went().length, knows ? 1 : 0, way);
+      await go('email');
+      assert.equal(went().at(-1)?.params.outside, 'email', `${way}: an email's goes on as before`);
+    }
+  }
+});
+
+test("nor does it go from a draining runner to a new one that doesn't, starting threads and schedules included", async (t) => {
+  const connected = t.mock.method(RunnerClient, 'connect');
+  for (const knows of [false, true]) {
+    const asked: { method: string; params: Record<string, unknown> }[] = [];
+    const client = {
+      call: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'hello') return knows ? { holdsAgents: true } : {};
+        asked.push({ method, params });
+        return { schedule: {} };
+      },
+      waitClosed: () => new Promise<never>(() => {}),
+      close: () => {},
+    };
+    connected.mock.mockImplementation(async () => client as unknown as RunnerClient);
+    const link = new PrimaryLink('127.0.0.1', 1, 't');
+    // The thread that asks is here, held back by an agent; the ones it reaches aren't.
+    const h = makeHarness();
+    const id = h.runner.create({ text: 'Ship it', accountId: 'claude-3' }).thread.id;
+    h.runner.threads.get(id)!.rec.outside = { source: 'mcp', since: '' };
+    h.runner.draining = { keep: new Set([id]), since: 0 } as never;
+    const router = new ThreadRouter(h.runner, () => primaryElsewhere(link, h.runner));
+    const schedules = scheduleRouter({ outsideOf: () => 'mcp' } as unknown as Scheduler, () => link);
+    const ways: Record<string, () => Promise<unknown>> = {
+      'a message': () => router.send('elsewhere', 'Do it', [], { outside: 'mcp' }),
+      'a new thread': () => router.create({ text: 'Do it', startedBy: { kind: 'thread', label: 'Agent', threadId: id } }),
+      // Its words came from an email, but the thread is held for an agent.
+      'one marked for an email': () => router.create({ text: 'Do it', outside: 'email', startedBy: { kind: 'thread', label: 'Agent', threadId: id } }),
+      'a new schedule': () => schedules.create({ createdBy: id, title: 'x', text: 'Do it' } as never),
+      'a changed schedule': () => schedules.update({ by: id, scheduleId: 's1', text: 'Do it', outside: 'email' } as never),
+    };
+    for (const [way, go] of Object.entries(ways)) {
+      asked.length = 0;
+      if (knows) await go();
+      else await assert.rejects(go(), NOT_YET, way);
+      assert.deepEqual(asked.map((a) => a.params.outside), knows ? ['mcp'] : [], way);
+    }
+    await router.send('elsewhere', 'From an email', [], { outside: 'email' });
+    assert.equal(asked.at(-1)?.params.outside, 'email');
+  }
+});
+
+test('a runner says it knows those holds to the runner it takes over from, and to no other caller', async (t) => {
+  const h = makeHarness();
+  const server = new RpcServer({ host: '127.0.0.1', port: 0, token: 't', runner: h.runner, log: nullLogger });
+  const { port } = await server.listen();
+  t.after(() => server.close());
+  const said = async (client: string) => {
+    const c = await RunnerClient.connect(`ws://127.0.0.1:${port}/rpc`, 't');
+    const r = await c.call<{ holdsAgents?: true }>('hello', { client });
+    c.close();
+    return r.holdsAgents;
+  };
+  assert.equal(await said('threadbear-drain'), true);
+  assert.equal(await said('threadbear-desktop'), undefined);
 });

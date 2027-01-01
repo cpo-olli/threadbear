@@ -71,6 +71,17 @@ When('the agent in {string} sends this thread {string}', async function (this: T
   await this.app.do({ cmd: 'send', text: `[Sent by the agent in the thread "${title}" (${sender.id.slice(0, 8)})]\n\n${words}` });
 });
 
+When('the outside agent {string} sends this thread {string}', async function (this: ThreadbearWorld, name: string, words: string) {
+  await this.app.do({ cmd: 'send', text: `[Sent by the connected agent "${name}"]\n\n${words}` });
+});
+
+Then("the outside agent's message is one line saying {string} with no thread chip", async function (this: ThreadbearWorld, gist: string) {
+  const row = await this.until(`a folded message saying "${gist}"`, (d) =>
+    d.transcript.rows.findLast((r) => r.kind === 'user' && r.gist === gist && r.expanded === false && (r.height ?? 0) > 0 && (r.height ?? 0) <= 40),
+  );
+  assert.deepEqual(row.chips ?? [], []);
+});
+
 const fromThread = (d: Dump, title: string): Row | undefined =>
   [...d.transcript.rows].reverse().find((r) => r.kind === 'user' && r.chips?.includes(`thread: ${title}`));
 const foldedHeight = new Map<string, number>();

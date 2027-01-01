@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { AgentPluginsStore, agentPluginMethods, loadAgentPlugin, PLUGIN_SCHEMA_V1, type PluginsListResponse } from '../../src/agent-plugins.ts';
 import { createLogger } from '../../src/log.ts';
@@ -2077,7 +2077,7 @@ require('node:http').createServer((req, res) => {
   const run = [process.execPath, 'serve.js', '{port}'];
   plugin(t.dir, { contributions: [{ id: 'book', kind: 'panel', title: 'Book', url: 'http://127.0.0.1:{port}/{threadId}', server: { run, badge: '/{threadId}/count' }, needs: ['panel.server', 'panel.server.badge'] }] });
   t.s.add(t.dir);
-  assert.match(t.view().adds![0]!.detail, /asks it for a count at most every minute for each thread/);
+  assert.match(t.view().adds![0]!.detail, /asks it for a count at most every minute for each thread in your inbox/);
   t.s.trust('stats', true, t.digest());
   const servers = new PluginServers({ home: path.join(t.root, 'data'), log: quiet(), changed: () => {} });
   ctx.after(() => servers.sweep(() => false));
@@ -2154,20 +2154,23 @@ require('node:http').createServer((req, res) => {
   await settled(n);
 });
 
-test('however many counts there are, each is asked once a minute at most, a few at a time', async (ctx) => {
+test('however many counts there are, each is asked once a minute at most, a few at a time and one of each server', async (ctx) => {
   const asked = new Map<string, number>();
-  let [now, most, open] = [1_000_000, 0, 0];
+  let [now, most, open, mostOfOne] = [1_000_000, 0, 0, 0];
+  const openOf = Array.from({ length: 6 }, () => 0);
   const server = http.createServer((req, res) => {
+    const of = Number(req.url!.slice(1)) % 6;
     most = Math.max(most, ++open);
+    mostOfOne = Math.max(mostOfOne, ++openOf[of]!);
     asked.set(req.url!, (asked.get(req.url!) ?? 0) + 1);
-    setImmediate(() => { open--; res.end('{"badge":1}'); });
+    setTimeout(() => { open--; openOf[of]!--; res.end('{"badge":1}'); }, 1);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   ctx.after(() => server.close());
   const { port } = server.address() as AddressInfo;
   const counts = new PluginCounts(quiet(), () => now);
   let [changes, answers] = [0, 0];
-  const count = (i: number): Count => ({ key: `k${i}`, address: () => (i === 7 ? undefined : `http://127.0.0.1:${port}/${i}`), read: async (v) => { answers++; return v as { badge: number }; }, changed: () => { changes++; look(); } });
+  const count = (i: number): Count => ({ key: `k${i}`, server: `s${i % 6}`, address: () => (i === 7 ? undefined : `http://127.0.0.1:${port}/${i}`), read: async (v) => { answers++; return v as { badge: number }; }, changed: () => { changes++; look(); } });
   // As a folder's threads are all looked at again when one of them changes.
   const look = () => { for (let i = 0; i < 600; i++) counts.get(count(i), true); };
   look();
@@ -2175,7 +2178,8 @@ test('however many counts there are, each is asked once a minute at most, a few 
   look();
   assert.equal(asked.size, 599, 'one with nowhere to ask is left alone');
   assert.deepEqual(new Set(asked.values()), new Set([1]));
-  assert.ok(most <= 4, `${most} at once`);
+  assert.ok(most > 1 && most <= 4, `${most} at once`);
+  assert.equal(mostOfOne, 1);
   now += 60_000;
   look();
   await until(() => answers === 2 * 599);
@@ -2196,11 +2200,91 @@ test("a server that answers a count with something else, or hangs up, holds up n
   ctx.after(() => server.close());
   const { port } = server.address() as AddressInfo;
   const counts = new PluginCounts(quiet(), () => 1_000_000);
-  const get = (key: string, at: string) => counts.get({ key, address: () => `http://127.0.0.1:${port}${at}`, read: async (v) => v as { badge: number }, changed: () => {} }, true);
+  const get = (key: string, at: string) => counts.get({ key, server: key, address: () => `http://127.0.0.1:${port}${at}`, read: async (v) => v as { badge: number }, changed: () => {} }, true);
   // Each kind takes every place there is.
   for (const at of ['/switch', '/half', '/gone']) for (let i = 0; i < 4; i++) get(`${at}${i}`, at);
   await until(() => get('fine', '/fine').badge === 1);
   assert.equal(odd, 12);
+});
+
+test("a server that never finishes its answer holds up its own counts only, and a slow thread none of the others", async (ctx) => {
+  const asked: string[] = [];
+  const server = http.createServer((req, res) => {
+    asked.push(req.url!);
+    if (!req.url!.startsWith('/quiet') && !req.url!.startsWith('/begun')) return void res.end('{"badge":1}');
+    if (req.url!.startsWith('/begun')) res.write('{"badge":');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  ctx.after(() => { server.closeAllConnections(); server.close(); });
+  const { port } = server.address() as AddressInfo;
+  let now = 1_000_000;
+  const counts = new PluginCounts(quiet(), () => now, 100);
+  const get = (of: string, at: string) => counts.get({ key: at, server: of, address: () => `http://127.0.0.1:${port}${at}`, read: async (v) => v as { badge: number }, changed: () => {} }, true);
+  // Each of the four has a place, and a hundred threads waiting behind it.
+  const kinds = ['/quiet-a', '/quiet-b', '/begun-a', '/begun-b'];
+  const look = () => { for (const kind of kinds) for (let i = 0; i < 100; i++) get(kind, `${kind}/${i}`); };
+  const others = (n: number) => kinds.map((k) => `${k}/${n}`);
+  const slow = () => asked.filter((u) => !u.startsWith('/fine')).sort();
+  look();
+  await until(() => get('fine', '/fine').badge === 1);
+  assert.deepEqual(slow(), others(0).sort());
+  // Left alone for a while, and then it's another thread's turn.
+  look();
+  await tick();
+  assert.deepEqual(slow(), others(0).sort());
+  now += 30_000;
+  look();
+  get('fine', '/fine-2');
+  await until(() => get('fine', '/fine-2').badge === 1);
+  assert.deepEqual(slow(), [...others(0), ...others(1)].sort());
+  // Slow threads of a server that's otherwise fine, always looked at first: each only waits its turn.
+  const mixed = () => { for (let i = 0; i < 5; i++) get('mixed', `/quiet-${i}`); return get('mixed', '/fine-3').badge; };
+  const nth = (n: number) => asked.filter((u) => /^\/quiet-\d$/.test(u)).length === n;
+  for (let n = 1; n <= 5; n++) {
+    mixed();
+    await until(() => nth(n));
+    // Its time running out, before the clock's looked at again.
+    await new Promise((r) => setTimeout(r, 150));
+    now += 30_000;
+  }
+  await until(() => mixed() === 1);
+  assert.deepEqual(asked.filter((u) => /^\/(quiet-\d|fine-3)$/.test(u)).slice(0, 6), ['/quiet-0', '/quiet-1', '/quiet-2', '/quiet-3', '/quiet-4', '/fine-3']);
+});
+
+test('servers take turns, however much one has waiting', async (ctx) => {
+  const asked: string[] = [];
+  const server = http.createServer((req, res) => {
+    asked.push(req.url!);
+    setTimeout(() => res.end('{"badge":1}'), 5);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  ctx.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const counts = new PluginCounts(quiet(), () => 1_000_000);
+  const get = (of: string, i: number) => counts.get({ key: `${of}${i}`, server: of, address: () => `http://127.0.0.1:${port}/${of}${i}`, read: async (v) => v as { badge: number }, changed: () => {} }, true);
+  for (const name of ['a', 'b', 'c', 'd']) for (let i = 0; i < 30; i++) get(name, i);
+  get('e', 0);
+  await until(() => get('e', 0).badge === 1);
+  assert.ok(asked.indexOf('/e0') <= 8, `it was number ${asked.indexOf('/e0') + 1}`);
+  await until(() => get('d', 29).badge === 1);
+  assert.equal(asked.length, 121);
+});
+
+test("a count that's too long is no count, even one that would do as far as it was read", async (ctx) => {
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {});
+    const more = ' '.repeat(20_000);
+    socket.end(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nb\r\n{"badge":9}\r\n${more.length.toString(16)}\r\n${more}\r\n0\r\n\r\n`);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  ctx.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  let [asks, read] = [0, 0];
+  const counts = new PluginCounts(quiet(), () => 1_000_000);
+  // One at a time, so the last being asked is the others having ended.
+  for (let i = 0; i < 6; i++) counts.get({ key: `${i}`, server: 's', address: () => { asks++; return `http://127.0.0.1:${port}/`; }, read: async (v) => { read++; return v as { badge: number }; }, changed: () => {} }, true);
+  await until(() => asks === 6);
+  assert.equal(read, 0);
 });
 
 test("a count that's a checkout's is brought up to date in every folder of it", { skip: process.platform === 'win32' }, async (ctx) => {
@@ -2442,9 +2526,15 @@ test("where a panel's server is asked for its count is on what you allow, and is
   const book = { id: 'book', kind: 'panel', title: 'Book', url: 'http://localhost:{port}/page?a=1' };
   const read = (server: Record<string, unknown>, over: Record<string, unknown> = {}) => parsePluginUi({ api: 1, ui: 'ui.json' }, () => ({ bytes: Buffer.from(JSON.stringify({ contributions: [{ ...book, server: { run: ['serve', '{port}'], ...server }, ...over }] })) }));
   const [plain, counts, tells] = [read({}), read({ badge: '/count' }), read({ badge: '/count?of={threadId}' })];
-  assert.deepEqual(newReach(counts, plain.reach.map((r) => r.key)).map((r) => [r.kind, r.text, r.code]), [['ask', 'Ask what it started for a count, by itself while it runs, at most every minute:', 'http://localhost:{port}/count']]);
-  assert.deepEqual(newReach(tells, counts.reach.map((r) => r.key)).map((r) => [r.text, r.code]), [['Ask what it started for a count, by itself while it runs, at most every minute for each thread in your inbox, and tell it which thread:', 'http://localhost:{port}/count?of={threadId}']]);
+  assert.deepEqual(newReach(counts, plain.reach.map((r) => r.key)).map((r) => [r.kind, r.text, r.code]), [['ask', 'Ask what “Start Book” started for a count, by itself while it runs, at most every minute:', 'http://localhost:{port}/count']]);
+  assert.deepEqual(newReach(tells, counts.reach.map((r) => r.key)).map((r) => [r.text, r.code]), [['Ask what “Start Book” started for a count, by itself while it runs, at most every minute for each thread in your inbox, and tell it which thread:', 'http://localhost:{port}/count?of={threadId}']]);
   assert.equal(read({ badge: '/count' }, { url: 'http://localhost:{port}?a=1' }).reach.at(-1)!.code, 'http://localhost:{port}/count');
+  // The yes is to that program asked there: another, or another address, asks again though each part was said yes to before.
+  const kinds = (ui: ReturnType<typeof read>, had: ReturnType<typeof read>[]) => newReach(ui, had.flatMap((h) => h.reach.map((r) => r.key))).map((r) => r.kind);
+  const other = { run: ['other', '{port}'] };
+  assert.deepEqual(kinds(read({ ...other, badge: '/count' }), [counts, read(other)]), ['ask']);
+  const moved = { url: 'http://127.0.0.1:{port}/page?a=1' };
+  assert.deepEqual(kinds(read({ badge: '/count' }, moved), [counts, read({}, moved)]), ['ask']);
   for (const badge of [3, '', 'count', '//example.com/count', '@example.com', '/a\\b', '/a b', '/a#b', '/{port}', 'http://example.com/']) {
     const ui = read({ badge });
     assert.ok(ui.contributions[0]!.off, String(badge));

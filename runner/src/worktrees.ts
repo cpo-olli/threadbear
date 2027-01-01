@@ -722,7 +722,7 @@ export function worktreeInstructions(w: WorktreeRecord): string {
   return [
     `This thread has its own git worktree of ${w.repo} at ${w.path}, on the branch ${w.branch}, made from ${MAIN}.`,
     `Commit your work there, on that branch. Other threads work in worktrees of their own, and the main checkout at ${w.mainCheckout} isn't yours to edit.`,
-    `When the work is done and checked, run \`tb land\` in the worktree: it rebases the branch on ${MAIN}, runs the repo's check and fast-forwards ${MAIN} to it. It may first wait for another thread's landing, so run it in the background with a 2-hour timeout (7200000 ms; 30 minutes isn't enough when it waits behind other landings). After landing you can carry on, and the next \`tb land\` lands only what's new.`,
+    `After checking your work, run \`tb land\` in the worktree with a 7200000 ms timeout. With Full access, run it in the background. On Auto or Ask, keep it in the foreground and the turn open for approval. Ending the turn can cancel the card. Once cleared, it rebases, checks and fast-forwards ${MAIN}. You can land further commits the same way.`,
   ].join(' ');
 }
 
@@ -2467,7 +2467,8 @@ export const LAND_TIMES_KEEP = 1000;
 // why: a failed step's own words for how it failed, as far as the first
 // semicolon of its line's note ("failed again on its own"), so the times log
 // says what kind of failure each was without its output.
-type CheckStep = { name: string; status: 'ok' | 'FAIL' | 'skip'; seconds?: number; secondRun?: string[]; why?: string };
+// files: the test files a failed step names, from the check's last line.
+type CheckStep = { name: string; status: 'ok' | 'FAIL' | 'skip'; seconds?: number; secondRun?: string[]; why?: string; files?: string[] };
 
 // What a check's output says about where its time went, from check.sh's and
 // check-remote.sh's own lines. Another repo's check just has no steps.
@@ -2529,6 +2530,11 @@ export function parseCheckTimes(text: string): CheckTimes {
     }
     const again = /^\s+✖ (.*?)(?: \([\d.]+ms\))?$/.exec(line);
     if (again && last?.secondRun) last.secondRun.push(again[1]);
+  }
+  for (const failed of onlyFailed(text)?.split(';') ?? []) {
+    const [name, files] = failed.split('=');
+    const step = files && found.steps.findLast((s) => s.name === name && s.status === 'FAIL');
+    if (step) step.files = files.split(' ').filter(Boolean);
   }
   return found;
 }

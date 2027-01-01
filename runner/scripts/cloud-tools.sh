@@ -1,7 +1,7 @@
 #!/bin/bash
-# Claude Code and gh for a personal cloud runner, on its disk so they outlive
+# Claude Code, gh and Bun for a personal cloud runner, on its disk so they outlive
 # a stop (docs/cloud-runner.md, "Tools"). The Node image has git; the runner
-# installs its own Codex and keeps both CLIs up to date (updates/manager.ts).
+# installs its own Codex and keeps both agents' CLIs up to date (updates/manager.ts).
 # Each is fetched to a temporary file, checked, then moved into place, so a
 # boot cut short leaves nothing half made and the next one tries again.
 set -euo pipefail
@@ -12,11 +12,14 @@ rm -rf -- "$HOME"/.local/tools.*
 tmp=$(mktemp -d "$HOME/.local/tools.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 case $(uname -m) in
-  x86_64) claude_arch=linux-x64 gh_arch=amd64 gh_sha=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e ;;
-  aarch64 | arm64) claude_arch=linux-arm64 gh_arch=arm64 gh_sha=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 ;;
-  *) echo "No Claude Code or gh for $(uname -m)"; exit 1 ;;
+  x86_64) claude_arch=linux-x64 gh_arch=amd64 gh_sha=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+    bun_arch=x64-baseline bun_sha=95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d ;;
+  aarch64 | arm64) claude_arch=linux-arm64 gh_arch=arm64 gh_sha=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
+    bun_arch=aarch64 bun_sha=24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159 ;;
+  *) echo "No Claude Code, gh or Bun for $(uname -m)"; exit 1 ;;
 esac
 gh_version=2.108.0
+bun_version=1.5.0
 fetch() { curl -fsSL --proto =https --proto-redir =https --retry 2 --max-time 240 "$@"; }
 
 # As Claude Code's own installer lays it out, so its updates carry on from here.
@@ -45,8 +48,23 @@ gh() {
   mv "$tmp/$name/bin/gh" "$bin/gh"
 }
 
+# Many repos install and build with it, and a thread's own Sprite comes with it.
+bun() {
+  local name="bun-linux-$bun_arch"
+  fetch -o "$tmp/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/$name.zip" || return 1
+  echo "$bun_sha  $tmp/bun.zip" | sha256sum -c --quiet - || return 1
+  unzip -q "$tmp/bun.zip" "$name/bun" -d "$tmp" || return 1
+  # bunx is bun by another name.
+  ln -sfn bun "$bin/bunx"
+  mv "$tmp/$name/bun" "$bin/bun"
+}
+
+# Codex runs commands in a login shell, which starts PATH again from Debian's
+# own: without this it finds none of these.
+[[ -e $HOME/.profile ]] || echo 'PATH="$HOME/.local/bin:$PATH"' > "$HOME/.profile"
+
 failed=0
-for tool in claude gh; do
+for tool in claude gh bun; do
   # -x follows the link: one left pointing at nothing is fetched again.
   [[ -x $bin/$tool ]] || "$tool" || { echo "Couldn't install $tool"; failed=1; }
 done

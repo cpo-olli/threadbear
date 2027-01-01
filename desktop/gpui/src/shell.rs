@@ -409,8 +409,37 @@ impl DockContent for Panels {
         Some(app.update(cx, |t, cx| t.render_header_buttons(window, cx)))
     }
 
+    /// Not the Threads panel either: it's the whole sidebar, whatever the left
+    /// bar has in it, so closing it from its menu lost Mike his Plugins list
+    /// (30 Dec 2026). It folds instead (`in_place_of_close`).
     fn closable(&self, panel: &str, _cx: &App) -> bool {
-        panel != MAIN
+        panel != MAIN && panel != THREADS
+    }
+
+    fn close_shortcut(&self) -> Option<SharedString> {
+        standard_key_display(Command::Close).map(SharedString::from)
+    }
+
+    /// Collapse Sidebar, as ⌘/ does. Not in a window of its own, where Put
+    /// Back in Main Window is the way home.
+    fn in_place_of_close(&self, panel: &str, cx: &App) -> Option<threadbear_dock::DockMenuItem> {
+        let app = self.app.upgrade()?;
+        let t = app.read(cx);
+        if panel != THREADS || t.dock.read(cx).layout().is_floating(THREADS) {
+            return None;
+        }
+        let weak = self.app.clone();
+        Some(threadbear_dock::DockMenuItem {
+            label: "Collapse Sidebar".into(),
+            icon: Some(gpui_kit::assets::IconName::PanelLeftClose),
+            shortcut: t
+                .shortcut_display(ShortcutCommand::CollapseThreads)
+                .map(SharedString::from),
+            on_click: std::rc::Rc::new(move |_, cx| {
+                weak.update(cx, |t, cx| t.set_threads_collapsed(true, cx))
+                    .ok();
+            }),
+        })
     }
 
     fn is_pinned(&self, panel: &str) -> bool {
@@ -447,6 +476,7 @@ impl DockContent for Panels {
         vec![threadbear_dock::DockMenuItem {
             label: label.into(),
             icon: Some(icon),
+            shortcut: None,
             on_click: std::rc::Rc::new(move |_, cx| {
                 weak.update(cx, |t, cx| t.choose_pin_menu(&panel, cx)).ok();
             }),
@@ -1127,17 +1157,11 @@ impl Threadbear {
     /// Hide or Show Threads (`toggleThreadsPanel`): closed, or opened down
     /// the left of the window; folded away with ⌘/ counts as hidden.
     fn toggle_threads_panel(&mut self, cx: &mut Context<Self>) {
-        let contains = self.dock.read(cx).layout().contains(THREADS);
-        if contains && !self.threads_collapsed() {
+        if self.threads_showing(cx) {
             self.dock.update(cx, |m, cx| m.close(THREADS, cx));
             return;
         }
-        self.set_threads_collapsed(false, cx);
-        if !contains {
-            self.dock.update(cx, |m, cx| {
-                m.open(THREADS, DockDrop::window(DockEdge::Left), cx)
-            });
-        }
+        self.unfold_threads(cx);
     }
 
     /// Like Collapse Threads, keep the layout, widths and live tabs in place.
@@ -2583,9 +2607,9 @@ impl Threadbear {
                     // Folds the panel away and back as it was; the activity bar stays.
                     item(
                         if threads_showing {
-                            "Collapse Threads"
+                            "Collapse Sidebar"
                         } else {
-                            "Expand Threads"
+                            "Expand Sidebar"
                         },
                         Command::CollapseThreads,
                     ),

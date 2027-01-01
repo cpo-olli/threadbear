@@ -16,7 +16,7 @@ Grok and Opus through their CLIs and has a fresh model sum up. It works,
 but it lives outside Threadbear, it broke when the runner moved the
 login tokens on 16 Dec, nobody else can use it, and Mike can't see it
 happen. Threadbear already starts several labs at once to review a big
-code change (docs/guide.md, "Review by another lab"). This is the same
+code change (docs/guide/accounts.md, "Review by another lab"). This is the same
 idea for a question instead of a diff.
 
 ## What is built

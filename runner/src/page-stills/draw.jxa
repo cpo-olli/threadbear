@@ -26,8 +26,14 @@
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
 ObjC.import('Network');
+ObjC.import('AVFAudio');
 ObjC.bindFunction('nw_endpoint_create_host', ['id', ['char *', 'char *']]);
 ObjC.bindFunction('nw_proxy_config_create_http_connect', ['id', ['id', 'id']]);
+
+ObjC.bindFunction('objc_getClass', ['id', ['char *']]);
+ObjC.bindFunction('class_getInstanceMethod', ['void *', ['id', 'selector']]);
+ObjC.bindFunction('method_getImplementation', ['void *', ['void *']]);
+ObjC.bindFunction('method_setImplementation', ['void *', ['void *', 'void *']]);
 
 const AT_ONCE = 6;
 const TINY = 48;
@@ -50,6 +56,8 @@ const BEFORE = `(() => {
   const set = (o, k, get) => { try { Object.defineProperty(o, k, { get, configurable: true }); } catch (e) {} };
   set(Document.prototype, 'hidden', () => false);
   set(Document.prototype, 'visibilityState', () => 'visible');
+  // macOS 15's WebKit keeps this on the page with its switch in OFF off (quiet has the rest).
+  for (const o of [window, Window.prototype]) try { delete o.speechSynthesis; } catch (e) {}
   window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);
   window.cancelAnimationFrame = (id) => clearTimeout(id);
   // One that resizes what it watches is told off with an error, though it looks
@@ -125,6 +133,18 @@ function redrawn(image, w, h) {
   return rep;
 }
 
+// WebKit speaks for a page from this process, so here speaking is made to do
+// nothing (NSObject's self). BEFORE can't take speech off every frame: one still
+// loading, read at once, hasn't had it run.
+function quiet() {
+  const method = (of, name) => $.class_getInstanceMethod($.objc_getClass(of), name);
+  $.method_setImplementation(method('AVSpeechSynthesizer', 'speakUtterance:'), $.method_getImplementation(method('NSObject', 'self')));
+  // It took if speaking now hands back the speaker, which the real one never does.
+  const speaker = $.AVSpeechSynthesizer.alloc.init;
+  try { return speaker.isEqual(speaker.performSelectorWithObject('speakUtterance:', $.AVSpeechUtterance.speechUtteranceWithString(''))); } catch (e) { return false; }
+}
+const QUIET = quiet();
+
 let features;
 function featuresOff(prefs) {
   if (!$.WKPreferences.respondsToSelector('_features') || !prefs.respondsToSelector('_setEnabled:forFeature:')) return false;
@@ -144,7 +164,7 @@ function sealed(config) {
   store.setProxyConfigurations($.NSArray.arrayWithObject($.nw_proxy_config_create_http_connect($.nw_endpoint_create_host('127.0.0.1', '9'), $())));
   prefs._setPeerConnectionEnabled(false);
   prefs._setDNSPrefetchingEnabled(false);
-  return featuresOff(prefs) && Number(store.proxyConfigurations.count) === 1;
+  return QUIET && featuresOff(prefs) && Number(store.proxyConfigurations.count) === 1;
 }
 
 function start(page, i, rules, pageMs) {

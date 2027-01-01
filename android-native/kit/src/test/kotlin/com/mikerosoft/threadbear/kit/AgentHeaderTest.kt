@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** AgentHeader.swift has no suite of its own; these hold its two forms. */
+/** AgentHeader.swift has no suite of its own; these hold its three forms. */
 class AgentHeaderTest {
     private fun user(text: String, origin: String? = null) =
         PhoneMessage(seq = 1, role = Role.USER, text = text, origin = origin, at = Instant.ofEpochSecond(0))
@@ -19,6 +19,9 @@ class AgentHeaderTest {
         val header = AgentHeader.parse("[Sent by the agent before moving to /Users/a/code/threadbear]\n\nCarry on with the tests")
         assertEquals(AgentHeader("", "", "/Users/a/code/threadbear", "Carry on with the tests"), header)
         assertNull(AgentHeader.parse("[Sent by the agent before moving to ]"))
+        val outside = AgentHeader.parse("[Sent by the connected agent \"Claude\"]\n\nIs it done?")
+        assertEquals(AgentHeader("", "", null, "Is it done?", "Claude"), outside)
+        assertNull(AgentHeader.parse("[Sent by the connected agent \"\"]\nHi"))
     }
 
     @Test fun theUsersOwnWordsHaveNone() {

@@ -88,6 +88,12 @@ export const unheardPart = {
         this.withholdMessage(st, { text: e.text, ...(e.origin ? { origin: e.origin } : {}), seq: u.seq });
         continue;
       }
+      // An agent over MCP's, which may not go into it any more (runner/outside.ts).
+      const shut = this.agentShut(st, { text: e.text, outside: u.outside });
+      if (shut) {
+        this.dropShut(st, { text: e.text, seq: u.seq }, shut);
+        continue;
+      }
       brought.push(u);
       missed.push({ text: this.forAgent(e), images: e.images ?? [] });
       if (u.outside) this.markOutside(st, u.outside, rt.turn?.turnId);

@@ -180,7 +180,7 @@ Threadbear. This is a whole `ui.json`:
 - For a count on its icon, have the server answer at a path of its own and name it in `badge`:
   `"server": { "run": [...], "badge": "/{threadId}/count" }`, with `"needs": ["panel.server", "panel.server.badge"]`.
   It answers `{ "badge": 3, "summary": "3 to look at" }`, and is asked once a minute at most for each
-  thread in the inbox while it's running. This is also how a count can be about one thread, as a script isn't told which it's in.
+  thread in the inbox while it's running, one at a time, with five seconds to answer. This is also how a count can be about one thread, as a script isn't told which it's in.
 - For a page that isn't about one project, like one about your threads, add `"shared": true` beside `run`
   and `"panel.server.shared"` to `needs`. Start is then pressed once for every thread, in any folder. It runs in an empty folder
   that can't be written to, so give the files it uses by their whole paths.

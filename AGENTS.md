@@ -12,7 +12,8 @@ the doc that owns it ("Doing X? Read Y"). Put detail there and link it, not here
 - `convex/`: the mirror other runners, the iPhone app (`ios/`) and the website (`web/`)
   read (docs/convex-backend.md, ios/README.md, docs/website.md). `site/`: the landing
   page, its own package; each release gets a What's new entry (docs/changelog.md).
-- `docs/guide.md` is the user guide. `docs/archive/` holds finished plans, as history.
+- `docs/guide/` is the user guide, a file per section (index: `docs/guide.md`).
+  `docs/archive/` holds finished plans, as history.
   The app was called Threadbare until 27 Oct 2026; old `THREADBARE_*` names still work.
 
 This is written for Mike's copy. The machines it names (the M5, `bruce`, `cloud`,
@@ -63,9 +64,10 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
   one; one started elsewhere borrows a spare with `./borrow-worktree.sh` (never
   `git worktree add`) and gives it back with `--give-back <dir>` once landed. In a shared
   checkout, stage your own paths by name, never `git add -A`.
-- Land through `tb land` in your worktree (`runner/bin/tb` if `tb` isn't found), in the
-  background with a 7200000 ms timeout (the queue outlasts 30 minutes). Never push
-  main (git refuses) or merge by hand. Refusals say what to fix (docs/thread-worktrees.md).
+- Land through `tb land` in your worktree (`runner/bin/tb` if needed) with a 7200000 ms timeout.
+  With Full access, run it in the background. On Auto or Ask, keep it in the foreground
+  and the turn open for approval. Ending the turn can cancel the card. If it expires,
+  ask Mike to press Land. Never push main or merge by hand (docs/thread-worktrees.md).
 - On Mike's Hetzner Cloud runner git may push only `cloud/**` branches: push your work as
   `cloud/<topic>` and say so. Landing happens from the main Mac.
 - The live runner and installed apps follow main by themselves. After landing an app
@@ -104,7 +106,8 @@ tinker-desk '~/.local/bin/desk "<cmd>"'`), removed after. How: features/README.m
   done card) needs a scenario in `runner/test/unit/scenarios.test.ts`.
 - A change to what the desktop app does gets a spec in `features/`; one to how the
   transcript folds keeps the golden tests happy (`desktop/core/tests/golden`).
-- Keep true: `docs/guide.md` (what a user sees or does); `docs/on-your-mac.md` (files
+- Keep true: the section's file in `docs/guide/`, not the index (what a user sees or
+  does); `docs/on-your-mac.md` (files
   outside the repo, timers, what it reads, network calls: a stranger's agent checks the
   code against it); `docs/forking.md` (where features live, anything of Mike's in the
   code; what only his setup needs goes in his runner.json). A plugin here
@@ -160,10 +163,11 @@ straight in. Each step: docs/experiments.md, "Adding one, and ending one".
 
 ## Other people's PRs and forks
 
-Before starting on a GitHub issue, check `gh pr list` again. Merge with `gh pr merge
---rebase`, credit rewritten work with `Co-Authored-By:`, and send any comment past Mike
-first. A fork's commit isn't an offer: only the fork watch schedule or Mike naming it
-brings one in. CONTRIBUTING.md, "How my agents take PRs and forks".
+Before starting on a GitHub issue, check `gh pr list` again. Land a PR with
+`tb land` from its cherry-picked commits (`gh pr merge` is refused), then close it.
+Credit rewritten work with `Co-Authored-By:`, and send any comment past Mike first. A
+fork's commit isn't an offer: only the fork watch schedule or Mike naming it brings one
+in. CONTRIBUTING.md, "How my agents take PRs and forks".
 
 ## Doing X? Read Y
 

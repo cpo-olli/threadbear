@@ -135,6 +135,27 @@ Given('the runner also has logins outside any pool', async function (this: Threa
   assert.fail(`No pool tab didn't appear:\n${lines.join('\n')}`);
 });
 
+Given('the Claude pool also has a login called {string} with a newer Mythos than the others', async function (this: ThreadbearWorld, name: string) {
+  const out = await this.app.do({ cmd: 'mock', method: 'accounts', params: {} });
+  type MockAccount = { id: string; provider: string; defaultModel?: string; models?: unknown[] };
+  type MockPool = { id: string; title: string; accountIds: string[] };
+  const { accounts, pools } = JSON.parse(out.slice(out.indexOf('{'))) as { accounts: MockAccount[]; pools: MockPool[] };
+  const claude = accounts.find((a) => a.provider === 'claude');
+  assert.ok(claude, 'expected a demo Claude account');
+  const mythos = (version: string) => ({ id: `claude-mythos-${version.replace('.', '-')}`, model: `claude-mythos-${version.replace('.', '-')}`, title: `Mythos ${version}` });
+  const models = claude.models ?? [];
+  const next = [
+    ...accounts.map((a) => (a.provider === 'claude' ? { ...a, models: [...(a.models ?? []), mythos('5.1')] } : a)),
+    {
+      id: `claude-${name}`, provider: 'claude', title: `${name}@example.com`, email: `${name}@example.com`,
+      configDir: `~/.claude-${name}`, defaultModel: claude.defaultModel, models: [...models, mythos('5.2'), mythos('5.1')],
+      usage: { readAt: new Date().toISOString(), source: 'live', windows: [{ kind: 'weekly', title: 'Weekly', remainingPercent: 88 }] },
+    },
+  ];
+  const nextPools = pools.map((p) => (p.id === 'claude' ? { ...p, accountIds: [...p.accountIds, `claude-${name}`] } : p));
+  await this.app.do({ cmd: 'mock', method: 'accounts', params: { accounts: next, pools: nextPools } });
+});
+
 Given('the Claude pool has 10 logins', async function (this: ThreadbearWorld) {
   const out = await this.app.do({ cmd: 'mock', method: 'accounts', params: {} });
   type MockAccount = { id: string; provider: string; defaultModel?: string; models?: unknown[] };
@@ -180,6 +201,18 @@ Given('the Claude pool has 10 logins', async function (this: ThreadbearWorld) {
     await sleep(150);
   }
   assert.fail(`10 Claude logins didn't arrive:\n${lines.join('\n')}`);
+});
+
+Then('the open thread runs on the login {string}', async function (this: ThreadbearWorld, login: string) {
+  const { selection } = await this.app.dump();
+  let on = '';
+  for (let tries = 0; tries < 40; tries += 1) {
+    const out = await this.app.do({ cmd: 'mock', method: 'login', params: { threadId: selection?.id } });
+    on = (JSON.parse(out.slice(out.indexOf('{'))) as { accountId: string }).accountId;
+    if (on === login) return;
+    await sleep(150);
+  }
+  assert.fail(`the thread runs on ${on}, not ${login}`);
 });
 
 When('OpenCode finishes checking effort levels for GPT-6 Astra', async function (this: ThreadbearWorld) {

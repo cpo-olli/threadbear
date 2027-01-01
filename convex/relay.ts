@@ -17,6 +17,8 @@ import { internal } from './_generated/api';
 import { checkRunnerId, forbidden, isSeq, MAX_SEQ, ownerFenced, pageLimit, runnerAuth, sha256, withoutCredentials } from './lib';
 import { docBytes, isThreadId, mayTouch } from './runnerAccess';
 import { stateFor, tidied } from './cloudTidy';
+import { keepsAgentsHeld, mainRow } from './outsideAgents';
+import { MCP_SOURCE } from '../runner/src/connected-agent';
 import { queued, request as requestMachine } from './machines';
 import { requestStateFrom } from './requestStates';
 import { steppingFor } from './stepping';
@@ -287,7 +289,7 @@ export const remoteThread = query({
     const t = await ctx.db.query('threads').withIndex('by_threadId', (q) => q.eq('threadId', threadId)).unique();
     if (!t) return null;
     // The secret card's key stays: the runner seals an answer to it, as the phone does.
-    const { _id, _creationTime, pushedAt: _p, pushHeldAt: _h, alertedAt: _a, ...rest } = t;
+    const { _id, _creationTime, pushedAt: _p, pushHeldAt: _h, alertedAt: _a, offered: _o, ...rest } = t;
     return rest;
   },
 });
@@ -683,6 +685,9 @@ export function commandArgs(kind: Kind, raw: unknown): Record<string, unknown> {
  * has the thread, never one the caller names, so it can't be aimed at a
  * runner that would take it for one of its own.
  */
+// Said to the agent that asked, whose thread is held by what an agent over MCP sent.
+const tooOldForAgents = (name?: string) => `Something from an agent outside Threadbear is in this thread, and ${name ? `${name} is` : 'the main computer is'} on a Threadbear from before those, which wouldn't hold the other thread back. Update it first.`;
+
 // A sign-in's call is only any use while the Mac waits for its answer (relay.ts REPLY_BUDGET_MS).
 const SIGN_IN_MS = 2 * 60_000;
 
@@ -703,6 +708,10 @@ export const queueCommand = mutation({
     }
     const images = kind === 'send' || kind === 'create' || kind === 'respondReview' ? await commandPictures(ctx, (args as { images?: unknown } | null)?.images) : [];
     const checkedArgs = commandArgs(kind, args);
+    // From a thread held by an agent over MCP (API 203): only to a runner that keeps the
+    // other thread held whatever its email switch says. An older one would run it freely.
+    const outside = checkedArgs.outside ?? (checkedArgs.cloud as { outside?: unknown } | undefined)?.outside;
+    if (outside === MCP_SOURCE && !keepsAgentsHeld(runner)) throw new ConvexError({ kind: 'notAllowed', message: tooOldForAgents(runner.name) });
     // A follow-up's new thread goes to the runner with its source thread, named on the command.
     if (kind === 'create' && checkedArgs.carryOn && (checkedArgs.carryOn as { threadId: string }).threadId !== threadId) {
       throw new ConvexError({ kind: 'badArgs', message: 'carryOn goes to the runner of the thread it names, with that thread' });
@@ -970,6 +979,11 @@ export const fileRequest = mutation({
       if (request[f] !== undefined && docBytes(request[f]) > REQUEST_FIELD_MAX) throw bad(`${f} is too long`);
     }
     if (request.outside !== undefined && (!request.outside || request.outside.length > 40)) throw bad('outside is a short source name');
+    // As in queueCommand: the main Mac starts it, so it has to keep it held.
+    if (request.outside === MCP_SOURCE) {
+      const main = await mainRow(ctx);
+      if (!keepsAgentsHeld(main)) throw new ConvexError({ kind: 'notAllowed', message: tooOldForAgents(main?.name) });
+    }
     if (!target.trim() || docBytes(target) > 128) throw bad('name the runner to start it on');
     if (!isThreadId(threadId)) throw bad("that isn't a thread id");
     // Asked from one of its own threads, so the card and its answer are its own.

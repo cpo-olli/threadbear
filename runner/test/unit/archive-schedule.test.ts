@@ -774,7 +774,7 @@ test("S9: dirt by the hour, over weeks of touches, builds, midnights, restarts a
     };
     // The older one has the index for a while: its own statements, on its own table, today one period.
     const away = () => {
-      const db = new DatabaseSync(o.dbFile);
+      const db = new DatabaseSync(o.dbFile, { timeout: 10_000 });
       const its = onDays(db);
       let dseq = Number((db.prepare("SELECT value FROM meta WHERE key = 'dseq'").get() as { value: string }).value);
       for (let i = r(6); i >= 0; i--) {
@@ -1597,7 +1597,7 @@ test('S9: a join built, its files gone before its put: one failure, its own, and
     assert.deepEqual(await c.pass(), []);
     assert.equal(said(c).failing, undefined);
     assert.equal(tryOf(c, -1), undefined);
-    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true });
+    const db = new DatabaseSync(path.join(c.home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
     const row = db.prepare('SELECT fails, was FROM seg_tries WHERE t0 = ?').get(Date.UTC(2026, 11, 19));
     db.close();
     assert.deepEqual({ ...row }, { fails: 1, was: null });

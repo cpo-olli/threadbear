@@ -2716,35 +2716,40 @@ function privateDir(dir: string, isPrivateFolder: (cwd: string) => boolean, main
 export class FolderPrivacy {
   private cache = new Map<string, { at: number; private: boolean }>();
   private key?: string;
-  // The folders, and where each one that's a link leads.
+  // The folders, and where each one that's a link leads, looked at when.
   private marked: string[] = [];
+  private markedAt = 0;
   private o: { folders: () => string[]; mainCheckout: (dir: string) => string; ttlMs?: number; now?: () => number };
 
   constructor(o: FolderPrivacy['o']) {
     this.o = o;
   }
 
-  folder(dir: string): boolean {
+  /** `fresh`: looked at now, not an answer kept from before, for one about to be acted on: a link may lead somewhere else since. */
+  folder(dir: string, fresh = false): boolean {
     const folders = this.o.folders();
     const key = folders.join('\u0000');
-    if (key !== this.key) {
-      this.cache.clear();
+    const now = (this.o.now ?? Date.now)();
+    const ttl = this.o.ttlMs ?? FOLDER_PRIVACY_MS;
+    if (key !== this.key || fresh || now - this.markedAt >= ttl) {
+      const marked = [...new Set(folders.flatMap((f) => [f, realOf(f)]))];
+      if (key !== this.key || marked.join('\u0000') !== this.marked.join('\u0000')) this.cache.clear();
       this.key = key;
-      this.marked = [...new Set(folders.flatMap((f) => [f, realOf(f)]))];
+      this.marked = marked;
+      this.markedAt = now;
     }
     if (!folders.length) return false;
-    const now = (this.o.now ?? Date.now)();
-    const was = this.cache.get(dir);
-    if (was && now - was.at < (this.o.ttlMs ?? FOLDER_PRIVACY_MS)) return was.private;
+    const was = fresh ? undefined : this.cache.get(dir);
+    if (was && now - was.at < ttl) return was.private;
     const answer = privateDir(dir, (c) => isPrivate(c, this.marked), this.o.mainCheckout);
     if (this.cache.size > 50_000) this.cache.clear();
     this.cache.set(dir, { at: now, private: answer });
     return answer;
   }
 
-  thread(rec: PrivacyRecord): boolean {
+  thread(rec: PrivacyRecord, fresh = false): boolean {
     if (rec.wasPrivate || rec.sample) return true;
-    return threadDirs(rec).some((d) => this.folder(d));
+    return threadDirs(rec).some((d) => this.folder(d, fresh));
   }
 }
 const FOLDER_PRIVACY_MS = 30 * 60_000;

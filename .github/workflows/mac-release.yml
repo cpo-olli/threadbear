@@ -4,14 +4,16 @@
 # https://github.com/mikecann/threadbear/releases/latest/download/threadbear-mac-arm64.zip
 # always points to the newest downloadable Mac build.
 #
-# Ad-hoc signed; verify the publisher attestation before opening the bundle
+# Signed with Mike's Developer ID and notarized by Apple
+# (docs/mac-release-signing.md), with GitHub's attestation of where it was built
 # (scripts/verify-mac-archive.sh, docs/setup-and-updates.md). The
 # bundle's build.json leaves checkout and origin empty so downloaded copies
 # never try to update from CI's build folder and never report crashes to Mike's
 # Sentry.
 #
-# Two-job build/publish split matching android.yml: the build job holds only a
-# read-only token and hands the zip and its SHA-256 to `publish`, which runs no
+# Split as android.yml is: the build job holds only a read-only token and hands
+# the zip and its SHA-256 to `sign`, the one job that sees the certificate and
+# builds nothing. `attest` and `publish` take the signed zip; `publish` runs no
 # actions, checks nothing out, verifies the exact bytes and attaches them to
 # the tag's release.
 name: Mac release
@@ -166,9 +168,55 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  attest:
-    needs: [target, mac]
+  # The certificate's only way in: this environment gives its secrets to main alone.
+  sign:
+    needs: mac
     if: github.ref == 'refs/heads/main' && needs.mac.outputs.todo && needs.mac.outputs.sha256
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: mac-release
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha256: ${{ steps.signed.outputs.sha256 }}
+    steps:
+      # main's own signing script, never the release tag's.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Fetch the build's archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name mac-release-archive --dir "$RUNNER_TEMP/unsigned"
+      - name: Sign the archive the build job made, and have Apple notarize it
+        id: signed
+        env:
+          WANT: ${{ needs.mac.outputs.sha256 }}
+          MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER_ID: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+        run: |
+          unsigned="$RUNNER_TEMP/unsigned/threadbear-mac-arm64.zip"
+          got="$(shasum -a 256 "$unsigned" | awk '{print $1}')"
+          [ "$got" = "$WANT" ] || { echo "The archive's digest is $got, not the build's $WANT." >&2; exit 1; }
+          desktop/scripts/sign-mac-release.sh "$unsigned" "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-release-signed
+          path: |
+            ${{ runner.temp }}/signed/threadbear-mac-arm64.zip
+            ${{ runner.temp }}/signed/threadbear-mac-arm64.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+  attest:
+    needs: [target, sign]
+    if: github.ref == 'refs/heads/main' && needs.sign.outputs.sha256
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -184,9 +232,9 @@ jobs:
           TAG: ${{ needs.target.outputs.tag }}
           SOURCE_COMMIT: ${{ needs.target.outputs.commit }}
           TAG_OID: ${{ needs.target.outputs.tagOid }}
-          WANT: ${{ needs.mac.outputs.sha256 }}
+          WANT: ${{ needs.sign.outputs.sha256 }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --name mac-release-archive --dir "$RUNNER_TEMP/out"
+          gh run download "$GITHUB_RUN_ID" --name mac-release-signed --dir "$RUNNER_TEMP/out"
           got="$(sha256sum "$RUNNER_TEMP/out/threadbear-mac-arm64.zip" | cut -d' ' -f1)"
           [ "$got" = "$WANT" ] || exit 1
           # Source claims come from the trusted verifier, never the transferred manifest.
@@ -214,8 +262,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [target, mac, attest]
-    if: github.repository == 'mikecann/threadbear' && github.ref == 'refs/heads/main' && needs.mac.outputs.todo && needs.mac.outputs.sha256 && needs.mac.outputs.tag
+    needs: [target, mac, sign, attest]
+    if: github.repository == 'mikecann/threadbear' && github.ref == 'refs/heads/main' && needs.sign.outputs.sha256 && needs.mac.outputs.tag
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -230,13 +278,13 @@ jobs:
       - name: Fetch and verify the Mac archive
         env:
           GH_TOKEN: ${{ github.token }}
-          WANT: ${{ needs.mac.outputs.sha256 }}
+          WANT: ${{ needs.sign.outputs.sha256 }}
           EXPECTED_COMMIT: ${{ needs.target.outputs.commit }}
           EXPECTED_TAG_OID: ${{ needs.target.outputs.tagOid }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --name mac-release-archive --dir "$RUNNER_TEMP/out"
+          gh run download "$GITHUB_RUN_ID" --name mac-release-signed --dir "$RUNNER_TEMP/out"
           got="$(sha256sum "$RUNNER_TEMP/out/threadbear-mac-arm64.zip" | cut -d' ' -f1)"
-          [ "$got" = "$WANT" ] || { echo "The Mac archive's digest is $got, not the build's $WANT." >&2; exit 1; }
+          [ "$got" = "$WANT" ] || { echo "The Mac archive's digest is $got, not the signed one's $WANT." >&2; exit 1; }
           grep -qx "${WANT}  threadbear-mac-arm64.zip" "$RUNNER_TEMP/out/threadbear-mac-arm64.sha256"
           gh run download "$GITHUB_RUN_ID" --name mac-release-attestation --dir "$RUNNER_TEMP/out"
           for subject in threadbear-mac-arm64.zip threadbear-mac-arm64.provenance.json; do
@@ -260,7 +308,7 @@ jobs:
           }
           current_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
           [ "$current_tag" = "$EXPECTED_TAG_OID" ] || { echo "The release tag moved after verification." >&2; exit 1; }
-          notes="Prebuilt apps for this release. Before opening the Mac bundle, verify its publisher attestation: https://github.com/mikecann/threadbear/blob/main/docs/setup-and-updates.md#verify-a-downloaded-mac-app"
+          notes="Prebuilt apps for this release. The Mac app is signed by Michael Cann and notarized by Apple. To check where it was built too: https://github.com/mikecann/threadbear/blob/main/docs/setup-and-updates.md#verify-a-downloaded-mac-app"
           newest="$(gh api "repos/$GH_REPO/git/matching-refs/tags/release/" --jq '.[].ref' | sed 's#refs/tags/##' | sort | tail -1)"
           latest=false; [ "$newest" = "$TAG" ] && latest=true
           if ! gh release view "$TAG" >/dev/null 2>&1; then

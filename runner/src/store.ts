@@ -46,8 +46,9 @@ export type QueuedSend = { persistentOnce?: true; fastOnce?: 'claude' | 'codex';
 // `outside`: written while its sender read an email (runner/outside.ts).
 type HeldReport = { from: string; text: string; at: string; ceiling?: PermissionMode; outside?: string };
 // An email kept for a thread's next turn (runner/mail.ts).
-// `wake`: it woke a Codex thread (KeptWait.id).
-export type HeldMail = { text: string; at: string; wake?: string };
+// `wake`: it woke a Codex thread (KeptWait.id). `source`: what it came from,
+// when that's not an email (an agent over MCP, runner/outside.ts holdForOwner).
+export type HeldMail = { text: string; at: string; wake?: string; source?: string };
 // The wait in words an email or message ended, for "Not it, keep waiting"
 // to put back (runner/mail.ts, keepWaiting). `id`: the message to its agent
 // about it, or on a Codex thread the HeldMail kept for its next one.

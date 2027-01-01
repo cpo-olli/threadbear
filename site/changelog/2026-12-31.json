@@ -1,0 +1,123 @@
+{
+  "release": "2026-12-31",
+  "highlights": [
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "Google Drive, Docs and Sheets",
+      "text": "Agents can find and read what’s in your Drive, and make new docs, sheets and files. They can’t change, share or delete what you already had. In Settings > Connectors, click Set up with an agent and it walks you through making the Google key it needs.",
+      "credit": "David Clark",
+      "media": {
+        "type": "clip",
+        "src": "google-drive.mp4",
+        "alt": "In Settings, under Connectors, Show lists Google Drive, Docs and Sheets. Then Set up with an agent is clicked beside Google Drive.",
+        "poster": "google-drive.webp",
+        "width": 1290,
+        "height": 680
+      }
+    },
+    {
+      "kind": "added",
+      "audience": "public",
+      "title": "A tour of what’s new",
+      "text": "After you bring in an update, Threadbear offers a short tour of what’s new in your copy, with clips. You can play it again from Updates.",
+      "media": {
+        "type": "clip",
+        "src": "whats-new-tour.mp4",
+        "alt": "What’s new, 6 highlights from 31 Dec, is offered at the bottom left. View opens the first with its clip, and Next moves to another.",
+        "poster": "whats-new-tour.webp",
+        "width": 2000,
+        "height": 1380
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Plugin buttons stay in one place",
+      "text": "The buttons for a plugin’s panels that are there in every thread now sit at the bottom right. They no longer move as you go from thread to thread.",
+      "media": {
+        "type": "clip",
+        "src": "buttons-stay-put.mp4",
+        "alt": "Different threads are opened one after another. The panel on the right changes, and the three buttons at the bottom right stay where they are.",
+        "poster": "buttons-stay-put.webp",
+        "width": 2480,
+        "height": 1568
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Plugin panels open straight away",
+      "text": "If an agent with Full access has already worked in a project, a panel that’s there in every thread opens with no Start to press first. In a project you’ve just downloaded, it still asks.",
+      "media": {
+        "type": "clip",
+        "src": "panel-opens.mp4",
+        "alt": "Clicking Video comments at the bottom right opens its panel with the comments already in it.",
+        "poster": "panel-opens.webp",
+        "width": 1688,
+        "height": 1640
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Your rules and memory go to every computer you add",
+      "text": "You used to switch this on for each one. To keep them off a computer, switch off Get this Mac’s memory on its card in Settings > Runners. One you’d already switched off stays off.",
+      "media": {
+        "type": "clip",
+        "src": "memory-switch.mp4",
+        "alt": "In Settings, under Runners, Get this Mac’s memory is on for a Mac mini, then is switched off.",
+        "poster": "memory-switch.webp",
+        "width": 1290,
+        "height": 580
+      }
+    },
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "Setup and hooks is in the thread’s menu",
+      "text": "It used to be a button at the bottom right. Click ••• at the top of a thread to find it, when the folder has a setup script or Claude Code hooks.",
+      "media": {
+        "type": "clip",
+        "src": "setup-hooks.mp4",
+        "alt": "Setup and hooks is picked from the menu at the top of a thread, and opens on the right.",
+        "poster": "setup-hooks.webp",
+        "width": 1688,
+        "height": 1080
+      }
+    },
+    {
+      "kind": "fixed",
+      "audience": "public",
+      "title": "Copy link says it copied",
+      "text": "When you copy a thread’s share link, the button turns green and says Copied. It used to copy without telling you.",
+      "media": {
+        "type": "clip",
+        "src": "copied.mp4",
+        "alt": "A thread is shared with anyone who has the link. Clicking Copy link turns it into a green tick and Copied, then it changes back.",
+        "poster": "copied.webp",
+        "width": 1000,
+        "height": 460
+      }
+    }
+  ],
+  "changed": [
+    {
+      "text": "Threadbear uses less of your Convex allowance when you have more than one computer.",
+      "credit": "jayehzzz"
+    }
+  ],
+  "fixed": [
+    "You can sign in to a connector again when a Mac shares your connectors over Tailscale.",
+    {
+      "text": "On Linux, Threadbear no longer gets stuck on Reconnecting when you open it from some apps menus.",
+      "credit": "Crispaul Obana"
+    },
+    {
+      "text": "If your Mac sleeps while an update is being checked, only the checks that failed run again.",
+      "credit": "David Clark"
+    },
+    "Security: On a Mac you share, another person’s account could open your connector pages.",
+    "Security: A link to a thread you deleted over 30 days ago could end up sending replies to another of your computers."
+  ]
+}

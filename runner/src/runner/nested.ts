@@ -16,6 +16,7 @@ import type { Runner, SendOptions, ThreadState } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { ImageRef } from '../protocol.ts';
 import { AGENT_MESSAGE_PREFIX } from '../protocol.ts';
+import { strictest } from './outside.ts';
 import { experimentOn } from '../experiments.ts';
 import { lowerMode } from '../access.ts';
 
@@ -133,7 +134,7 @@ export const nestedPart = {
       this.log.info('nested threads: held back reports from threads with less access', { threadId: st.rec.id, from: kept.map((h) => h.from) });
     }
     if (!pass.length) return undefined;
-    const outside = pass.find((h) => h.outside)?.outside;
+    const outside = strictest(...pass.map((h) => h.outside));
     return { text: `${HELD_HEAD}\n\n${pass.map((h) => h.text).join('\n\n')}`, ...(outside ? { outside } : {}) };
   },
 

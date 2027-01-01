@@ -3,7 +3,7 @@
 // main panel's note), and tabs opened beside the thread for what it shows.
 import { Given, Then, When } from '@cucumber/cucumber';
 import assert from 'node:assert/strict';
-import { sleep, type Dump } from '../support/driver.ts';
+import { okValue, sleep, type Dump } from '../support/driver.ts';
 import type { ThreadbearWorld } from '../support/world.ts';
 
 Then('the Threads panel is folded away', async function (this: ThreadbearWorld) {
@@ -12,6 +12,23 @@ Then('the Threads panel is folded away', async function (this: ThreadbearWorld) 
 
 Then('the Threads panel is showing', async function (this: ThreadbearWorld) {
   await this.until('the Threads panel on screen', (d) => d.threadsShowing === true);
+});
+
+// A panel's own right-click menu (Hide Title, Open in New Window, Close), on
+// empty space in it; what's in it is `context-menus`.
+When('I right-click the panel at {int}, {int}', async function (this: ThreadbearWorld, x: number, y: number) {
+  await this.app.do({ cmd: 'click-at', x, y, right: true });
+});
+
+Then("the open menu doesn't offer {string}", async function (this: ThreadbearWorld, item: string) {
+  const menus = JSON.parse(okValue(await this.app.do({ cmd: 'context-menus' }))) as string[][];
+  assert.ok(menus.length > 0, 'a menu is open');
+  assert.ok(!menus.flat().includes(item), `"${item}" in ${JSON.stringify(menus)}`);
+});
+
+When("I choose {string} from the panel's open menu", async function (this: ThreadbearWorld, item: string) {
+  const [x, y] = okValue(await this.app.do({ cmd: 'label-point', label: item })).split(/\s+/).map(Number);
+  await this.app.do({ cmd: 'click-at', x, y });
 });
 
 When('I turn on Hide the left bar until hover', async function (this: ThreadbearWorld) {

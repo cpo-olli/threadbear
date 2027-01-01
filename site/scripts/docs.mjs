@@ -1,6 +1,6 @@
-// The docs pages (/docs and /docs/<slug>), made at build time from docs/guide.md, the user guide
-// every thread's agent reads. The guide stays one plain Markdown file; this splits it on its
-// `## ` headings into a page each and turns the Markdown into HTML. There's no Markdown
+// The docs pages (/docs and /docs/<slug>), made at build time from the user guide every thread's
+// agent reads: docs/guide.md, the index, and a plain Markdown file per section in docs/guide/.
+// This makes a page of each and turns the Markdown into HTML. There's no Markdown
 // dependency (the site has none), so it handles only what the guide uses: headings, paragraphs,
 // lists, **bold**, `code`, code blocks and [links](...). Anything else shows as written, so a
 // new kind of Markdown in the guide needs a line here. A video is a comment on a line of its own,
@@ -11,11 +11,11 @@
 // is drawn phone-sized, a /tall-... one (a Settings window) no taller than a phone, and the
 // bear's poses (/img/bear-...) small and unframed.
 //
-// Each section's address comes from the comment on the line under its heading, like
-// `<!-- slug: threads -->`, so renaming a heading doesn't move its page. A section without one
-// gets a slug from its heading. The Mac app links to some of these pages (its tour's ⓘ), and
+// Each section's address is its file's name (threads.md), which the comment on the line under its
+// heading repeats (`<!-- slug: threads -->`), so renaming a heading doesn't move its page. Their
+// order is the index's, and a file the index doesn't list stops the build. The Mac app links to some of these pages (its tour's ⓘ), and
 // app-doc-slugs.json lists those: the build stops if one of them has gone from the guide.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -28,24 +28,29 @@ export const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replac
  * body. `required` is the slugs something outside the site links to.
  */
 export function readGuide(repoRoot, required = []) {
-  const text = withExperiments(repoRoot, readFileSync(join(repoRoot, "docs", "guide.md"), "utf8").replace(/\r\n/g, "\n"));
-  const [head, ...rest] = text.split(/^(?=## )/m);
-  const title = head.match(/^# (.+)$/m)?.[1].trim() ?? "Docs";
-  const intro = head.replace(/^# .+$/m, "");
+  const read = (...path) => readFileSync(join(repoRoot, "docs", ...path), "utf8").replace(/\r\n/g, "\n");
+  const index = read("guide.md");
+  const title = index.match(/^# (.+)$/m)?.[1].trim() ?? "Docs";
+  const list = index.match(/<!-- sections:start -->[\s\S]*?<!-- sections:end -->/)?.[0];
+  if (!list) throw new Error("docs/guide.md has no list between its sections:start and sections:end markers");
+  // The site lists the sections itself, so its intro is the index without them.
+  const intro = index.replace(/^# .+$/m, "").replace(list, () => "");
   const seen = new Set();
-  const sections = rest.map((chunk) => {
-    const [heading, ...lines] = chunk.split("\n");
-    const sectionTitle = heading.slice(3).trim();
-    const marker = lines.findIndex((l) => l.trim() !== "");
-    const named = lines[marker]?.match(/^<!--\s*slug:\s*([a-z0-9-]+)\s*-->$/);
-    const slug = named ? named[1] : slugify(sectionTitle);
-    if (named) lines.splice(marker, 1);
-    if (seen.has(slug)) throw new Error(`docs/guide.md has two sections with the slug ${slug}`);
+  const sections = [...list.matchAll(/^- \[([^\]]+)\]\(guide\/([a-z0-9-]+)\.md\)/gm)].map(([, name, slug]) => {
+    const file = `docs/guide/${slug}.md`;
+    if (seen.has(slug)) throw new Error(`docs/guide.md lists ${file} twice`);
     seen.add(slug);
-    return { slug, title: sectionTitle, body: lines.join("\n") };
+    const [heading, marker, ...lines] = withExperiments(repoRoot, read("guide", `${slug}.md`)).split("\n");
+    if (heading !== `## ${name}`) throw new Error(`${file} starts with "${heading}", and docs/guide.md calls it "${name}"`);
+    if (marker !== `<!-- slug: ${slug} -->`) throw new Error(`${file} needs <!-- slug: ${slug} --> on the line under its heading`);
+    if (lines.some((l) => l.startsWith("## "))) throw new Error(`${file} has a second ## heading: a new section is a file of its own, listed in docs/guide.md`);
+    return { slug, title: name, body: lines.join("\n") };
   });
+  for (const f of readdirSync(join(repoRoot, "docs", "guide"))) {
+    if (f.endsWith(".md") && !seen.has(f.slice(0, -3))) throw new Error(`docs/guide/${f} isn't listed in docs/guide.md`);
+  }
   for (const slug of required) {
-    if (!seen.has(slug)) throw new Error(`docs/guide.md has no section with the slug ${slug}, and the app links to /docs/${slug} (site/app-doc-slugs.json)`);
+    if (!seen.has(slug)) throw new Error(`the guide has no docs/guide/${slug}.md, and the app links to /docs/${slug} (site/app-doc-slugs.json)`);
   }
   return { title, intro, sections };
 }
@@ -65,26 +70,33 @@ function withExperiments(repoRoot, guide) {
 }
 
 /**
- * Inline Markdown: `code`, **bold** and [links](...). A link to #slug is a link to that
- * section's page; any other link has to be a full https:// one, since the guide's own relative
- * paths (docs/protocol.md) mean nothing on the site.
+ * Inline Markdown: `code`, **bold** and [links](...). A link to slug.md (or slug.md#heading) is a
+ * link to that section's page; any other link has to be a full https:// one, since other relative
+ * paths (../protocol.md) mean nothing on the site.
  */
 function inline(text, slugs) {
-  return text.split(/(`[^`]+`)/).map((part) => {
+  return text.split(/(`{2,} .+? `{2,}|`[^`]+`)/).map((part) => {
+    // Longer marks let code hold backticks of its own: ```` ```draft ````.
+    const long = part.match(/^`{2,} (.+) `{2,}$/);
+    if (long) return `<code>${escape(long[1])}</code>`;
     if (/^`[^`]+`$/.test(part)) return `<code>${escape(part.slice(1, -1))}</code>`;
     return escape(part)
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
-        if (href.startsWith("#")) {
-          const slug = href.slice(1);
-          if (!slugs.has(slug)) throw new Error(`docs/guide.md links to #${slug}, which isn't a section's slug`);
-          return `<a href="/docs/${slug}">${label}</a>`;
+        const section = href.match(/^([a-z0-9-]+)\.md(#[a-z0-9-]+)?$/);
+        if (section) {
+          const [, slug, anchor = ""] = section;
+          if (!slugs.has(slug)) throw new Error(`the guide links to ${href}, and docs/guide has no such file`);
+          return `<a href="/docs/${slug}${anchor}">${label}</a>`;
         }
-        if (!/^https?:\/\//.test(href)) throw new Error(`docs/guide.md links to ${href}: the docs pages only take #slug or https:// links`);
+        if (!/^https?:\/\//.test(href)) throw new Error(`the guide links to ${href}: the docs pages only take slug.md or https:// links`);
         return `<a href="${href}">${label}</a>`;
       })
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   }).join("");
 }
+
+/** Whether a line opens a fenced code block. One that starts with inline code in backticks of its own (```` ```draft ````) doesn't. */
+const opensFence = (line) => /^```[^`]*$/.test(line);
 
 /** Block Markdown to HTML, for the subset the guide uses. `### ` headings become <h2>s with ids. */
 export function markdown(md, slugs) {
@@ -129,7 +141,7 @@ export function markdown(md, slugs) {
       continue;
     }
     // A fenced code block.
-    if (line.startsWith("```")) {
+    if (opensFence(line)) {
       const code = [];
       i++;
       while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
@@ -164,7 +176,7 @@ export function markdown(md, slugs) {
     }
     // A paragraph: everything up to a blank line or the next block.
     const para = [];
-    while (i < lines.length && !blank(lines[i]) && !(para.length && (item(lines[i]) || /^#{3,6} /.test(lines[i]) || lines[i].startsWith("```")))) {
+    while (i < lines.length && !blank(lines[i]) && !(para.length && (item(lines[i]) || /^#{3,6} /.test(lines[i]) || opensFence(lines[i])))) {
       para.push(lines[i++].trim());
     }
     out.push(`<p>${inline(para.join(" "), slugs)}</p>`);
@@ -204,7 +216,7 @@ export function searchEntries(guide) {
     // Pictures keep their caption, which the page shows; videos and other comments show nothing.
     const lines = body.replace(/^<!--\s*picture:\s*\S+\s+alt:\s*(.+?)\s*-->$/gm, "$1").replace(/<!--[\s\S]*?-->/g, "").split("\n");
     for (const line of lines) {
-      if (line.startsWith("```")) { fenced = !fenced; continue; }
+      if (fenced ? line.startsWith("```") : opensFence(line)) { fenced = !fenced; continue; }
       const heading = !fenced && line.match(/^#{3,6} (.+)$/);
       if (heading) {
         flush();

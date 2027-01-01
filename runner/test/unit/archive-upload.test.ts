@@ -539,7 +539,7 @@ test("a thread's file gone: a part-read one's read fails; a whole one with a cut
   fs.renameSync(t.file, `${t.file}.away`);
   assert.ok(index.catchUp(A).done, 'whole, gone, the cuts it was read with: nothing to do');
   const rows = () => {
-    const db = new DatabaseSync(dbFile, { readOnly: true });
+    const db = new DatabaseSync(dbFile, { readOnly: true, timeout: 10_000 });
     try {
       return (db.prepare('SELECT count(*) AS n FROM rows').get() as { n: number }).n;
     } finally {
@@ -1479,7 +1479,7 @@ test('a period whose end aborts three times is given up, and the others still bu
 
 // Every row the local index holds of a thread, as text (after close).
 function localTexts(home: string): string[] {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return (db.prepare('SELECT z FROM rows WHERE z IS NOT NULL').all() as { z: Uint8Array }[]).map((r) => new TextDecoder().decode(inflateRaw(r.z)));
   } finally {
@@ -1489,7 +1489,7 @@ function localTexts(home: string): string[] {
 
 // What the local index holds, as a build's end must leave it: its rows, and each thread's row.
 function indexState(home: string): string {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     const rows = db.prepare('SELECT count(*) AS n FROM rows').get() as { n: number };
     const threads = db.prepare('SELECT id, n, seq, offset, cuts, size, mtime, ino, redo, again, cov, sent FROM threads ORDER BY id').all();
@@ -1501,7 +1501,7 @@ function indexState(home: string): string {
 
 // A change to a thread's row, made from outside (what a slice of ordinary work would leave).
 function poke(home: string, sql: string, ...args: (string | number)[]): void {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'));
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { timeout: 10_000 });
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.prepare(sql).run(...args);
@@ -3370,7 +3370,7 @@ test("an index from stage 1 (no `vm` kept): its own text, uploaded from it, isn'
   index.catchUp(B);
   index.close();
   // As stage 1 left it: no `vm`, nothing of the upload's.
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   db.exec('ALTER TABLE rows DROP COLUMN vm; DROP TABLE kept; DROP TABLE vals;');
   for (const c of ['settled', 'redo', 'moved_in', 'sent', 'cov', 'again']) db.exec(`ALTER TABLE threads DROP COLUMN ${c}`);
   db.exec("DELETE FROM meta WHERE key IN ('gen', 'salt')");
@@ -3682,7 +3682,7 @@ test("stage 1 pieces redacted by a pattern: a thread with no move-in note isn't 
   index.catchUp(B);
   assert.ok(index.range(A, 1, 1, 1000).events[0]!.text.includes('[REDACTED]'), 'a pattern redaction');
   index.close();
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   db.exec('ALTER TABLE rows DROP COLUMN vm');
   db.close();
   // No values known when it first went up: `cov` 0.
@@ -5235,7 +5235,7 @@ const cutA = (c: Awaited<ReturnType<typeof twoUploaded>>) => c.recs.set(A, { ...
 
 // A's row in the local index: the cuts it was last read with.
 function rowCuts(home: string, id: string): string {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return (db.prepare('SELECT cuts FROM threads WHERE id = ?').get(id) as { cuts: string | null } | undefined)?.cuts ?? '[]';
   } finally {
@@ -5509,7 +5509,7 @@ const unopenable = { skip: (process.platform === 'win32' && 'file modes are POSI
 
 // A thread's row: how much of its file it has read.
 function rowSize(home: string, id: string): number | undefined {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return (db.prepare('SELECT size FROM threads WHERE id = ?').get(id) as { size: number } | undefined)?.size;
   } finally {
@@ -5811,7 +5811,7 @@ test('a failed thread whose cut came while it was held is tried again as soon as
 test("a read failure's words: SQLite's own name for what went wrong, and paths taken out whole, spaces and all", () => {
   const home = tmpDir();
   const file = path.join(home, 'x.db');
-  const one = new DatabaseSync(file);
+  const one = new DatabaseSync(file, { timeout: 10_000 });
   const two = new DatabaseSync(file, { timeout: 0 });
   const caught = (f: () => unknown) => {
     try {
@@ -6797,7 +6797,7 @@ test('S1c: a failure part way through adding the spans columns adds neither; the
   } finally {
     DatabaseSync.prototype.exec = exec;
   }
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   try {
     const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name);
     assert.ok(!cols('rows').includes('spans') && !cols('threads').includes('spn'), 'neither column');
@@ -6823,7 +6823,7 @@ ArchiveIndex.prototype.spansNext = function (...a) {
 `;
 const asksOf = (c: { marks: string }) => Number(fs.existsSync(path.join(c.marks, 'asks')) ? fs.readFileSync(path.join(c.marks, 'asks'), 'utf8') : 0);
 const owedIn = (home: string, id: string) => {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return (db.prepare('SELECT spn < max(sent, 0) AS owed FROM threads WHERE id = ?').get(id) as { owed: number }).owed;
   } finally {
@@ -7052,7 +7052,7 @@ test("S1c: the query worker's word on a row whose spans can't be read reaches th
 });
 
 const indexRow = (home: string, id: string) => {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return db.prepare('SELECT cov, spn, sent FROM threads WHERE id = ?').get(id) as { cov: number; spn: number; sent: number } | undefined;
   } finally {
@@ -7278,7 +7278,7 @@ for (const how of ['thread numbers near their end', 'a table dropped and not the
     assert.throws(() => new ArchiveIndex({ dbFile, threadsDir, scrub: (t) => t, readOnly: true }), /not built yet/);
     // Nor with a rebuild marked under a format it takes (an older runner's index, about to be built again).
     {
-      const d = new DatabaseSync(dbFile);
+      const d = new DatabaseSync(dbFile, { timeout: 10_000 });
       const was = (d.prepare("SELECT value FROM meta WHERE key = 'format'").get() as { value: string }).value;
       d.prepare("UPDATE meta SET value = ? WHERE key = 'format'").run(`4/${SCRUB_RULES_VERSION}`);
       assert.throws(() => new ArchiveIndex({ dbFile, threadsDir, scrub: (t) => t, readOnly: true }), /not built yet/);
@@ -7326,7 +7326,7 @@ test('S1b: the worker lets go of what a rebuild kept for a thread its first list
   index.catchUp(B);
   index.db.prepare("UPDATE meta SET value = 'old' WHERE key = 'format'").run();
   index.close();
-  const db = () => new DatabaseSync(dbFile, { readOnly: true });
+  const db = () => new DatabaseSync(dbFile, { readOnly: true, timeout: 10_000 });
   const keptIds = () => {
     const d = db();
     try {
@@ -7997,7 +7997,7 @@ function readDb<T>(home: string, f: (db: DatabaseSync) => T): T | undefined {
   } finally {
     fs.closeSync(fd);
   }
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 10_000 });
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     return f(db);
@@ -8169,7 +8169,7 @@ test("S1b: a rebuild's format is one no runner takes, so an older one builds afr
   // marks, which it leaves; the carry had even got to its end.
   for (const dir of ['archive-search', 'threads']) fs.rmSync(path.join(home, dir), { recursive: true });
   olderIndex(home, 40, false);
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   // It built its own (its format its own), the marks left.
   db.exec("UPDATE meta SET value = '4/2' WHERE key = 'format'; INSERT INTO meta(key, value) VALUES ('rebuild', '4/2'), ('carryAt', 'done')");
   db.close();
@@ -8275,7 +8275,7 @@ for (const what of ['a rebuild carries its old rows', 'private threads are taken
     assert.equal(await w.close(600_000), 0, 'left by itself');
     assert.deepEqual(w.logs, [], 'no thread of its own at fault');
     assert.equal(answered, what.startsWith('a thread'), 'never told it was done');
-    const db = new DatabaseSync(dbFile, { readOnly: true });
+    const db = new DatabaseSync(dbFile, { readOnly: true, timeout: 10_000 });
     const count = (from: string) => (db.prepare(`SELECT count(*) AS c FROM ${from}`).get() as { c: number }).c;
     if (what.startsWith('a rebuild')) {
       const kept = count('kept_text');
@@ -8844,7 +8844,7 @@ test("S1b: values that come while a rebuild is still carrying aren't noted till 
 });
 
 const dseqOf = (home: string) => {
-  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(home, 'archive-search', 'index.db'), { readOnly: true, timeout: 10_000 });
   try {
     return Number((db.prepare("SELECT value FROM meta WHERE key = 'dseq'").get() as { value: string }).value);
   } finally {
@@ -8909,7 +8909,7 @@ test("S4b: a build whose nums call fails builds nothing and touches nothing: its
 const COMMAND = "sed -n '1,20p' notes.txt";
 // The index as one from before it: which threads are to go again not known.
 function unlist(dbFile: string): void {
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   db.exec("PRAGMA busy_timeout = 5000; DELETE FROM meta WHERE key = 'named'; DELETE FROM named");
   db.close();
 }
@@ -9094,7 +9094,7 @@ test("a listed thread made private, deleted, moved away, live, refused or part r
   assert.equal(drops(be).length, 3);
   assert.equal(be.stored.get(live)!.throughSeq, 6, 'back in the same look');
   // Private: off the list for good. One back later still is on it.
-  const db = new DatabaseSync(dbFile, { readOnly: true });
+  const db = new DatabaseSync(dbFile, { readOnly: true, timeout: 10_000 });
   assert.equal((db.prepare('SELECT count(*) AS n FROM named WHERE id = ?').get(secret) as { n: number }).n, 0);
   db.close();
   index.catchUp(deleted);
@@ -9145,7 +9145,7 @@ test("what's to go again from sooner for another reason stays so; the list is an
   }
   assert.equal(want.length, 15);
   assert.equal(index.findNamed(-1, 60_000), undefined);
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   db.prepare('UPDATE threads SET redo = 1 WHERE id = ?').run(want[0]!);
   db.close();
   const taken = index.takeNamed(100, new Set());
@@ -9194,7 +9194,7 @@ test("the runner sends such threads again by itself, once all are read in, and s
   } finally {
     await s.close();
   }
-  const db = new DatabaseSync(dbFile, { readOnly: true });
+  const db = new DatabaseSync(dbFile, { readOnly: true, timeout: 10_000 });
   assert.deepEqual(db.prepare("SELECT (SELECT value FROM meta WHERE key = 'named') AS v, (SELECT count(*) FROM named) AS n").get(), Object.assign(Object.create(null), { v: 'listed', n: 0 }));
   db.close();
 });
@@ -9217,7 +9217,7 @@ test("a thread not read in when they're listed (held, or its read failed) is loo
   fs.writeFileSync(threads[1]!.file, events.slice(0, 2).join('\n') + '\n');
   made.catchUp(part);
   fs.writeFileSync(threads[1]!.file, events.join('\n'));
-  const db = new DatabaseSync(dbFile);
+  const db = new DatabaseSync(dbFile, { timeout: 10_000 });
   db.exec("PRAGMA busy_timeout = 5000; UPDATE threads SET size = -1");
   db.close();
   await u.run();
@@ -9234,7 +9234,7 @@ test("a thread not read in when they're listed (held, or its read failed) is loo
   made.catchUp(away);
   assert.equal(made.namedLeft(), 0);
   made.close();
-  const old = new DatabaseSync(dbFile);
+  const old = new DatabaseSync(dbFile, { timeout: 10_000 });
   old.exec("UPDATE meta SET value = '0' WHERE key = 'format'");
   old.close();
   made = openIndex(dbFile, threadsDir, known);

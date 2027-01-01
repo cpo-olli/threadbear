@@ -21,6 +21,7 @@
 import crypto from 'node:crypto';
 import type { Runner, ThreadState } from '../runner.ts';
 import { fromMike, isAutomaticInput } from './messages.ts';
+import { heldWhatever } from './outside.ts';
 import type { RunnerPart } from './part.ts';
 import { nowKept } from './pools.ts';
 import type { QueuedSend } from '../store.ts';
@@ -145,6 +146,10 @@ export const coldCompactPart = {
     if (rec.provider !== 'claude') return false;
     const cold = coldWake(rec, msg, () => this.lastModelMs(st), this.clock.now());
     if (!cold) return false;
+    // An agent over MCP's words going along with it are written into it
+    // already, and couldn't be left out if they may not go once it has
+    // compacted (agentShut, runner/outside.ts).
+    if (rec.heldMail?.some((m) => heldWhatever(m.source)) || rec.unheard?.some((u) => heldWhatever(u.outside))) return false;
     // A real uuid: the SDK drops one that isn't, and with it the frames
     // that say which result is the compaction's (Grok's review).
     const id = crypto.randomUUID();
@@ -219,6 +224,8 @@ export const coldCompactPart = {
     }
     // Raised above its ceiling while it compacted (runner/ceiling.ts).
     if (this.heldAtDispatch(st, pre.msg)) return;
+    // An agent over MCP's, which may not go any more (runner/outside.ts).
+    if (this.agentShut(st, pre.msg) && this.outsideAtDispatch(st, pre.msg)) return;
     // Login removed while /compact ran (Login pools F4): drop the session
     // instead of dispatching the held prompt on a revoked token.
     if (this.accountRemoved(rec.accountId)) {

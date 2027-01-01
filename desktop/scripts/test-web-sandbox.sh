@@ -9,7 +9,10 @@
 #
 #   desktop/scripts/remote.sh tinker-desk --desk -- bash desktop/scripts/test-web-sandbox.sh
 #
-# Exits 0 only if both halves came out as they should.
+# It also runs the app signed as the public Mac download is (docs/mac-release-signing.md),
+# so run it after changing its entitlements too.
+#
+# Exits 0 only if every part came out as it should.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ./scripts/pinned-cargo.sh build -p threadbear-gpui --features automation 2>&1 | tail -1
@@ -80,5 +83,15 @@ THREADBEAR_BUILT_ON=test ./scripts/make-bundle.sh "$bins" "$bundle" | tail -2
 codesign --verify --deep --strict "$bundle" || fail "the bundle's signature doesn't hold"
 run sandbox-on "$bundle/Contents/MacOS/threadbear-gpui" "$bundle/Contents/MacOS/threadbear-gpui" sandboxed
 rm -rf "$bundle"
-[ "$failed" = 0 ] && echo "OK: helpers sandboxed only with the runtime in the bundle, pages sealed both ways"
+# A bundle as the public Mac download is: no runtime inside, and Apple's
+# hardened runtime with only the exceptions sign-mac-release.sh gives it. Signed
+# ad hoc, as this needs no certificate to show whether Chromium still loads.
+THREADBEAR_PUBLIC_RELEASE=1 THREADBEAR_BUILT_ON=test ./scripts/make-bundle.sh "$bins" "$bundle" | tail -2
+harden() { codesign --force --options runtime --timestamp=none --sign - --entitlements "scripts/$1" "$2"; }
+harden mac-release-helper.entitlements "$bundle/Contents/MacOS/threadbear-web-helper"
+harden mac-release.entitlements "$bundle"
+[[ "$(codesign -dv "$bundle" 2>&1)" == *runtime* ]] || fail "the bundle hasn't got the hardened runtime"
+run hardened "$bundle/Contents/MacOS/threadbear-gpui" "$bundle/Contents/MacOS/threadbear-gpui" unsandboxed
+rm -rf "$bundle"
+[ "$failed" = 0 ] && echo "OK: helpers sandboxed only with the runtime in the bundle, pages sealed every way, and the public download's signing lets Chromium run"
 exit "$failed"

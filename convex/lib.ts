@@ -2,7 +2,7 @@
 import { ConvexError, v } from 'convex/values';
 import { internalQuery, type ActionCtx, type QueryCtx, type MutationCtx } from './_generated/server';
 import { internal } from './_generated/api';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { callerFrom, FORBIDDEN, forbiddenMessage, isOwnerKey, mayCall, validRunnerId, type Caller } from './runnerAccess';
 import { findTaskViewsProblem, type TaskViewPref } from '../runner/src/task-view-limits';
 
@@ -93,6 +93,24 @@ export async function actAs(ctx: QueryCtx | MutationCtx, c: Caller, runnerId: st
 export async function hasLiveKey(ctx: QueryCtx | MutationCtx, runnerId: string): Promise<boolean> {
   for await (const row of ctx.db.query('runnerKeys').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId))) if (!row.revokedAt) return true;
   return false;
+}
+
+// A runner not heard from for this long is offline, and a command with no
+// runnerId goes to the main one still online (phone.ts mainRunner).
+export const ONLINE_MS = 3 * 60_000;
+
+// The main Mac among these runners: heartbeating with the owner key, with
+// no live key of its own (lib.ts hasLiveKey: whatever its last heartbeat
+// said, a runner with a key isn't the main Mac), the most threads first.
+// Only online ones when `onlineOnly`, as a new thread needs; the phone's
+// list (orderedRunners) puts it first asleep too.
+export async function mainOwnerRunner(ctx: QueryCtx | MutationCtx, runners: Doc<'runners'>[], onlineOnly: boolean): Promise<string | undefined> {
+  let best: Doc<'runners'> | undefined;
+  for (const r of runners) {
+    if (!r.byOwner || (onlineOnly && (r.draining || Date.now() - r.lastSeenAt > ONLINE_MS)) || (await hasLiveKey(ctx, r.runnerId))) continue;
+    if (!best || r.threadCount > best.threadCount || (r.threadCount === best.threadCount && r.lastSeenAt > best.lastSeenAt)) best = r;
+  }
+  return best?.runnerId;
 }
 
 // actAs's fence for a row rather than a runner the caller names: the owner

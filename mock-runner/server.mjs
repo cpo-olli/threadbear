@@ -2655,6 +2655,13 @@ async function dispatch(client, method, p) {
           }
         }
       }
+      // As the runner: a model only another of the pool's logins lists moves it there.
+      if (s.poolId && p.model && p.accountId === undefined) {
+        const listing = (key) => (poolOf(s.poolId)?.accountIds ?? []).filter((id) => providerOf(id) === s.provider
+          && accounts.find((a) => a.id === id)?.models?.some((m) => m[key] === p.model));
+        const on = listing('id').length ? listing('id') : listing('model');
+        if (on.length && !on.includes(s.accountId)) s.accountId = on[0];
+      }
       if (s.poolId) delete s.waitingForRoom;
       // Nested threads: out from under its starter in the sidebar, or back.
       if (p.detached === true) s.detached = true;
@@ -4416,6 +4423,9 @@ async function dispatch(client, method, p) {
       if (!oldRunner) broadcast('pools.updated', { pools });
       return { accounts: publicAccounts(), pools, old: oldRunner };
     }
+    // The login a thread is on, which the app shows only in its tooltips.
+    case 'mock.login':
+      return { accountId: need(p.threadId).summary.accountId };
     case 'mock.summaryList':
       summaryListOverride = p.value;
       return { ok: true };

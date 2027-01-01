@@ -234,6 +234,18 @@ test('the reply that woke a thread reaches another Mac, the phones and the websi
   }
 });
 
+// Which connected agent sent a message is its first line (API 203), which
+// every app draws as an agent's and never as the user's own.
+test('a message from an agent outside Threadbear says which one, and that it holds the thread, on every route', async () => {
+  const { views, refused } = await threeWays(SCENARIOS.find((s) => s.name === 'an agent outside Threadbear writes in a thread')!.play);
+  assert.deepEqual(refused, []);
+  for (const [route, v] of Object.entries(views)) {
+    const said = v.messages.find((m) => m.text.includes('Is the release out?'));
+    assert.deepEqual([said?.text, said?.origin], ['[Sent by the connected agent "Claude"]\n\nIs the release out? Alex asked me to check.', undefined], route);
+    assert.ok(v.notes.some((n) => n.startsWith('An agent outside Threadbear started this, so until you next write here')), route);
+  }
+});
+
 test('each known difference is still a difference, and says why', async () => {
   const all = await Promise.all(SCENARIOS.map((s) => threeWays(s.play)));
   for (const k of KNOWN) {

@@ -1724,6 +1724,7 @@ struct AgentMessageCard: View {
         if let folder = header.movedTo {
             return "Left by this thread's agent when it moved to \((folder as NSString).abbreviatingWithTildeInPath)"
         }
+        if let name = header.connected { return "From \(name), an agent outside Threadbear" }
         return "From the agent in \(header.title.isEmpty ? header.threadId : header.title)"
     }
 }
@@ -1791,6 +1792,7 @@ struct FoldedMessageLine: View {
 
     private var senderName: String {
         guard let header = message.agentHeader else { return "" }
+        if let name = header.connected { return "\(name), outside Threadbear" }
         return header.title.isEmpty ? header.threadId : header.title
     }
 }

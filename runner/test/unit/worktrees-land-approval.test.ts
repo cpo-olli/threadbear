@@ -911,7 +911,13 @@ test('a look that is stopped, or takes too long, ends with none of its git runni
   const pids = path.join(x.root, 'pids');
   // A git that hangs in something it started, as a fetch's upload-pack would.
   const hang = `sleep 300 & echo $$ $! > '${pids}'; wait`;
-  const running = () => fs.readFileSync(pids, 'utf8').trim().split(' ').filter((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
+  // Not one that's dead and waiting to be reaped, which still takes a signal:
+  // what git started is init's to reap once git has gone, and on a busy host
+  // that was later than the answer.
+  const running = () => fs.readFileSync(pids, 'utf8').trim().split(' ').filter((p) => {
+    const state = spawnSync('ps', ['-p', p, '-o', 'stat='], { encoding: 'utf8' }).stdout.trim();
+    return state !== '' && !state.startsWith('Z');
+  });
   const wasLimit = lookLimit.ms;
   t.after(() => { lookLimit.ms = wasLimit; for (const p of fs.existsSync(pids) ? running() : []) process.kill(Number(p), 'SIGKILL'); });
 

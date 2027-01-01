@@ -528,6 +528,137 @@ multi-select question's choices go in one string, comma-joined, which is
 what the Mac app sends); `view` and `lastActivityMs` are on every row; a
 `title` change was added to `update`.
 
+## The MCP server
+
+An agent outside Threadbear, such as claude.ai or Claude Code in a
+terminal, reaches threads through `https://<deployment>.convex.site/mcp`.
+Seth Raphael built it (PR 175) with the `@convex-dev/mcp` component,
+which speaks the MCP protocol over HTTP and is its own OAuth 2.1 server.
+`convex/mcp.ts` defines the server and `convex/http.ts` registers its
+routes: `/mcp`, `/mcp/oauth/*` and the `/.well-known/` documents a client
+reads to find them. The guide's "Claude and other agents outside
+Threadbear" is the user's side, and what a thread makes of these messages
+is docs/protocol/outside.md, "Agents connected over MCP".
+
+It's an experiment, `outsideAgents`, off until it's switched on at the main
+Mac, whose heartbeat says so (`runners.outsideAgents`, API 203).
+`convex/outsideAgents.ts` is asked everywhere. While it's off, or that
+runner is from before, the routes answer 403 to everything but a
+preflight, `mcp:authorize` and `mcp:createApiKey` refuse, no tool runs, and
+no command it left waiting is handed out. The website's pages say it's off.
+
+Connecting has to start from the website's Connected agents page. Connect an
+agent there calls `mcp:openConnecting`, which puts one row in
+`connectWindows`: good for ten minutes, while the browser that opened it stays
+signed in. `/mcp/oauth/authorize`, where an agent sends the browser, only
+makes a request while there is one, and `http.ts` then adds the request's id
+to that same row (not to one opened while the request was being made). Outside
+that it sends the browser to `/connect?request=closed`. `mcp:authorize` allows
+only a request on the row, and deletes the row as it does, in one mutation
+(`useConnecting`). A heartbeat that says off deletes it too. So a link
+somebody sent has nothing to allow, even if its page makes the owner go and
+open connecting, as that request came first.
+
+The tools call internal functions in `convex/mcpThreads.ts`. Every call
+starts at `mcpThreads:admit`, which checks the switch, the sign-in, that the
+connection is still there and its scope, and counts the call. Each function
+checks all of that again but the count.
+
+- `list_threads({ list?, query?, limit? })`: `inbox` (the default) or
+  `hibernating`, newest first, at most 50, reading at most 600 rows of the
+  list. `query` matches a thread's title, preview, last request, folder and
+  projects.
+- `read_thread({ thread_id, limit?, before_seq? })`: the thread, the open
+  asks on its card as `questions`, and its newest user and assistant messages
+  through `messagePage` in `phone.ts`, so never tool rows. At most 50 messages
+  and about 60,000 characters.
+- `list_places()`: the folders and projects of the threads on offer, each by a
+  hashed id. The whole path only when a thread's row shows it.
+- `send_message({ thread_id, text, wait_seconds? })`: queues an `outside`
+  command, then looks at `mcpThreads:sent` every 1.5 seconds, for 20 seconds
+  unless told otherwise and never more than 45, until the thread has replied
+  and its turn is over. It gives what was said in the turn the message started,
+  and nothing from a later one. `delivery` is `pending` until the runner takes it, then
+  `delivered`, `kept` (not on Claude, so nothing acted on it) or `failed`, with
+  a `note` in words.
+- `start_thread({ text, title?, place_id? })`: queues the same kind of command
+  with no thread, and gives the new thread's id once it has started.
+
+A thread is there for these tools only while its row has `offered` (the
+runner's say, outside.md) and its runner has the experiment on. What they
+return is what a phone is sent (`stripThread`). Results are in snake_case and
+each tool has a `returns` validator, which the component publishes as the
+tool's output schema and enforces.
+
+Limits (`AGENT_LIMITS` in `mcpThreads.ts`): a connection gets 60 calls a minute
+and 1,000 an hour, 20 messages in ten minutes and 100 a day, and 10 new threads
+an hour and 30 a day; all of them together 300 calls a minute, 60 messages in
+ten minutes and 300 a day, and 60 new threads a day. At most 20 of their
+commands wait for one runner. A message is at most 20,000 characters, a title
+100, and a request's body 256 KB. One sign-in can have 50 connections.
+
+There are two scopes. `threads:read` covers listing and reading,
+`threads:write` sending and starting. A connection with only the second is
+told where its message got to and not what the thread said. A call outside a
+connection's scopes gets HTTP 403.
+
+This deployment has one owner and no user accounts. The owner is whoever
+holds a good phone or browser token, as for the phone's API. A connection
+acts for the browser token that allowed it: its user id in the component
+is that token's row id in `tokens`, and its commands are queued as issued by
+that token. Revoking the browser in Settings stops its connections, and
+`outsideAgents:dropConnections` then takes them out of the component, so they
+can't refresh or list the tools either (hourly for a sign-in that ran out). The
+component's own consent functions look for a signed-in user in `ctx.auth`,
+which nothing here sets, so `mcp.ts` doesn't export them. It exports six
+functions that each take `token` and check it first:
+
+- `mcp:authRequest({ token, requestId })`: the client's name (its own claim,
+  so made safe as `agentName` does and shown as one), the host or app it will
+  be sent back to, and the scopes asked for, for the website's
+  `/connect?request=<id>` page, with `until`, when the window closes. Null once
+  the request is ten minutes old, `{ off }` while the experiment is off, and
+  `{ closed: true }` for one that isn't the open window's.
+- `mcp:openConnecting({ token })`: opens the window, or leaves an open one as it
+  is. Returns the server's `url` and `until`.
+- `mcp:authorize({ token, requestId, approve })`: Allow or Deny. Returns
+  the address that takes the browser back to the agent.
+- `mcp:connections({ token })`: `connecting` (the server's address and `until`)
+  while the window is open, and each connection and API key with its scopes and
+  when it was last used, for every token that is neither revoked nor expired. `off` while the experiment is off.
+- `mcp:revokeConnection({ token, id })`, which also fails whatever that
+  connection left waiting. What a runner has already taken stays with it.
+- `mcp:createApiKey({ token, name, readOnly? })`: a key for
+  `Authorization: Bearer`, returned once. `npx convex run
+  mcp:createApiKeyForUser '{"userId":"<a tokens row id>"}'` makes one from
+  a terminal.
+
+What the component does itself, read in 0.1.0: a client registers its own
+redirect addresses (https, http on this computer, or an app's own scheme;
+never `javascript:` and the like), and a request must name one of them
+exactly. PKCE with S256 is required. A code works once and lasts a minute.
+Codes, tokens and keys are stored as hashes. A token is good only for this
+server's address. A request from a web page (an `Origin` header) is refused.
+Any app can register any name and any https address, so the window and the Allow
+page are the guard: it says where the connection goes and that nobody checked the name. It
+can't be framed (`frame-ancestors`), and Allow is a call with the browser's
+token in it, not a cookie, so another site can't press it.
+
+The device flow (an agent that can only make HTTP requests showing a code)
+is off: `deviceFlow: false`. An app that opens the Allow page in its own
+built-in browser has to be signed in there. The PR let a signed-in browser
+approve for another one. That's left out, as somebody could send the owner such
+a link and collect the connection their Allow made.
+
+The risk to know about is a connected agent being talked into sending, or
+asking. `read_thread` returns text a thread's agent wrote, which can quote a
+web page, and a thread it writes to reads files and tells it what they say. The
+hold, the scopes and the `destructiveHint` on the sending tools reduce that
+risk. None of them removes it.
+
+Tests: `runner/test/unit/mcp-threads-backend.test.ts` against the in-memory
+database, and `outside-agents.test.ts` for the runner's side.
+
 ## Secret scrubbing (API 47, 5 Nov 2026)
 
 Threadbear had none until now. Today's mirror was nearly clean only because it

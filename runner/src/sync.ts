@@ -22,6 +22,7 @@ import { START_CARD } from './cross-runner.ts';
 import { asPushFailing, pushFailingText, type PushFailing } from './push-failing.ts';
 import { asOthersFull, asStorageFull, otherFullText, storageFullText, type OtherStorageFull, type StorageFull } from './storage-full.ts';
 import { inWords } from './in-words.ts';
+import { OUTSIDE_COMMAND } from './connected-agent.ts';
 import { wakeNote } from './wake-note.ts';
 import type { PoolBackend } from './shared-pools.ts';
 import type { DoneTasks } from './project-tasks-store.ts';
@@ -56,6 +57,7 @@ import type { Account, ArchiveVerdict, UnarchiveVerdict, ApprovalDecision, Appro
 import { REMOTE_ALLOW_REFUSED, remoteAllowRefused, remoteCardShowsAll, summaryField } from './tools.ts';
 import type { Notification } from './runner.ts';
 import type { FromMac } from './runner/new-threads.ts';
+import { heldWhatever } from './runner/outside.ts';
 import type { ScheduleBackend, StoredSchedule } from './schedules.ts';
 import { followSchedules } from './schedule-follow.ts';
 import { ThreadIndex, type RemoteThreads } from './thread-index.ts';
@@ -311,7 +313,7 @@ const SPEND_LIMIT_API_VERSION = 139;
 // API 200: the owner's cloud runner can use Sprites, and moves
 // (CLOUD_SPRITES_API_VERSION).
 // API 201: a runner key's storage being full, said (storage-full.ts).
-export const BACKEND_API_VERSION = 202;
+export const BACKEND_API_VERSION = 203;
 // sync:finishCommand takes `rowsSent`, and a thread's row `newsAt` (convex/cloudTidy.ts).
 export const TIDY_API_VERSION = 199;
 const ARCHIVE_MARKS_SINCE_API_VERSION = 192;
@@ -655,6 +657,10 @@ const PR_STATES_LINE = ':prStates';
 // The heartbeat's `askTask`: this runner answers a task's Ask librarian box on
 // the phones and the website (an `askTask` command, task-ask.ts).
 export const ASK_TASK_API_VERSION = 177;
+// The first with agents outside Threadbear, over MCP (convex/mcp.ts,
+// outside-agents.ts): `outside` commands, and outside content marked `mcp`
+// passed on only to a runner that keeps it held.
+export const OUTSIDE_AGENTS_API_VERSION = 203;
 // The heartbeat's `threadSearch`: whether thread search is on here, and
 // whether this computer's threads are sent for it too (archive-share.ts), so
 // the main Mac can say why one sends nothing (archive:listRunnerArchives).
@@ -1027,6 +1033,9 @@ export type ThreadDoc = {
   waitState?: string;
   turnStartedAt?: string;
   links?: { title: string; url: string; icon?: string }[];
+  // Agents outside Threadbear may see it (API 203, outside-agents.ts): the
+  // folder a new thread beside it starts in.
+  offered?: { folder: string };
   view: 'inbox' | 'hibernating' | 'den';
 };
 
@@ -1248,6 +1257,9 @@ export type CommandHost = {
     thread(id: string, refuse: boolean): Promise<{ had: boolean; refused?: true }>;
     send(threadId: string, text: string, images: ImageRef[], m: FromMac): void;
   };
+  // A message or a new thread from an agent outside Threadbear (API 203),
+  // checked and held back there (outside-agents.ts).
+  outsideAgent?: (threadId: string | undefined, args: Record<string, unknown>) => Promise<{ threadId: string; result: unknown }>;
   // The phone's Reviews sheet (API 86).
   listReviews?: (threadId: string) => unknown;
   getReview?: (threadId: string, reviewId: string) => unknown;
@@ -1304,6 +1316,10 @@ export type SyncDeps = {
   taskWorkspace?: () => boolean;
   // How far thread search is on here (threadSearch on the heartbeat).
   threadSearch?: { here: () => ThreadSearchHere; byUser: () => boolean };
+  // Agents outside Threadbear (outside-agents.ts): whether they're let in,
+  // the folder a thread is offered to them with, and what moves when any
+  // thread's offer may have ('off' while they aren't let in).
+  outsideAgents?: { on(): boolean; offered(threadId: string): { folder: string } | undefined; key(): string };
   // The Tasks badge's count and tone, or nothing pressing (task-badge.ts).
   taskBadge?: () => { count: number; tone: 'amber' | 'red' } | undefined;
   // Each badge colour's pill from the synced saved views (task-badge.ts
@@ -1870,6 +1886,7 @@ export const THREAD_DOC_SHAPE = {
   waitState: 1,
   turnStartedAt: 1,
   links: [{ title: 1, url: 1, icon: 1 }],
+  offered: { folder: 1 },
   view: 1,
 } as const satisfies DeepShape<ThreadDoc>;
 
@@ -1887,7 +1904,9 @@ function threadSchemaFor(v: number, archived: boolean): { sid: string; shape: Fi
     delete out.earliestSeq;
     delete out.links;
     delete out.doneTasks;
+    delete out.offered;
   }
+  if (v < OUTSIDE_AGENTS_API_VERSION) delete out.offered;
   if (v < DONE_TASKS_API_VERSION) delete out.doneTasks;
   if (v < MOBILE_PICKER_API_VERSION) {
     delete out.poolId;
@@ -2057,7 +2076,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
   const asks = d.asks !== undefined || d.asksSeq !== undefined || d.next !== undefined;
   const sections = d.needs !== undefined || d.pendingReviews !== undefined || d.waitingForRoom !== undefined;
   const mobilePicker = d.poolId !== undefined || d.modelInUse !== undefined || d.effort !== undefined || d.effortInUse !== undefined;
-  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= SHARE_PICTURES_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= ASK_RULE_API_VERSION || !d.asks?.some((a) => a.rule)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= DONE_TASKS_API_VERSION || !d.doneTasks) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= TIDY_API_VERSION || !d.newsAt) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= COUNCIL_POSE_API_VERSION || !d.council) && (v >= KEEP_WAITING_API_VERSION || (!d.keepWaiting && !d.wakeWhen)) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= TURN_START_API_VERSION || !d.turnStartedAt) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
+  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= SHARE_PICTURES_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= ASK_RULE_API_VERSION || !d.asks?.some((a) => a.rule)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= DONE_TASKS_API_VERSION || !d.doneTasks) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= TIDY_API_VERSION || !d.newsAt) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= COUNCIL_POSE_API_VERSION || !d.council) && (v >= KEEP_WAITING_API_VERSION || (!d.keepWaiting && !d.wakeWhen)) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= TURN_START_API_VERSION || !d.turnStartedAt) && (v >= OUTSIDE_AGENTS_API_VERSION || !d.offered) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
   const out = { ...d };
   if (v < MOBILE_PICKER_API_VERSION) {
     delete out.poolId;
@@ -2114,6 +2133,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
     out.view = threadView(out, now);
   }
   if (v < DONE_TASKS_API_VERSION) delete out.doneTasks;
+  if (v < OUTSIDE_AGENTS_API_VERSION) delete out.offered;
   if (v < LOOSE_ENDS_API_VERSION) delete out.looseEnds;
   if (v < RELAY_CARDS_API_VERSION) {
     delete out.review;
@@ -2145,13 +2165,17 @@ function scrubbedReply(r: MailReply, scrub: (text: string) => string): MailReply
   return { ...r, from: scrub(r.from), ...(r.subject ? { subject: scrub(r.subject) } : {}), ...(r.text ? { text: scrub(r.text) } : {}), ...(r.url ? { url: scrub(r.url) } : {}) };
 }
 
+// The start of a turn's id, which tells a thread's turns apart, in a row sent
+// for every message.
+export function turnRef(turnId: string): string {
+  return turnId.slice(0, 8);
+}
+
 // Only events meant for the other apps become message rows.
 // Scrubbed before it's cut, the one place a value could be split in two and
 // each half missed; everything is scrubbed again on the way up (this.post).
 export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: string) => string = (t) => t): MessageDoc | undefined {
-  // The start of the id tells a thread's turns apart, in a row sent for every
-  // message.
-  const turn = e.turnId ? { turn: e.turnId.slice(0, 8) } : {};
+  const turn = e.turnId ? { turn: turnRef(e.turnId) } : {};
   if (e.type === 'tool.call') return { threadId, seq: e.seq, role: 'tool', text: toolLine(e, scrub), toolKind: e.kind, ...turn, at: e.ts };
   // A missing login is safe to explain on the phone. Never mirror a raw CLI
   // error, even if the provider uses the same words.
@@ -2481,7 +2505,13 @@ export class ConvexSync {
   // clear them all, a share link writeRowNow had on its way among them, and
   // Stop sharing straight after looked like nothing new, so the link stayed
   // public (Daybreak, 6 Nov).
-  private writing = new Map<string, { digest: string; by: symbol }>();
+  private writing = new Map<string, { digest: string; steady: string; by: symbol }>();
+  // The rows a flush has taken that are still behind its earlier batches: a
+  // change meanwhile is weighed against these too (mark). Against what the
+  // mirror has, one back to that was dropped as nothing new, and the row then
+  // went up with what it had changed from: a thread made private while it
+  // waited stayed on offer to agents outside (Codex's review, 31 Dec 2026).
+  private batched = new Map<string, ThreadDoc>();
   private seeded = false;
   // The mirror's shared rows are checked against this runner's threads
   // (reconcileShares) on every start, cached or not, and every
@@ -4020,7 +4050,7 @@ export class ConvexSync {
   async fileRequest(p: { requestId: string; threadId: string; target: string; request: RunnerRequestInput }): Promise<void> {
     this.mustBeOn();
     // A backend from before would refuse the field anyway; this says why.
-    if (p.request.outside && (this.relaySource()?.apiVersion ?? 0) < HELD_CREATE_API_VERSION) throw new Error('Asking for a thread on another runner from a thread outside content holds back works once your Convex backend is updated, which happens with the next runner update.');
+    if (p.request.outside && (this.relaySource()?.apiVersion ?? 0) < (heldWhatever(p.request.outside) ? OUTSIDE_AGENTS_API_VERSION : HELD_CREATE_API_VERSION)) throw new Error('Asking for a thread on another runner from a thread outside content holds back works once your Convex backend is updated, which happens with the next runner update.');
     await this.backend('mutation', 'relay:fileRequest', { key: this.deps.key, ...p });
   }
 
@@ -4468,8 +4498,11 @@ export class ConvexSync {
         this.threadLiveMoved(n.params.thread.id, n.params.thread.waitState);
         break;
       case 'settings.updated': {
-        // Convex takes this computer's threads only once told of Thread search: soon, not at the next minute.
-        if (!isDeepStrictEqual(this.searchNow(), this.sentSearch)) this.newsSoon();
+        // Convex takes this computer's threads only once told of Thread search,
+        // and answers an agent outside Threadbear until told it's off: soon,
+        // not at the next minute.
+        if (!isDeepStrictEqual(this.switchesNow(), this.sentSwitches)) this.newsSoon();
+        this.markOffered();
         // Tasks switched on or off: every open done card gains or loses its strip.
         const on = this.deps.doneTasks?.on?.();
         if (on === this.doneTasksOn) break;
@@ -4525,6 +4558,7 @@ export class ConvexSync {
         this.lists.projects = n.params.projects;
         this.dirtyLists.add('projects');
         this.picturesDue = true;
+        this.markOffered();
         this.scheduleFlush();
         break;
       case 'schedules.updated':
@@ -4772,6 +4806,8 @@ export class ConvexSync {
     this.imagesDue.delete(threadId);
     this.imagesDrop.delete(threadId);
     this.pendingImages = this.pendingImages.filter((i) => i.threadId !== threadId);
+    // Back here some day, its whole history goes again, whatever the move left up.
+    this.unfill(threadId);
   }
 
   // Everything this runner keeps about a thread's row and what's queued for
@@ -4814,6 +4850,22 @@ export class ConvexSync {
     }
   }
 
+  // What agents outside Threadbear are offered has moved (the experiment, a
+  // private folder, a project's folders): every open thread's row says so.
+  // While they're off (or not looked at yet, before the first heartbeat's
+  // answer) no row asks (mark), as each would read the switch again.
+  private offers?: string;
+
+  private markOffered(): void {
+    const agents = this.deps.outsideAgents;
+    if (!agents || (this.backendApiVersion ?? 0) < OUTSIDE_AGENTS_API_VERSION) return;
+    const now = agents.key();
+    if (now === this.offers) return;
+    this.offers = now;
+    for (const t of this.deps.runner.list(['inbox', 'snoozed'])) this.mark(t, true);
+    this.scheduleFlush();
+  }
+
   private mark(t: ThreadSummary, now_ = false): void {
     if (this.cardChanged.delete(t.id)) now_ = true;
     this.missing.delete(t.id);
@@ -4836,7 +4888,8 @@ export class ConvexSync {
     const end = this.lastEnd(t);
     const now = this.deps.clock.now();
     const v = this.backendApiVersion ?? 0;
-    const have = this.writing.get(t.id)?.digest ?? this.sent.get(t.id);
+    const going = this.onItsWay(t.id, v, now);
+    const have = going?.digest ?? this.sent.get(t.id);
     const parsed = parseDigest(have);
     // An already-synced archived thread's schema omits earliestSeq, so skip
     // opening its event log unless the projected row actually changed.
@@ -4860,6 +4913,8 @@ export class ConvexSync {
     if (doc.wakeWhen && this.deps.runner.threadIsPrivate?.(t.id)) delete doc.wakeWhen;
     const newsAt = this.deps.cloudMachineId ? this.deps.runner.newsAt?.(t.id) : undefined;
     if (newsAt) doc.newsAt = newsAt;
+    const offered = t.archivedAt || (this.offers ?? 'off') === 'off' ? undefined : this.deps.outsideAgents?.offered(t.id);
+    if (offered) doc.offered = { folder: this.scrubber.safeText(offered.folder) };
     if (doc.doneTasks) this.withDoneTasks.add(t.id);
     else this.withDoneTasks.delete(t.id);
     // Against the row as this backend took it: `sent` holds that, without
@@ -4904,7 +4959,7 @@ export class ConvexSync {
     // for the first time can still quote what its folder holds.
     if (t.archivedAt) this.scrubber.known.noteFolder(t.cwd, true);
     const last = this.lastWrite.get(t.id);
-    if (!this.dirty.has(t.id) && last && now - last.at < PREVIEW_HOLD_MS && last.steady === steadyDigest(row)) {
+    if (!this.dirty.has(t.id) && last && now - last.at < PREVIEW_HOLD_MS && (going?.steady ?? last.steady) === steadyDigest(row)) {
       this.held.set(t.id, { doc, due: last.at + PREVIEW_HOLD_MS });
       this.armHeld();
       return;
@@ -5022,6 +5077,8 @@ export class ConvexSync {
     }
     let cursor: string | null = null;
     for (let i = 0; i < MAX_LIST_PAGES; i++) {
+      // Stopped meanwhile: the next release may have made threads since that aren't in `keep`.
+      if (!this.running) return;
       const got = await this.paged('mutation', 'sync:prune', args, cursor);
       if (got === OLD_BACKEND) {
         await this.post('mutation', 'sync:prune', args);
@@ -5197,6 +5254,11 @@ export class ConvexSync {
     this.threadSchemas.clear();
     this.heads.clear();
     this.arrivedFrom.clear();
+    // Nor any history, whatever a flush sent before this was heard.
+    // Taken off one by one, so a release stopped as it hears this says so too.
+    for (const id of [...(this.filled ?? [])]) this.unfill(id);
+    this.filled = new Set();
+    this.saveFilled();
     this.lastWrite.clear();
     this.projectsSent = undefined;
     this.accountsSent = undefined;
@@ -5221,6 +5283,10 @@ export class ConvexSync {
   // Only once a full write has finished: before that, what's been sent isn't
   // all of what the mirror should have.
   private saveCache(): void {
+    // The heads wait for it: one noted for a thread the file still wrongly says
+    // is all up would hide what's missing before it from the next start.
+    if (this.unfilled.size) this.saveFilled();
+    if (this.unfilled.size) return;
     const file = this.deps.cachePath;
     const url = this.deps.config.url;
     if (!file || !url || !this.cacheChanged || this.full) return;
@@ -5277,7 +5343,7 @@ export class ConvexSync {
       // As a flush's batch is: a change while it's on its way is weighed
       // against this row, not the one before, or one back to that (a share
       // stopped again at once) was dropped as nothing new.
-      this.writing.set(threadId, { digest: rowDigest(row, v).entry, by: me });
+      this.writing.set(threadId, { digest: rowDigest(row, v).entry, steady: steadyDigest(row), by: me });
       this.linkOnItsWay(row);
       const left = this.noteSkipped('sync:upsertThreads', await this.post('mutation', 'sync:upsertThreads', { key: this.deps.key, threads: [row] }));
       // Left out (over what a runner key may write, its id's rows still
@@ -5338,6 +5404,24 @@ export class ConvexSync {
     if (went === 'failed') throw new Error("the thread's row didn't go up");
     const listed = await this.index?.writeNow(() => this.getThread(threadId));
     return went === 'sent' && listed !== false;
+  }
+
+  // The row that will be the mirror's once what's going up has landed, if one is.
+  private onItsWay(threadId: string, v: number, now: number): { digest: string; steady: string } | undefined {
+    const doc = this.writing.has(threadId) ? undefined : this.batched.get(threadId);
+    if (!doc) return this.writing.get(threadId);
+    const row = forBackend(doc, v, now);
+    return { digest: rowDigest(row, v).entry, steady: steadyDigest(row) };
+  }
+
+  // A row that waited its turn, on offer to agents outside only if its thread
+  // still is: made private or deleted meanwhile, it would be theirs to read
+  // until the next flush. Any other change to it goes with that one, as a row
+  // has to be there before it says it needs Mike (mark).
+  private asOffered(doc: ThreadDoc): ThreadDoc {
+    if (!doc.offered || this.deps.outsideAgents?.offered(doc.threadId)) return doc;
+    const { offered: _offered, ...row } = doc;
+    return row;
   }
 
   private doneWriting(threadId: string, by: symbol): void {
@@ -5641,14 +5725,20 @@ export class ConvexSync {
       // share or woke was held back from an older backend goes again once
       // it's new enough (sawBackend).
       const v = this.backendApiVersion ?? 0;
+      for (const d of docs) this.batched.set(d.threadId, d);
       for (let i = 0; i < docs.length; i += SYNC_BATCH) {
+        // As the backend is known to be now: the first heartbeat may have said
+        // since the flush began, and what a change is weighed against (onItsWay)
+        // goes by that too.
+        const rowV = this.backendApiVersion ?? 0;
         // Not a thread that moved away since the flush began, as an earlier
         // batch was going up: its row is the other runner's now, and the
         // owner key's write would take it back (Codex's review, 19 Nov).
-        const batch = docs.slice(i, i + SYNC_BATCH).filter((d) => !this.deps.movedAway?.(d.threadId)).map((d) => forBackend(d, v, this.deps.clock.now()));
+        const batch = docs.slice(i, i + SYNC_BATCH).filter((d) => !this.deps.movedAway?.(d.threadId)).map((d) => forBackend(this.asOffered(d), rowV, this.deps.clock.now()));
+        for (const d of docs.slice(i, i + SYNC_BATCH)) this.batched.delete(d.threadId);
         if (!batch.length) continue;
         for (const d of batch) {
-          this.writing.set(d.threadId, { digest: rowDigest(d, v).entry, by: me });
+          this.writing.set(d.threadId, { digest: rowDigest(d, rowV).entry, steady: steadyDigest(d), by: me });
           this.linkOnItsWay(d);
         }
         unsure = batch.map((d) => d.threadId);
@@ -5658,7 +5748,7 @@ export class ConvexSync {
         // across starts), so its next change, or the next start, tries it again.
         for (const d of batch) {
           this.doneWriting(d.threadId, me);
-          if (!left.has(d.threadId)) this.recordSent(d, v);
+          if (!left.has(d.threadId)) this.recordSent(d, rowV);
           else {
             this.sent.delete(d.threadId);
             this.lastWrite.delete(d.threadId);
@@ -5679,10 +5769,11 @@ export class ConvexSync {
           this.removing.delete(id);
           this.removedFromFile.delete(id);
           // Its messages went with it: one that turns up again gets its whole history.
-          this.filledThreads().delete(id);
+          this.unfill(id);
           this.linkSent.delete(id);
           this.heldForRow.delete(id);
         }
+        if (!this.running) this.saveFilled();
         this.noteSent();
       }
       for (const name of lists) {
@@ -5713,10 +5804,14 @@ export class ConvexSync {
       }
       // Projects' pictures.
       if (this.picturesDue && (this.backendApiVersion ?? 0) >= ICONS_API_VERSION) await this.sendPictures();
+      // Not once stopped: its threads are being let go, and a prune with only
+      // those left would take the others' rows from the next release.
+      if (this.full && !this.running) return;
       if (this.full) {
         // And those finishing on the release before: their rows aren't stale.
         const keep = [...new Set([...this.allIds(), ...(this.deps.elsewhereIds?.() ?? [])])];
         await this.prune(key, keep);
+        if (!this.running) return;
         prependAll(messages, await this.catchUp());
         this.full = false;
         this.fullAt = this.deps.clock.now();
@@ -5775,6 +5870,7 @@ export class ConvexSync {
       // not here any more keeps its row as it was, for the retry.
       // Only this flush's: another writer's may be on its way (above).
       for (const d of docs) this.doneWriting(d.threadId, me);
+      this.batched.clear();
       // A batch whose write failed may have landed all the same, so what the
       // mirror has of those is no longer known: each is written again as it
       // is now, even if that's back to what was sent before.
@@ -6336,27 +6432,51 @@ export class ConvexSync {
   // Which threads' whole history is up on this deployment, from statePath
   // ({ histories: { [url]: threadId[] } }); kept in memory once read.
   private filled?: Set<string>;
+  // Threads taken out of it, till the file says so too (saveFilled).
+  private unfilled = new Set<string>();
+
+  // Its whole history goes again, if it's ever here. Never reads the file, so
+  // it's safe outside a flush.
+  private unfill(id: string): boolean {
+    this.unfilled.add(id);
+    return this.filled?.delete(id) ?? false;
+  }
 
   private filledThreads(): Set<string> {
     if (this.filled) return this.filled;
     let ids: string[] = [];
     if (this.deps.statePath) {
       try {
-        const state = JSON.parse(fs.readFileSync(this.deps.statePath, 'utf8')) as { histories?: Record<string, string[]> };
-        ids = state.histories?.[this.deps.config.url ?? ''] ?? [];
-      } catch {
-        // none yet
+        const state = JSON.parse(fs.readFileSync(this.deps.statePath, 'utf8')) as { histories?: Record<string, string[]> } | null;
+        const listed = state?.histories?.[this.deps.config.url ?? ''];
+        if (Array.isArray(listed)) ids = listed;
+      } catch (e) {
+        // None yet, or not JSON. One that just can't be read now is tried again
+        // with the next flush: taken as empty, every history would go again.
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== undefined && code !== 'ENOENT') throw e;
       }
     }
-    this.filled = new Set(ids);
+    this.filled = new Set(ids.filter((id) => !this.unfilled.has(id)));
+    this.unfillWithoutHead();
     return this.filled;
+  }
+
+  // A thread still on the release before, with no head to say where what it
+  // writes meanwhile starts (arrivedFrom): its whole history goes when it
+  // comes across, or that gap would be missed.
+  private unfillWithoutHead(): void {
+    for (const id of this.deps.elsewhereIds?.() ?? []) if (!this.heads.has(id) && this.filled?.has(id)) this.unfill(id);
   }
 
   // After the append that carried them went through.
   private markFilled(threadIds: string[]): void {
     if (!threadIds.length) return;
     const filled = this.filledThreads();
-    for (const id of threadIds) filled.add(id);
+    for (const id of threadIds) {
+      filled.add(id);
+      this.unfilled.delete(id);
+    }
     this.saveFilled();
   }
 
@@ -6368,7 +6488,7 @@ export class ConvexSync {
     let had = false;
     for (const id of threadIds) {
       this.heldForRow.add(id);
-      if (filled.delete(id)) had = true;
+      if (filled.has(id) && this.unfill(id)) had = true;
     }
     if (had) this.saveFilled();
     this.deps.log.info('convex sync: messages wait for their thread\'s share link to be written', { threads: threadIds.length });
@@ -6397,7 +6517,7 @@ export class ConvexSync {
 
   private markUnfilled(threadIds: string[]): void {
     const filled = this.filledThreads();
-    const had = threadIds.filter((id) => filled.delete(id));
+    const had = threadIds.filter((id) => filled.has(id) && this.unfill(id));
     for (const id of threadIds) this.closedHistories.add(id);
     // The timer the closed answer set may have fired already, in a long flush.
     if (threadIds.length) this.retryClosedLater();
@@ -6405,19 +6525,35 @@ export class ConvexSync {
   }
 
   private saveFilled(): void {
-    const filled = this.filledThreads();
-    if (!this.deps.statePath) return;
+    if (!this.deps.statePath) {
+      this.unfilled.clear();
+      return;
+    }
+    // Stopped, with a flush still finishing: the file is the next release's
+    // now, and this one's threads are being let go. It may still take a thread
+    // out, never say what's up. Writing it with only the threads it had left
+    // made the next release send every history again (the likely cause of 29 Dec
+    // 2026, when about 700,000 messages went up a second time).
+    if (!this.running && !this.unfilled.size) return;
     try {
-      let state: { histories?: Record<string, string[]> } = {};
+      const url = this.deps.config.url ?? '';
+      let histories: Record<string, string[]> = {};
       try {
-        state = JSON.parse(fs.readFileSync(this.deps.statePath, 'utf8'));
-      } catch {
-        // first write
+        const state = JSON.parse(fs.readFileSync(this.deps.statePath, 'utf8')) as { histories?: Record<string, string[]> } | null;
+        histories = state?.histories ?? {};
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== undefined && code !== 'ENOENT') throw e;
       }
-      // Only threads that still exist, so the file doesn't grow for ever.
-      const live = new Set(this.allIds());
-      const histories = { ...(state.histories ?? {}), [this.deps.config.url ?? '']: [...filled].filter((id) => live.has(id)) };
-      atomicWriteFileSync(this.deps.statePath, JSON.stringify({ histories }, null, 2) + '\n');
+      let ids: string[];
+      if (this.running) {
+        // Only threads that still exist, so the file doesn't grow for ever:
+        // here, or still finishing on the release before.
+        const live = new Set([...this.allIds(), ...(this.deps.elsewhereIds?.() ?? [])]);
+        ids = [...this.filledThreads()].filter((id) => live.has(id));
+      } else ids = (histories[url] ?? []).filter((id) => !this.unfilled.has(id));
+      atomicWriteFileSync(this.deps.statePath, JSON.stringify({ histories: { ...histories, [url]: ids } }, null, 2) + '\n');
+      this.unfilled.clear();
     } catch (e) {
       this.deps.log.warn('could not record which histories are up', { error: String(e) });
     }
@@ -6456,14 +6592,19 @@ export class ConvexSync {
     if ((this.backendApiVersion ?? 0) >= TASK_BADGE_API_VERSION) this.newsSoon();
   }
 
-  // What Convex last took of thread search. Undefined: one that said otherwise failed, and may have got there.
-  private sentSearch?: ReturnType<ConvexSync['searchNow']> = {};
+  // What Convex last took of thread search and agents outside Threadbear. Undefined: one that said otherwise failed, and may have got there.
+  private sentSwitches?: ReturnType<ConvexSync['switchesNow']> = {};
 
-  private searchNow(): { threadSearch?: 'off' | 'here' | 'shared'; sendsThreads?: true } {
+  private switchesNow(): { threadSearch?: 'off' | 'here' | 'shared'; sendsThreads?: true; outsideAgents?: 'on' | 'off' } {
     const search = this.deps.threadSearch;
     const api = this.backendApiVersion ?? 0;
-    if (!search || api < THREAD_SEARCH_API_VERSION) return {};
-    return { threadSearch: search.here(), ...(api >= ARCHIVE_BY_USER_API_VERSION && search.byUser() ? { sendsThreads: true } : {}) };
+    const agents = api >= OUTSIDE_AGENTS_API_VERSION ? this.deps.outsideAgents : undefined;
+    return {
+      ...(search && api >= THREAD_SEARCH_API_VERSION ? { threadSearch: search.here(), ...(api >= ARCHIVE_BY_USER_API_VERSION && search.byUser() ? { sendsThreads: true as const } : {}) } : {}),
+      // 'off' too: it says this release keeps what one sent held back, so
+      // another runner may pass that on to it.
+      ...(agents ? { outsideAgents: agents.on() ? ('on' as const) : ('off' as const) } : {}),
+    };
   }
 
   // A heartbeat in a moment, if what it says has moved by then.
@@ -6471,7 +6612,7 @@ export class ConvexSync {
     if (!this.running || this.badgeTimer) return;
     this.badgeTimer = this.deps.clock.setTimeout(() => {
       this.badgeTimer = undefined;
-      if (!this.running || (this.taskNewsNow() === this.sentBadge && isDeepStrictEqual(this.searchNow(), this.sentSearch))) return;
+      if (!this.running || (this.taskNewsNow() === this.sentBadge && isDeepStrictEqual(this.switchesNow(), this.sentSwitches))) return;
       this.heartbeatTimer?.cancel();
       this.heartbeat();
     }, 2000);
@@ -6526,7 +6667,7 @@ export class ConvexSync {
           },
         }
       : {};
-    const search = this.searchNow();
+    const search = this.switchesNow();
     const runner = {
       runnerId: this.runnerId,
       name: this.name,
@@ -6575,10 +6716,13 @@ export class ConvexSync {
       (r) => {
         if (!this.backendHeard && this.startupHeartbeatRetryMs > 1000) this.deps.log.info('convex startup heartbeat recovered');
         this.sawBackend(r);
+        // Each time, as nothing says when the switch is set by hand in
+        // runner.json or a folder's link is pointed somewhere else.
+        if (this.running) this.markOffered();
         this.startupHeartbeatRetryMs = 1000;
         // The first one can't say it, not knowing the backend's version yet.
-        this.sentSearch = search;
-        if (!isDeepStrictEqual(this.searchNow(), search)) this.newsSoon();
+        this.sentSwitches = search;
+        if (!isDeepStrictEqual(this.switchesNow(), search)) this.newsSoon();
         const cloudIdle = (r as { cloudIdle?: { changing?: unknown } } | null)?.cloudIdle;
         this.cloudIdleMs = cloudDelay(this.deps.cloudMachineId, cloudIdle);
         if (this.cloudIdleMs && !cloudIdle?.changing && !this.queueRead) void this.readQueue();
@@ -6617,12 +6761,12 @@ export class ConvexSync {
         // Only that: while a network blip lasted, this would leave `turn` and
         // the like off message rows, and they're never written again.
         if (!this.backendHeard && /validat/i.test(String(e))) this.backendApiVersion = undefined;
-        if (!isDeepStrictEqual(search, this.sentSearch)) this.sentSearch = undefined;
+        if (!isDeepStrictEqual(search, this.sentSwitches)) this.sentSwitches = undefined;
         // Schedules and the other runners' index wait for this handshake.
         // A single failed request at startup used to leave them unavailable
         // for a whole minute, even after the connection had recovered. So does
         // Thread search turned on or off here, till Convex has heard.
-        if (this.running && (!this.backendHeard || !isDeepStrictEqual(this.searchNow(), this.sentSearch)) && !this.keyRejected && !refused && !refusedForGood(e) && !retryLater(e)) {
+        if (this.running && (!this.backendHeard || !isDeepStrictEqual(this.switchesNow(), this.sentSwitches)) && !this.keyRejected && !refused && !refusedForGood(e) && !retryLater(e)) {
           if (!this.backendHeard && this.startupHeartbeatRetryMs === 1000) this.deps.log.info('convex startup heartbeat failed; retrying', { error: String(e) });
           this.heartbeatTimer?.cancel();
           this.heartbeatTimer = this.deps.clock.setTimeout(() => this.heartbeat(), this.startupHeartbeatRetryMs);
@@ -7645,6 +7789,12 @@ export class ConvexSync {
           return { thread: { id: mac.id } };
         });
         return { threadId: thread.id };
+      }
+      // Its own kind, never a `send` with a mark on it: a runner from before
+      // it doesn't know the kind, so it can't take one for the user's.
+      case OUTSIDE_COMMAND: {
+        if (!host.outsideAgent) throw new Error("This runner can't take messages from agents outside Threadbear.");
+        return host.outsideAgent(threadId, a);
       }
       case 'interrupt': {
         if (!host.interrupt) throw new Error("This runner can't stop a turn from another Mac.");

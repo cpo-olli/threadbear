@@ -502,8 +502,9 @@ async function switchThread(ctx: MutationCtx, m: Move): Promise<void> {
   // own, sync.ts heldElsewhere): it leaves them, and the new Mac puts it in
   // its own. Kept, they'd show the thread under the old Mac's project to
   // apps that look a project up by id alone, for as long as the new Mac
-  // didn't write the row again (Daybreak 141, cross-lab review).
-  await ctx.db.patch(t._id, { runnerId: m.to, pendingApproval: undefined, projects: undefined, updatedMs: now });
+  // didn't write the row again (Daybreak 141, cross-lab review). The same
+  // for whether agents outside Threadbear may reach it: the new Mac's word.
+  await ctx.db.patch(t._id, { runnerId: m.to, pendingApproval: undefined, projects: undefined, offered: undefined, updatedMs: now });
   for (const l of await ctx.db.query('projectThreads').withIndex('by_threadId', (q) => q.eq('threadId', m.threadId)).collect()) await ctx.db.delete(l._id);
   // From here on S's index lets go of its text, and T's never has it: a
   // search reads what's up to here itself (archiveSearch.ts olderOf).

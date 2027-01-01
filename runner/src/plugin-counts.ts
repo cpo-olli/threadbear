@@ -11,7 +11,11 @@ const COUNT_MS = 60_000;
 const ANSWER_MS = 5_000;
 // A number and up to four lines.
 const MAX_BYTES = 16 * 1024;
+// Of all the servers. Each is asked one thing at a time, and then waits behind the others.
 const AT_ONCE = 4;
+// How long one that ran out of time is left alone. What it was still to be
+// asked keeps its turn, as one thread's count can be slow and the rest fine.
+const SILENT_MS = 30_000;
 // Long past being asked again. By age and not by how many there are: one let
 // go sooner would be asked again at once, and its answer let another go.
 const KEPT_MS = 60 * 60_000;
@@ -19,6 +23,8 @@ const KEPT_MS = 60 * 60_000;
 type Said = Pick<PanelAnswer, 'badge' | 'summary'>;
 type Kept = Said & { at: number };
 export type Count = {
+  /** The run of a server it's asked of. */
+  server: string;
   /** Whose it is, with the version: another version's answer is no part of this one's. */
   key: string;
   /** Where to ask, or nothing if it isn't to be, looked up as its turn comes: the server may have gone, and its port be another program's. */
@@ -34,12 +40,18 @@ export class PluginCounts {
   private readonly now: () => number;
   private readonly said = new Map<string, Kept>();
   private readonly asking = new Set<string>();
-  private readonly queue: (() => Promise<void>)[] = [];
-  private going = 0;
+  // By server, the one whose turn is next first.
+  private readonly waiting = new Map<string, Count[]>();
+  // The servers being asked something now.
+  private readonly going = new Set<string>();
+  // The ones that ran out of time, and when.
+  private readonly silent = new Map<string, number>();
+  private readonly answerMs: number;
 
-  constructor(log: Logger, now: () => number) {
+  constructor(log: Logger, now: () => number, answerMs = ANSWER_MS) {
     this.log = log;
     this.now = now;
+    this.answerMs = answerMs;
   }
 
   /** What it said last. With `ask`, it's asked again if that's old. */
@@ -47,17 +59,25 @@ export class PluginCounts {
     const had = this.said.get(c.key);
     if (ask && !this.asking.has(c.key) && (!had || this.now() - had.at >= COUNT_MS)) {
       this.asking.add(c.key);
-      this.queue.push(() => this.ask(c));
-      this.next();
+      const behind = this.waiting.get(c.server);
+      if (behind) behind.push(c);
+      else this.waiting.set(c.server, [c]);
     }
+    this.next();
     return { ...(had?.badge ? { badge: had.badge } : {}), ...(had?.summary ? { summary: had.summary } : {}) };
   }
 
   private next(): void {
-    while (this.going < AT_ONCE && this.queue.length) {
-      this.going++;
-      this.queue.shift()!().catch((e) => this.log.warn("a panel's count went wrong", { error: String(e) })).finally(() => {
-        this.going--;
+    for (const [server, since] of this.silent) if (this.now() - since >= SILENT_MS) this.silent.delete(server);
+    for (const [server, counts] of this.waiting) {
+      if (this.going.size >= AT_ONCE) return;
+      if (this.going.has(server) || this.silent.has(server)) continue;
+      const c = counts.shift()!;
+      this.waiting.delete(server);
+      if (counts.length) this.waiting.set(server, counts);
+      this.going.add(server);
+      this.ask(c).catch((e) => this.log.warn("a panel's count went wrong", { error: String(e) })).finally(() => {
+        this.going.delete(server);
         this.next();
       });
     }
@@ -66,12 +86,15 @@ export class PluginCounts {
   // One that can't be asked has no count, and is asked again later.
   private async ask(c: Count): Promise<void> {
     let said: Said = {};
+    let late: AbortSignal | undefined;
     try {
       const address = c.address();
       if (address === undefined) return void this.asking.delete(c.key);
-      said = await c.read(await getJson(address));
+      late = AbortSignal.timeout(this.answerMs);
+      said = await c.read(await getJson(address, late));
     } catch {
-      // not up, not JSON, too slow: its page says so better than we could
+      // Not up, not JSON, too slow: its page says so better than we could.
+      if (late?.aborted) this.silent.set(c.server, this.now());
     }
     this.asking.delete(c.key);
     const had = this.said.get(c.key);
@@ -88,9 +111,9 @@ export class PluginCounts {
 }
 
 // Straight to this computer: no proxy, no redirect followed, no connection kept.
-function getJson(address: string): Promise<unknown> {
+function getJson(address: string, signal: AbortSignal): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const req = http.get(address, { agent: false, headers: { accept: 'application/json' }, signal: AbortSignal.timeout(ANSWER_MS) }, (res) => {
+    const req = http.get(address, { agent: false, headers: { accept: 'application/json' }, signal }, (res) => {
       res.on('error', reject);
       if (res.statusCode !== 200) return void req.destroy(new Error(`it said ${res.statusCode}`));
       const parts: Buffer[] = [];
@@ -101,6 +124,8 @@ function getJson(address: string): Promise<unknown> {
         else parts.push(d);
       });
       res.on('end', () => {
+        // The end can be read along with the piece that was too much.
+        if (size > MAX_BYTES) return;
         try {
           resolve(JSON.parse(Buffer.concat(parts).toString('utf8')));
         } catch (e) {

@@ -156,7 +156,19 @@ Rust toolchain. Downloaded copies have `build.json` `checkout` and `origin` clea
 
 ### Verify a downloaded Mac app
 
-Before opening a downloaded Mac bundle, install [GitHub CLI](https://cli.github.com/)
+The app is signed with Michael Cann's Apple Developer ID and notarized by Apple
+([mac-release-signing.md](mac-release-signing.md)), so macOS opens it without a
+warning and refuses it if a file in it was changed. macOS would open another developer's
+notarized app as readily, so to be sure a copy is Mike's, check it's his team's:
+
+```sh
+codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "4DTAZSZL6B"' Threadbear.app && echo "It's Mike's"
+```
+
+Older releases were signed without an Apple identity and fail that. Check those the way
+below, or take a newer one.
+
+To check where a download was built as well, install [GitHub CLI](https://cli.github.com/)
 and download the ZIP together with `threadbear-mac-arm64.provenance.json` and
 `threadbear-mac-arm64.sigstore.jsonl` from the same release. From a trusted Threadbear
 source checkout, run:
@@ -171,9 +183,7 @@ the archive and its source manifest against GitHub's Sigstore trust root, requir
 GitHub-hosted runner. It then checks the exact archive digest and source commit. A
 replaced ZIP and checksum, a signature from a tag or fork, or a replay of another
 release fails. Stop if verification fails or the release has no attestation; build
-from the verified source instead. The bundle is ad-hoc signed, so macOS may still ask
-you to confirm opening it after this independent publisher check. Developer ID and
-notarization require a separate Apple signing setup.
+from the verified source instead.
 
 ### The Windows and Linux app
 

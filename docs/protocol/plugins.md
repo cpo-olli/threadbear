@@ -162,8 +162,11 @@ words like any command's, with `{port}` where it's told its port, and the panel'
   it says the panel's `badge` and `summary` as JSON: `{ "badge": 3, "summary": ["3 open"] }`, the same
   two as a read's (30 Dec 2026). A panel with a server can't have a `read`, and a script isn't told which
   thread it's in. The runner asks (`runner/src/plugin-counts.ts`) at most every minute, for each thread in the inbox, while
-  the server is up: a GET to the host in the panel's `url`, over http, with no redirect followed, five seconds to
+  the server is up. A path without `{threadId}` is asked once for all of them, and every thread in that checkout shows the
+  same count, or every thread anywhere for a shared one. It's a GET to the host in the panel's `url`, over http, with no redirect followed, five seconds to
   answer and 16 KB at most. Anything but a 200 with an object is no count until it's asked again.
+  A server is asked one thing at a time, in turn with the others, and one that doesn't answer in five seconds is left alone
+  for half a minute, its other threads keeping what they had and their turn, so no plugin's server holds up another's counts for long.
   Started again, it has none until it's asked, which is then straight away.
   A page a panel button opened from another folder has none.
   A runner that's being replaced asks for the threads it still has, so for that while a path without
@@ -604,7 +607,7 @@ A Limited plugin is approved by what it can **reach**, not by its version. `reac
 is a list, each `{ key, kind, text, code? }`: the app shows `text`, then `code` (a
 command, a message, a page or a host, whole and as written), and `key`
 identifies it. Kinds: `run` (each command, by its words), `serve` (each panel's server, by its
-id, title and words), `serveAll` (the same, for a shared one), `ask` (where that server is asked for its count, by the panel's id and the path), `turn` (each `afterTurn`, by its id,
+id, title and words), `serveAll` (the same, for a shared one), `ask` (where that server is asked for its count, by the panel's id and title, the address and its words), `turn` (each `afterTurn`, by its id,
 title, `edited`, `tell` and words, as the agent is told its title), `section`, `sectionRun` and
 `sectionFetch` ("A section in the thread list"), `appPanel`, `appRun` and `appFetch` ("A panel in no
 thread"), `git`, `thread` (each

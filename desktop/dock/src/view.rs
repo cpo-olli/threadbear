@@ -1646,11 +1646,26 @@ impl DockView {
             if content.closable(&panel, cx) {
                 let (m3, p3) = (model.clone(), panel.clone());
                 let title = content.title(&panel, cx);
-                menu = menu.separator().item(
-                    PopupMenuItem::new(format!("Close {title}"))
-                        .icon(Icon::new(Lucide::Close))
-                        .on_click(move |_, _, cx| m3.update(cx, |m, cx| m.close(&p3, cx))),
-                );
+                let mut close = PopupMenuItem::new(format!("Close {title}"))
+                    .icon(Icon::new(Lucide::Close))
+                    .on_click(move |_, _, cx| m3.update(cx, |m, cx| m.close(&p3, cx)));
+                // The key closes the tab in front, so one behind doesn't show it.
+                let in_front = model
+                    .read(cx)
+                    .layout()
+                    .group_containing(&panel)
+                    .is_none_or(|g| {
+                        dl::visible_group(&g, &|p: &str| content.available(p, cx)).selected == panel
+                    });
+                if let Some(key) = content.close_shortcut().filter(|_| in_front) {
+                    close = close.shortcut(key);
+                }
+                menu = menu.separator().item(close);
+            }
+            let instead = content.in_place_of_close(&panel, cx);
+            let has_instead = instead.is_some();
+            if let Some(item) = instead {
+                menu = menu.separator().item(crate::content::popup_item(item));
             }
             if !tabbed {
                 return menu;
@@ -1665,7 +1680,7 @@ impl DockView {
             if !group.panels.iter().any(|p| p != &panel && eligible(p)) {
                 return menu;
             }
-            if !content.closable(&panel, cx) {
+            if !content.closable(&panel, cx) && !has_instead {
                 menu = menu.separator();
             }
             for (scope, label) in [

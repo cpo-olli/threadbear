@@ -278,8 +278,8 @@ export class PluginPanels {
       const port = this.deps.servers?.port(of, c.run!);
       return port === undefined ? undefined : countAddress(c.url!, at).replace('{port}', String(port));
     };
-    const key = JSON.stringify([plugin.id, plugin.digest, c.id, of.cwd, run, at]);
-    return this.counts.get({ key, address, changed: () => (c.countAt!.includes('{threadId}') ? this.deps.changed(t.cwd, t.id) : this.deps.servers?.saysNew(of)), read: (v) => readAnswer({ ...answerOf(v), items: [] }, [], undefined) }, t.live);
+    const server = JSON.stringify([plugin.id, plugin.digest, c.id, of.cwd, run]);
+    return this.counts.get({ key: JSON.stringify([server, at]), server, address, changed: () => (c.countAt!.includes('{threadId}') ? this.deps.changed(t.cwd, t.id) : this.deps.servers?.saysNew(of)), read: (v) => readAnswer({ ...answerOf(v), items: [] }, [], undefined) }, t.live);
   }
 
   /** The panels a folder's threads have from plugins, for a panel button to name one: whatever they show just now. */

@@ -29,6 +29,7 @@ import * as archiveFind from '../../src/archive-find.ts';
 import * as archiveSaid from '../../src/archive-said.ts';
 import * as archiveTexts from '../../src/archive-texts.ts';
 import * as searchLine from '../../src/search-line.ts';
+import * as connectedAgent from '../../src/connected-agent.ts';
 import * as inWords from '../../src/in-words.ts';
 import { objectProblem, problem } from './convex-validate.ts';
 
@@ -111,6 +112,7 @@ const fakes: Record<string, Record<string, unknown>> = {
   '../runner/src/archive-texts': archiveTexts,
   '../runner/src/search-line': searchLine,
   '../runner/src/in-words': inWords,
+  '../runner/src/connected-agent': connectedAgent,
   'convex/values': { v, ConvexError },
   // An http.ts's router keeps its routes, so a test can call one's handler
   // (relay-clear.test.ts plays the relay's /clear).
@@ -127,6 +129,32 @@ const fakes: Record<string, Record<string, unknown>> = {
   'htmlparser2': rootRequire('htmlparser2'),
   '@convex-dev/state-machines': stateMachines,
   '@convex-dev/static-hosting': { registerStaticRoutes: () => undefined },
+  '@convex-dev/mcp': {
+    // The tools as mcp.ts gave them (`options.tools`), for a test to call as
+    // the component does, and one route that answers "the component".
+    McpServer: class {
+      options: unknown;
+      resource = 'https://site.example/mcp';
+      constructor(_component: unknown, options: unknown) {
+        this.options = options;
+      }
+      registerRoutes(http: { route: (r: unknown) => void }) {
+        for (const method of ['POST', 'OPTIONS']) http.route({ path: '/mcp', method, handler: { _handler: async (_ctx: unknown, req: Request) => new Response(`the component: ${await req.text()}`) } });
+        // `make`: a good request, of that id. `refuse`: one it sends back to the agent's own address, which can say anything.
+        http.route({ path: '/mcp/oauth/authorize', method: 'GET', handler: { _handler: async (_ctx: unknown, req: Request) => {
+          const q = new URL(req.url).searchParams;
+          return new Response(null, { status: 302, headers: { Location: q.has('refuse') ? `https://agent.example/connect?error=invalid_scope&request=${q.get('refuse')}` : `https://site.example/connect?request=${q.get('make')}` } });
+        } } });
+      }
+      api(o: { getUserId: () => Promise<string> }) {
+        return { authorize: { _handler: async (_ctx: unknown, a: { approve: boolean }) => ({ redirectUrl: `https://agent.example/?${a.approve ? 'code' : 'denied'}&for=${await o.getUserId()}` }) } };
+      }
+      internalApi() {
+        return { createApiKeyForUser: {} };
+      }
+    },
+    tool: (x: unknown) => x,
+  },
 };
 
 const loaded = new Map<string, Record<string, unknown>>();
@@ -489,6 +517,9 @@ export function memoryBackend(root = CONVEX, keep?: (undo: (() => void)[]) => vo
     component ??= memoryBackend(componentRoot, (fs) => undo?.push(...fs));
     return { ctx: component.ctx, fn: load('lib', componentRoot)[name.slice(prefix.length)] };
   };
+  // The MCP component's connections (`grants`), which outsideAgents.ts asks it for.
+  const grants: { _id: string; _creationTime: number; userId: string; kind: string; name: string; scopes: string[]; resource: string }[] = [];
+  const authRequests = new Map<string, Record<string, unknown>>();
   // The history component's facts (the library's one call to it per step).
   const history: Record<string, any>[] = [];
   const ctx = {
@@ -528,6 +559,13 @@ export function memoryBackend(root = CONVEX, keep?: (undo: (() => void)[]) => vo
     runMutation: async (fn: unknown, args: any) => {
       const inComponent = artifactData(fn);
       if (inComponent) return call(inComponent.ctx, inComponent.fn, args);
+      if (String(fn) === 'components.mcp.grants.revoke') {
+        const at = grants.findIndex((g) => g._id === args.grantId && g.userId === args.userId);
+        if (at < 0) return false;
+        const [was] = grants.splice(at, 1);
+        undone(() => grants.splice(at, 0, was!));
+        return true;
+      }
       if (String(fn).endsWith('lib.record')) {
         const n = history.push(...args.facts.map((f: Record<string, unknown>) => ({ ...f, at: Date.now() })));
         undone(() => history.splice(n - args.facts.length, args.facts.length));
@@ -538,6 +576,8 @@ export function memoryBackend(root = CONVEX, keep?: (undo: (() => void)[]) => vo
     runQuery: async (fn: unknown, args: any) => {
       const inComponent = artifactData(fn);
       if (inComponent) return call(inComponent.ctx, inComponent.fn, args);
+      if (String(fn) === 'components.mcp.grants.list') return grants.filter((g) => g.userId === args.userId).reverse();
+      if (String(fn) === 'components.mcp.oauth.getAuthRequest') return authRequests.get(args.requestId) ?? null;
       if (!String(fn).endsWith('lib.list')) throw new Error(`convex-memory: runQuery(${String(fn)}) isn't faked`);
       const page = history.filter((h) => h.machine === args.machine && h.subject === args.subject);
       return { page: args.order === 'desc' ? page.reverse() : page, isDone: true, continueCursor: '' };
@@ -575,6 +615,13 @@ export function memoryBackend(root = CONVEX, keep?: (undo: (() => void)[]) => vo
       }
       return ran;
     },
+    // An agent allowed by that sign-in, as the MCP component keeps it. Its id.
+    connectAgent: (userId: string, name = 'Claude', scopes = ['threads:read', 'threads:write']) => {
+      const id = `grants:${++next}`;
+      grants.push({ _id: id, _creationTime: Date.now(), userId, kind: 'oauth', name, scopes, resource: 'https://site.example/mcp' });
+      return id;
+    },
+    authRequests,
     file: (id: string, size = 1024) => (files.add(id), fileSizes.set(id, size), id),
     hasFile: (id: string) => files.has(id),
     deleted,

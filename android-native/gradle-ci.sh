@@ -13,14 +13,20 @@
 # the job and it starts on another machine. Maven Central's own files
 # come from Google's mirror of it first, as Central rate limited GitHub's
 # runners on 1 Dec (ci-mirror.init.gradle.kts).
+# Every library and plugin must match gradle/verification-metadata.xml, and
+# Gradle may not fetch SDK parts itself, as it wouldn't check them against a
+# pin (docs/android-native.md, "Releases").
 #   ./gradle-ci.sh :kit:test :app:assembleGithubDebug :app:assembleFdroidRelease
 set -euo pipefail
 cd "$(dirname "$0")"
+# With no file Gradle checks nothing, even when told to be strict.
+[ -s gradle/verification-metadata.xml ] || { echo "gradle/verification-metadata.xml is missing, so nothing would be checked." >&2; exit 2; }
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/threadbear-gradle-ci.log"
 
 run_gradle() {
   set +e
-  ./gradlew --no-daemon --init-script ci-mirror.init.gradle.kts "$@" 2>&1 | tee "$log"
+  ./gradlew --no-daemon --init-script ci-mirror.init.gradle.kts \
+    --dependency-verification strict -Pandroid.builder.sdkDownload=false "$@" 2>&1 | tee "$log"
   code=${PIPESTATUS[0]}
   set -e
 }

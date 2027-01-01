@@ -33,7 +33,7 @@ import { fitReview, keepPictureMarkers, type MovedMedia } from '../reviews.ts';
 import { cleanUpWorktree, makeWorktree, MAIN, parseCheckouts, realpath, type WorktreeRecord } from '../worktrees.ts';
 import { runningSession } from '../cli-session.ts';
 import { writeSlot } from '../slot.ts';
-import { heldMode } from './outside.ts';
+import { heldMode, heldWhatever } from './outside.ts';
 import { keptRefusal } from './pools.ts';
 import { toHeldMail } from './mail.ts';
 import { emailsOf } from '../mail-watch.ts';
@@ -932,6 +932,10 @@ export const movesPart = {
     if (this.sprites?.holds(rec.cwd)) throw new Error("This thread works in its own Sprite, so it can't move to another machine yet. Push its work, then start a new thread there.");
     // Cloud may have been asked for it (cloud-starts.ts): its words would run in both places.
     if (rec.cloudStart) throw new Error('This thread is waiting to start on Cloud. Run it here first.');
+    // Held back by an agent connected over MCP, or with its words waiting: a
+    // runner from before that would take them for an email's and could let go.
+    if (heldWhatever(rec.outside?.source) || rec.queue.some((q) => heldWhatever(q.outside)) || rec.heldMail?.some((m) => heldWhatever(m.source)))
+      throw new Error("An agent outside Threadbear wrote in this thread since you last did, so it can't move to another machine yet. Write in it first, then move it.");
   },
 
   // Releases the CLI and gathers what goes: the thread's folder, its

@@ -100,12 +100,14 @@ History: "A new thread", 8 Dec.
 
 ## Landing
 
-Run `tb land` in your worktree (`runner/bin/tb` if `tb` isn't found). From an
-agent, run it in the background with a 7200000 ms (two hour) timeout and
-collect its result: waiting landings are checked together, so expect up to
-two checks' wait. The Land chip has an hour. Don't snooze or archive the
-thread while it waits.
-History: "Landing from below Full access", 28 Nov.
+Run `tb land` in your worktree (`runner/bin/tb` if `tb` isn't found). Use a
+7200000 ms (two hour) timeout and collect the result. With Full access, run
+it in the background. On Auto or Ask, run it in the foreground and keep the
+turn open for the approval card (see “Landing from below Full access”).
+Until the user approves, the landing hasn't started. Ending the turn can
+cancel the card. If it expires, ask the user to press Land in the thread.
+Waiting landings are checked together, so expect up to two checks' wait.
+The Land chip has an hour. Don't snooze or archive the thread while it waits.
 
 What it does:
 
@@ -420,7 +422,7 @@ History: "What passed before is skipped", 21 and 22 Nov.
 Every check, passing or failing, leaves a line in
 `threadbear-land-times.log`, beside the lock in the repo's common git dir:
 when, branch, commit, `ok`, `seconds`, how long it waited, the host, the
-steps and their times, `together` (the other branches in the check), and
+steps and their times (a failed runner unit step with the test `files` that failed, when they're few), `together` (the other branches in the check), and
 `intact` (the worktree was unchanged when it ended). A failure has `exit`,
 and `failedClean` when it was the commit's own (same worktree, no trouble on
 the host), with the main it was on as `base`, a dry run `dryRun: true`, a step that passed on a second run of its failing

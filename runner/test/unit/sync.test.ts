@@ -949,7 +949,7 @@ type Fake = { h: ReturnType<typeof makeHarness>; sync: ConvexSync; calls: Call[]
 // What the fake deployment's photos were fetched from, across setupFull calls in a test.
 const downloads: string[] = [];
 
-function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId: string) => boolean; elsewhereThread?: (threadId: string) => ThreadSummary | undefined; arrivingSoon?: (threadId: string) => boolean; heads?: { threadId: string; lastSeq: number }[]; taken?: Set<string>; failApply?: boolean | 'async'; log?: Logger; apiVersion?: number; hold?: (fn: string, args: Record<string, unknown>) => Promise<void> | undefined; holdDownload?: (url: string) => Promise<void> | undefined; answer?: (fn: string, args: Record<string, unknown>) => unknown; loginsShare?: (logins: { email: unknown; box: unknown }[], sentAt: number) => Promise<unknown> } = {}, h = makeHarness()): Fake {
+function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId: string) => boolean; elsewhereThread?: (threadId: string) => ThreadSummary | undefined; arrivingSoon?: (threadId: string) => boolean; heads?: { threadId: string; lastSeq: number }[]; taken?: Set<string>; failApply?: boolean | 'async'; log?: Logger; apiVersion?: number; hold?: (fn: string, args: Record<string, unknown>) => Promise<void> | undefined; holdDownload?: (url: string) => Promise<void> | undefined; answer?: (fn: string, args: Record<string, unknown>) => unknown; loginsShare?: (logins: { email: unknown; box: unknown }[], sentAt: number) => Promise<unknown>; outside?: { on: boolean; offers: Record<string, string>; took: unknown[]; asked?: number } } = {}, h = makeHarness()): Fake {
   const calls: Call[] = [];
   // In the order they finish, with hold() keeping some back.
   const landed: Call[] = [];
@@ -987,6 +987,7 @@ function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId:
     config: { enabled: true, url: 'https://x.convex.cloud', name: 'TestMac', runnerId: 'r1' },
     key: 'k',
     cloudMachineId: opts.cloudMachineId,
+    ...(opts.outside ? { outsideAgents: { on: () => opts.outside!.on, offered: (id: string) => ((opts.outside!.asked = (opts.outside!.asked ?? 0) + 1), opts.outside!.on && opts.outside!.offers[id] ? { folder: opts.outside!.offers[id] } : undefined), key: () => (opts.outside!.on ? JSON.stringify(opts.outside!.offers) : 'off') } } : {}),
     home: h.cfg.home,
     download: async (url) => {
       downloads.push(url);
@@ -1007,6 +1008,7 @@ function setupFull(opts: { cloudMachineId?: string; threadIsPrivate?: (threadId:
       buttons: (id) => h.runner.listButtons(id).buttons,
     },
     commands: {
+      ...(opts.outside ? { outsideAgent: async (id: string | undefined, args: Record<string, unknown>) => (opts.outside!.took.push([id, args]), { threadId: id ?? 'made', result: { state: 'kept' } }) } : {}),
       interrupt: (id, opts) => {
         applied.push(`interrupt ${id} ${opts?.byMike}`);
         return h.runner.interrupt(id, opts);
@@ -1850,6 +1852,194 @@ test('a create command for a thread outside content holds back starts the new th
   assert.equal(held.rec.outside!.source, 'e'.repeat(40));
   // On Full access as asked, and run on no more than Auto while it's held.
   assert.equal(h.runner.get(held.rec.id).permissionMode, 'auto');
+});
+
+// Agents outside Threadbear, over MCP (outside-agents.ts): what the backend
+// hears of it, which only shows them what's on offer here.
+test('the backend hears whether outside agents are on here and which threads they may see, again as either changes, and an older one neither', async () => {
+  const outside: { on: boolean; offers: Record<string, string>; took: unknown[]; asked?: number } = { on: true, offers: {}, took: [] };
+  for (const apiVersion of [BACKEND_API_VERSION, 202]) {
+    Object.assign(outside, { on: true, offers: {} });
+    const { h, sync, calls } = setupFull({ apiVersion, outside });
+    const make = (text: string) => h.runner.create({ text, cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }).thread.id;
+    const [open, hidden] = [make('one'), make('two')];
+    outside.offers[open] = '/w/shop';
+    const settle = async () => {
+      await tick();
+      h.clock.advance(3000);
+      await tick();
+      await sync.flushNow();
+    };
+    const beats = () => calls.filter((c) => c.fn === 'sync:heartbeat').map((c) => (c.args.runner as { outsideAgents?: string }).outsideAgents);
+    const row = (id: string) => calls.filter((c) => c.fn === 'sync:upsertThreads').flatMap((c) => c.args.threads as ThreadDoc[]).findLast((t) => t.threadId === id)!;
+    sync.start();
+    await settle();
+    const newer = apiVersion >= 203;
+    assert.equal(beats().at(-1), newer ? 'on' : undefined);
+    assert.deepEqual([row(open).offered, row(hidden).offered], [newer ? { folder: '/w/shop' } : undefined, undefined]);
+    // Its folder marked private, or the switch, with nothing said in the thread.
+    const changed = async (to: Partial<typeof outside>) => {
+      Object.assign(outside, to);
+      (sync as unknown as { onNotification: (n: unknown) => void }).onNotification({ method: 'settings.updated', params: { settings: {} } });
+      await settle();
+    };
+    await changed({ offers: { [hidden]: '/w/other' } });
+    assert.deepEqual([row(open).offered, row(hidden).offered], [undefined, newer ? { folder: '/w/other' } : undefined]);
+    await changed({ on: false });
+    assert.equal(beats().at(-1), newer ? 'off' : undefined);
+    assert.equal(row(hidden).offered, undefined);
+    // The same written straight into runner.json, or a link pointed elsewhere:
+    // nothing says so, and each minute's heartbeat looks (31 Dec 2026: switched
+    // on that way, an agent connected and was shown no threads at all).
+    const unsaid = async (to: Partial<typeof outside>) => {
+      Object.assign(outside, to);
+      h.clock.advance(61_000);
+      await settle();
+    };
+    await unsaid({ on: true });
+    assert.deepEqual([row(open).offered, row(hidden).offered], [undefined, newer ? { folder: '/w/other' } : undefined]);
+    await unsaid({ offers: { [open]: '/w/shop' } });
+    assert.deepEqual([row(open).offered, row(hidden).offered], [newer ? { folder: '/w/shop' } : undefined, undefined]);
+    await unsaid({ on: false });
+    assert.equal(row(open).offered, undefined);
+    // Off, no thread's row asks: each would read runner.json again (Codex's review).
+    outside.asked = 0;
+    h.runner.update({ threadId: open, title: 'renamed' });
+    await settle();
+    assert.equal(row(open).title, 'renamed');
+    assert.equal(outside.asked, 0);
+    await sync.stop();
+  }
+});
+
+test('a thread taken off offer while its row waits behind an earlier batch goes up again without it', async () => {
+  const outside: { on: boolean; offers: Record<string, string>; took: unknown[] } = { on: true, offers: {}, took: [] };
+  let holding = false;
+  let release: (() => void) | undefined;
+  const { h, sync, calls } = setupFull({
+    apiVersion: BACKEND_API_VERSION,
+    outside,
+    hold: (fn) => (holding && fn === 'sync:upsertThreads' && !release ? new Promise<void>((r) => (release = r)) : undefined),
+  });
+  const ids = Array.from({ length: SYNC_BATCH + 2 }, (_, i) => h.runner.create({ text: `thread ${i}`, cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }).thread.id);
+  const sent = () => calls.filter((c) => c.fn === 'sync:upsertThreads').map((c) => c.args.threads as ThreadDoc[]);
+  const offer = async (to: string[]) => {
+    outside.offers = Object.fromEntries(to.map((id) => [id, '/w/shop']));
+    (sync as unknown as { onNotification: (n: unknown) => void }).onNotification({ method: 'settings.updated', params: { settings: {} } });
+    await tick();
+    h.clock.advance(3000);
+    await tick();
+  };
+  sync.start();
+  await offer([]);
+  await sync.flushNow();
+  holding = true;
+  await offer(ids);
+  await tick(10);
+  assert.ok(release, 'the first batch is on its way');
+  const first = new Set(sent().at(-1)!.map((t) => t.threadId));
+  const [later, gone] = ids.filter((id) => !first.has(id)) as [string, string];
+  assert.ok(later && gone);
+  // Its folder made private meanwhile: back to the row the backend has.
+  await offer(ids.filter((id) => id !== later && id !== gone));
+  h.runner.delete(gone);
+  release!();
+  await tick(10);
+  // At once, not held back as a change of preview is.
+  h.clock.advance(SYNC_COALESCE_MS);
+  await tick(10);
+  // Nor first as it was: an agent could read the thread until the next write.
+  assert.deepEqual(sent().flat().filter((t) => (t.threadId === later || t.threadId === gone) && t.offered), []);
+  assert.ok(sent().flat().findLast((t) => t.threadId === ids.find((id) => first.has(id)))!.offered);
+  await sync.stop();
+});
+
+test('a thread changed back while its row waits behind an earlier batch ends as it is, not as it was for a moment', async () => {
+  let holding = false;
+  let release: (() => void) | undefined;
+  const { h, sync, calls } = setupFull({ hold: (fn) => (holding && fn === 'sync:upsertThreads' && !release ? new Promise<void>((r) => (release = r)) : undefined) });
+  const ids = Array.from({ length: SYNC_BATCH + 1 }, (_, i) => h.runner.create({ text: `thread ${i}`, title: 'Before', cwd: h.cfg.defaults.cwd, accountId: 'claude-3' }).thread.id);
+  const sent = () => calls.filter((c) => c.fn === 'sync:upsertThreads').map((c) => c.args.threads as ThreadDoc[]);
+  const settle = async () => {
+    await tick(10);
+    h.clock.advance(SYNC_COALESCE_MS);
+    await tick(10);
+  };
+  sync.start();
+  await settle();
+  await sync.flushNow();
+  holding = true;
+  for (const threadId of ids) h.runner.update({ threadId, title: 'After' });
+  await settle();
+  assert.ok(release, 'the first batch is on its way');
+  const first = new Set(sent().at(-1)!.map((t) => t.threadId));
+  const later = ids.find((id) => !first.has(id))!;
+  h.runner.update({ threadId: later, title: 'Before' });
+  release!();
+  await settle();
+  assert.deepEqual(ids.filter((id) => sent().flat().findLast((t) => t.threadId === id)!.title !== (id === later ? 'Before' : 'After')), []);
+  await sync.stop();
+});
+
+test("rows waiting behind an earlier batch go up whole once the first heartbeat says what the backend takes", async () => {
+  let beat: (() => void) | undefined;
+  let release: (() => void) | undefined;
+  const { h, sync, calls } = setupFull({
+    apiVersion: BACKEND_API_VERSION,
+    hold: (fn) => (fn === 'sync:heartbeat' && !beat ? new Promise<void>((r) => (beat = r)) : fn === 'sync:upsertThreads' && !release ? new Promise<void>((r) => (release = r)) : undefined),
+  });
+  const ids = Array.from({ length: SYNC_BATCH + 1 }, (_, i) => h.runner.create({ text: `thread ${i}`, cwd: h.cfg.defaults.cwd, accountId: 'claude-3', startedBy: { kind: 'tool', label: 'Sentry' } }).thread.id);
+  const sent = () => calls.filter((c) => c.fn === 'sync:upsertThreads').map((c) => c.args.threads as ThreadDoc[]);
+  sync.start();
+  void sync.flushNow();
+  await tick(10);
+  assert.ok(beat && release, 'both are on their way');
+  assert.equal(sent()[0]![0]!.startedBy, undefined, 'not before the backend said it takes it');
+  beat!();
+  await tick(10);
+  release!();
+  await tick(10);
+  h.clock.advance(SYNC_COALESCE_MS);
+  await tick(10);
+  assert.deepEqual(ids.filter((id) => !sent().flat().findLast((t) => t.threadId === id)?.startedBy), []);
+  await sync.stop();
+});
+
+test("a message from an outside agent is a command of its own, answered with what became of it, and never the user's send", async () => {
+  const outside = { on: true, offers: {}, took: [] as unknown[] };
+  const { sync, push, calls, applied } = setupFull({ outside });
+  sync.start();
+  await sync.flushNow();
+  const args = { agent: { id: 'g1', name: 'Claude' }, text: 'hello' };
+  push([{ commandId: 'o1', kind: 'outside', threadId: 't1', args, createdAt: 1 }, { commandId: 'o2', kind: 'outside', args, createdAt: 2 }]);
+  await tick(10);
+  assert.deepEqual(outside.took, [['t1', args], [undefined, args]]);
+  assert.deepEqual(applied, []);
+  const ends = calls.filter((c) => c.fn === 'sync:finishCommand').map((c) => c.args);
+  assert.deepEqual(ends.map((e) => [e.commandId, e.ok, e.result, e.resultThreadId]), [['o1', true, '{"state":"kept"}', 't1'], ['o2', true, '{"state":"kept"}', 'made']]);
+  // A runner that can't, as one from before does with any kind it doesn't know.
+  const old = setupFull();
+  old.sync.start();
+  await old.sync.flushNow();
+  old.push([{ commandId: 'o3', kind: 'outside', threadId: 't1', args, createdAt: 1 }]);
+  await tick(10);
+  assert.equal(old.calls.find((c) => c.fn === 'sync:finishCommand')!.args.ok, false);
+  assert.deepEqual(old.applied, []);
+});
+
+test("asking the main computer for a thread from one an outside agent holds back waits for a backend that checks it's kept held", async () => {
+  const ask = async (apiVersion: number, outside: string) => {
+    const { sync, calls } = setupFull({ apiVersion });
+    sync.start();
+    await tick();
+    await sync.flushNow();
+    await sync.fileRequest({ requestId: 'request-1', threadId: 't1', target: 'main', request: { text: 'hi', outside } });
+    await sync.stop();
+    return calls.some((c) => c.fn === 'relay:fileRequest');
+  };
+  await assert.rejects(ask(202, 'mcp'), /backend is updated/);
+  assert.equal(await ask(202, 'email'), true);
+  assert.equal(await ask(203, 'mcp'), true);
 });
 
 // 9 Dec 2026: an agent's send_message from the main Mac arrived as the

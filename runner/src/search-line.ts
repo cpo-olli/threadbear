@@ -66,7 +66,7 @@ function cutAt(text: string, i: number, step: 1 | -1): number {
 // within a query's time limit.
 function plain(md: string): string {
   return md
-    .replace(/^\[Sent by the agent [^\n]*\]\n/, '')
+    .replace(/^\[Sent by the (?:connected )?agent [^\n]*\]\n/, '')
     .replace(/^\[Scheduled: [^\n]*\]\n/, '')
     .replace(/^[^\S\r\n\u2028\u2029]*```.*$/gm, '')
     .replace(/!?\[([^[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)?\)/g, '$1')
@@ -117,5 +117,5 @@ export function whoSaid(m: { role: string; origin?: string; text: string }): 'yo
   if (m.role === 'tool') return 'tool';
   if (m.role === 'assistant') return 'agent';
   if (m.role !== 'user' || m.origin === 'runner' || m.origin === 'schedule') return undefined;
-  return !m.origin && m.text.startsWith('[Sent by the agent ') ? 'agent' : 'you';
+  return !m.origin && /^\[Sent by the (?:connected )?agent /.test(m.text) ? 'agent' : 'you';
 }

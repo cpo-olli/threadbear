@@ -3,6 +3,8 @@
 import { listOwnerKeys, sha256 } from './lib';
 import type { QueryCtx } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
+import { outsideGone } from './outsideAgents';
+import { OUTSIDE_COMMAND } from '../runner/src/connected-agent';
 
 // A command a runner queued (relay.ts queueCommand marks it from: 'mac'), so
 // no phone or browser token stands behind it. A phone's args never carry
@@ -27,7 +29,7 @@ export async function isActiveOwnerHash(hash: string): Promise<boolean> {
 }
 
 // Never attribute an old row to whichever key happens to be current at upgrade time.
-export async function senderGone(ctx: Pick<QueryCtx, 'db'>, c: Doc<'commands'>): Promise<string | undefined> {
+export async function senderGone(ctx: QueryCtx, c: Doc<'commands'>): Promise<string | undefined> {
   if (c.issuerTokenId === undefined) {
     if (!queuedByBackend(c)) return SENDER_UNKNOWN_NOTE;
     if (!c.issuerOwnerHash) return OWNER_UNKNOWN_NOTE;
@@ -36,5 +38,7 @@ export async function senderGone(ctx: Pick<QueryCtx, 'db'>, c: Doc<'commands'>):
   const id = ctx.db.normalizeId('tokens', c.issuerTokenId);
   const t = id ? await ctx.db.get('tokens', id) : null;
   // As lib.ts checkPhoneToken: good until the moment after it expires.
-  return t && !t.revokedAt && t.expiresAt >= Date.now() ? undefined : SENDER_GONE_NOTE;
+  if (!t || t.revokedAt || t.expiresAt < Date.now()) return SENDER_GONE_NOTE;
+  // An agent's over MCP: only while it's connected and they're switched on (outsideAgents.ts).
+  return c.kind === OUTSIDE_COMMAND ? outsideGone(ctx, c) : undefined;
 }

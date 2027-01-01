@@ -89,6 +89,13 @@ export type MessageSender = {
   threadId?: string;
 };
 
+// The name in the line a message from an agent outside Threadbear starts
+// with, `[Sent by the connected agent "<name>"]`: what it calls itself
+// (runner/src/connected-agent.ts). It has no thread to open.
+export function connectedAgent(first: string): string | undefined {
+  return /^\[Sent by the connected agent "(.+)"\]$/.exec(first)?.[1];
+}
+
 export function sender(m: { role: string; origin?: string; text: string }): MessageSender | undefined {
   if (m.role !== 'user') return undefined;
   const nl = m.text.indexOf('\n');
@@ -106,6 +113,8 @@ export function sender(m: { role: string; origin?: string; text: string }): Mess
     }
     return { who: 'From another thread', body, kind: 'agent' };
   }
+  const outside = m.origin ? undefined : connectedAgent(first);
+  if (outside) return { who: `From ${outside}, an agent outside Threadbear`, body, kind: 'agent' };
   if (!m.origin && first.startsWith('[Sent by the agent before moving to ') && first.endsWith(']')) return { who: 'The agent’s note before moving', body, kind: 'move' };
   return undefined;
 }

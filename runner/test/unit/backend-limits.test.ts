@@ -29,6 +29,7 @@ const relay = load('relay');
 const tokens = load('tokens');
 const artifacts = load('artifacts');
 const devices = load('devices');
+const outsideAgents = load('outsideAgents');
 
 // `root`: a copy of convex/ to run instead (a stepping-stone test).
 async function setup(root?: string) {
@@ -478,12 +479,14 @@ test('revoking a token with a flood of registrations commits at once, and they g
   const targets = await call(s.ctx, devices.targets, {});
   assert.deepEqual(targets.map((t: any) => t.apnsToken), [apns(99_999)]);
   // The cleanup, a batch a run, each well under the read limit.
+  const jobs: Record<string, typeof tokens> = { dropDevices: tokens, dropSenderCommands: sync, dropSignInViews: artifacts, dropConnections: outsideAgents };
   let runs = 0;
   while (s.scheduled.length && runs < 200) {
     const next = s.scheduled.shift() as { fn: string; args: Record<string, unknown> };
-    assert.match(next.fn, /dropDevices|dropSenderCommands|dropSignInViews/);
+    const name = next.fn.split('.').at(-1)!;
+    assert.ok(jobs[name], next.fn);
     s.resetReads();
-    await call(s.ctx, next.fn.endsWith('dropSenderCommands') ? sync.dropSenderCommands : next.fn.endsWith('dropSignInViews') ? artifacts.dropSignInViews : tokens.dropDevices, next.args);
+    await call(s.ctx, jobs[name][name], next.args);
     assert.ok(s.bytesRead() < 2 * 1024 * 1024, `batch read ${s.bytesRead()}`);
     runs++;
   }

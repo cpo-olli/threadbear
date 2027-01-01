@@ -254,8 +254,8 @@ Both happen in the app, in Settings (⌘,) › Phone & browser. **Ask** them to
 open it there:
 
 - "Show the code" shows a QR code to scan with the Threadbear iPhone or
-  Android app. The Android one isn't on Google Play yet: docs/guide.md, "On
-  Android", says how to install it from GitHub.
+  Android app. The Android one isn't on Google Play yet:
+  docs/guide/phone-and-browser.md, "On Android", says how to install it from GitHub.
 - "Open signed in" opens their Threadbear website in their browser, signed in.
 - The same tab lists what's paired, each with Revoke.
 

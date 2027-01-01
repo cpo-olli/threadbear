@@ -69,6 +69,7 @@ function make(home?: string, over: Partial<Cloud> = {}) {
       const pool = rec.poolId === 'both' ? h.runner.poolById('both')!.accountIds : [];
       return [...new Set([rec.accountId, ...pool])].map((id) => ({ provider: rec.provider, email: email(id), title: 'Mine' }));
     },
+    loginDefaults: (rec) => (rec.accountId === 'codex-main' ? { model: 'gpt-6-luna', effort: 'high' } : {}),
     shareLogins: async () => cloud.share,
     prepare: async (_id, p) => (cloud.asked.push(p), cloud.prepare()),
     gitHub: async () => cloud.gitHub(),
@@ -679,4 +680,20 @@ test("a provider Cloud hasn't got says so, without asking it", async () => {
   await s.wait();
   assert.match(s.step(t.id)!.message!, /Grok can't run on Cloud, which has Claude and Codex/);
   assert.deepEqual(s.cloud.asked, []);
+});
+
+// 31 Dec 2026: the composer said High, from the Mac's config.toml, and Cloud ran it on Low.
+test("with no model or effort picked, it runs there on what the login here is set to, and a pick wins", async () => {
+  const s = make();
+  s.cloud.prepare = () => ({ state: 'ready', cwd: s.cloud.m.h.cfg.defaults.cwd, accountId: 'codex-main' });
+  const there = async (accountId: string, picked: { model?: string; effort?: 'low' | 'xhigh' } = {}) => {
+    const t = s.runner.create({ text: 'build it', accountId, ...picked, cloudStart: newCloudStart() }).thread;
+    const { newId } = s.runner.threads.get(t.id)!.rec.cloudStart!;
+    await s.wait();
+    const { model, effort } = s.cloud.m.h.runner.threads.get(newId)!.rec;
+    return [model, effort];
+  };
+  assert.deepEqual(await there('codex-main'), ['gpt-6-luna', 'high']);
+  assert.deepEqual(await there('codex-main', { model: 'gpt-6.1-sol', effort: 'xhigh' }), ['gpt-6.1-sol', 'xhigh']);
+  assert.deepEqual(await there('codex-2'), [undefined, undefined], 'a login set to nothing');
 });

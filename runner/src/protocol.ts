@@ -2,6 +2,7 @@
 // file in step with it. Both sides ignore unknown fields, so extra internal
 // fields never leak out: summaries are built explicitly by toSummary().
 
+import { CONNECTED_AGENT_PREFIX } from './connected-agent.ts';
 import type { WaitState } from './wait-state.ts';
 
 export const PROTOCOL_VERSION = 1;
@@ -1197,10 +1198,11 @@ export const AGENT_MESSAGE_PREFIX = '[Sent by the agent in the thread ';
 // itself for after the move, which the app also draws as a card.
 export const MOVE_MESSAGE_PREFIX = '[Sent by the agent before moving to ';
 
-// Written by an agent (another thread's, or this one's before a move), not
-// typed by Mike, though the runner sends it with no origin.
+// Written by an agent (another thread's, this one's before a move, or one
+// connected from outside), not typed by Mike, though the runner sends it
+// with no origin.
 export function sentByAgent(text: string): boolean {
-  return text.startsWith(AGENT_MESSAGE_PREFIX) || text.startsWith(MOVE_MESSAGE_PREFIX);
+  return text.startsWith(AGENT_MESSAGE_PREFIX) || text.startsWith(MOVE_MESSAGE_PREFIX) || text.startsWith(CONNECTED_AGENT_PREFIX);
 }
 
 export type MessageOrigin = 'runner' | 'schedule' | 'phone';

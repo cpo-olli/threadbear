@@ -1603,6 +1603,27 @@ fn testAgentHeader() {
     assert_eq!(header.moved_to, None);
 }
 
+// An agent outside Threadbear, connected over MCP (runner/src/connected-agent.ts):
+// drawn by its name as other agents' messages are, with no thread to open, and
+// never as Mike's.
+#[test]
+fn testConnectedAgentHeader() {
+    const TEXT: &str = "[Sent by the connected agent \"Claude\"]\n\nIs it done?";
+    let header = AgentHeader::parse(TEXT).expect("a header");
+    assert_eq!(header.connected.as_deref(), Some("Claude"));
+    assert_eq!((header.title.as_str(), header.thread_id.as_str()), ("", ""));
+    assert_eq!(header.moved_to, None);
+    assert_eq!(header.body, "Is it done?");
+    let message = UserMessage::new(TEXT);
+    assert!(!message.is_mike());
+    assert!(message.folds());
+    assert_eq!(message.gist(), "Is it done?");
+    assert_eq!(
+        AgentHeader::parse("[Sent by the connected agent \"\"]\nHi"),
+        None
+    );
+}
+
 #[test]
 fn testMoveThenHeader() {
     let header = AgentHeader::parse(

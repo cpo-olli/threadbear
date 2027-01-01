@@ -7,6 +7,7 @@ import type { Runner } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { EffortLevel, Panel, PanelRequest, PermissionMode, ReplyButton } from '../protocol.ts';
 import { AGENT_MESSAGE_PREFIX, ErrorCode, RpcError } from '../protocol.ts';
+import { strictest } from './outside.ts';
 import { isDirectory } from '../fsutil.ts';
 import { projectPanels } from '../patches.ts';
 import { findPool } from '../pools.ts';
@@ -155,7 +156,7 @@ export const buttonsPart = {
     }
     // The words are the agent's, so they say so, as send_message's do.
     const from = `${AGENT_MESSAGE_PREFIX}"${st.rec.title}" (${st.rec.id.slice(0, 8)})]\n\n`;
-    const outside = button.outside ?? st.rec.outside?.source;
+    const outside = strictest(button.outside, st.rec.outside?.source);
     let next: ReplyButton;
     try {
       if (button.start) {

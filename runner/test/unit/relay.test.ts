@@ -691,6 +691,28 @@ test("an agent's message to another runner's thread goes as an agent's, with its
   assert.equal(old.calls.length, 0);
 });
 
+// The backend refuses this mark for a runner that would drop it (convex/relay.ts,
+// API 203). One from before that would pass it on, and a runner whose email
+// switch is off would then work on it freely.
+test('what an agent outside Threadbear holds back goes to another runner only through a backend that checks that runner keeps it', async () => {
+  const old = harness({ apiVersion: 202 });
+  const send = (h: typeof old, more: Record<string, unknown>) => h.relay.call(T, 'threads.send', { threadId: T, text: 'x', outside: 'mcp', ...more });
+  // One let through waits for an answer nobody gives here, so it fails rather than hangs.
+  const refused = (asked: Promise<unknown>) => Promise.race([asked, new Promise((ok) => setTimeout(ok, 500))]);
+  for (const more of [{ notOwner: true }, { origin: 'runner' }]) await assert.rejects(refused(send(old, more)), /backend is updated/);
+  const cloud = { id: '00000000-0000-4000-8000-000000000001', messageId: 'm1', outside: 'mcp' };
+  for (const made of [old.relay.create('mac-mini', { text: 'brief', outside: 'mcp' }), old.relay.create('mac-mini', { text: 'brief', outside: 'email' }, undefined, { cloud }), old.relay.create('mac-mini', { text: 'brief' }, undefined, { cloud })]) {
+    await assert.rejects(refused(made), (e: Error & { notSent?: boolean }) => /backend is updated/.test(e.message) && e.notSent === true);
+  }
+  assert.equal(old.calls.length, 0);
+  const now = harness({ apiVersion: 203 });
+  const sent = send(now, { notOwner: true });
+  await new Promise((r) => setImmediate(r));
+  now.subs.get('relay:commandState')![0]!.onUpdate({ state: 'taken' });
+  await sent;
+  assert.deepEqual(now.calls.at(-1)!.args.args, { text: 'x', by: 'agent', outside: 'mcp' });
+});
+
 // 10 Dec 2026: a thread an agent started on another runner arrived there as
 // one the user started. The command says a thread asked, and which: that
 // runner can't tell from the words (the gate's startedBy for a key,

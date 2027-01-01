@@ -143,6 +143,35 @@ test('an engine that stops answering is ended and started again', async () => {
   }
 });
 
+// Nothing's asked of one with no reads, so its silence only counts from when it gets one.
+test("a process that sat with nothing to do isn't taken for one that hung, and one that did hang is", async (t) => {
+  const dir = tmpDir('engine-reused');
+  const child = path.join(dir, 'src', 'child.mjs');
+  fs.mkdirSync(path.dirname(child), { recursive: true });
+  // Slower to answer than the watch is to look at it, and never answers `hang`.
+  fs.writeFileSync(child, `process.stdin.on('data', (d) => { for (const l of String(d).split('\\n').filter(Boolean)) { const m = JSON.parse(l); if (m.t === 'read' && m.script !== 'hang') setTimeout(() => console.log(JSON.stringify({ t: 'done', id: m.id, ok: true, value: '1' })), m.script === 'slow' ? 1500 : 0); } })`);
+  const real = Date.now;
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
+  const e = new PluginEngine({ child, silentMs: 60_000, readMs: 90_000 });
+  const go = (script: string) => e.read({ owner: 'a@1', script, ctx: {}, host: refuse });
+  try {
+    await go('quick');
+    const [pid] = e.pids;
+    ahead += 120_000;
+    assert.equal((await go('slow')).value, 1);
+    assert.deepEqual(e.pids, [pid]);
+    // A new read buys no time for one it already isn't answering.
+    const hung = go('hang');
+    ahead += 120_000;
+    const [a, b] = await Promise.allSettled([hung, go('slow')]);
+    for (const r of [a, b]) assert.match(String((r as PromiseRejectedResult).reason), /stopped the engine from answering/);
+    assert.deepEqual(e.pids, []);
+  } finally {
+    e.stop();
+  }
+});
+
 // The second wall, for a script that got out of the first: the process
 // itself has no files, programs or network.
 test('the process has no files, programs or network of its own', old, () => {

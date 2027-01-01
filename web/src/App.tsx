@@ -40,6 +40,7 @@ import { busy, Lists, ResizeHandle, type Row, useSidebarWidth } from './sidebar'
 import { Pop } from './menu';
 import { TaskWorkspace } from './task-workspace';
 import { Rail } from './rail';
+import { ConnectPage } from './connect';
 // Loaded only when it's opened: the viewer's diagrams are most of its size.
 const MachinesPage = lazy(() => import('./machines'));
 // The design review board, loaded when one is opened.
@@ -61,7 +62,7 @@ export function App() {
   const route = useRoute();
   // A shared thread is for anyone, signed in or not.
   if (route.page === 'share') return <SharePage key={route.slug} slug={route.slug} token={token} />;
-  if (!token) return <SignIn />;
+  if (!token) return <SignIn connecting={route.page === 'connect'} />;
   // The backend's state machines: a page of its own, the viewer filling it.
   if (route.page === 'machines')
     return (
@@ -69,6 +70,14 @@ export function App() {
         <Suspense fallback={<main className="signin"><p>Loading the machines…</p></main>}>
           <MachinesPage token={token} />
         </Suspense>
+      </Catch>
+    );
+  // An outside agent asking to connect, or the list of those connected: a
+  // page of its own, so the question isn't beside a thread's words.
+  if (route.page === 'connect')
+    return (
+      <Catch key={token}>
+        <ConnectPage token={token} />
       </Catch>
     );
   // Keyed on the token so a fresh sign-in clears an earlier auth error.
@@ -85,7 +94,7 @@ export function App() {
 
 // ------------------------------------------------------------ sign-in
 
-function SignIn({ expired }: { expired?: boolean }) {
+function SignIn({ expired, connecting }: { expired?: boolean; connecting?: boolean }) {
   const signingIn = useSigningIn();
   const note = useSignInNote();
   if (signingIn) {
@@ -103,6 +112,7 @@ function SignIn({ expired }: { expired?: boolean }) {
       <h1>Threadbear</h1>
       {note ? <p>{note}</p> : null}
       <p>{expired ? 'This browser’s sign-in has expired or been revoked.' : 'This browser isn’t signed in yet.'}</p>
+      {connecting ? <p>To connect an agent to Threadbear, sign in to Threadbear in this browser first. Then start connecting again from the agent.</p> : null}
       <p className="signin-actions">
         <a className="btn primary" href="threadbear://sign-in">
           Sign in with Threadbear

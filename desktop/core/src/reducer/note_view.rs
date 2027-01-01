@@ -1103,10 +1103,13 @@ fn outside(t: &str) -> Option<NoteView> {
     use NoteKind::Outside;
     use NoteTone::Info;
     if t.starts_with("An email started this, so")
+        || t.starts_with("An agent outside Threadbear started this, so")
         || t.starts_with("Something from outside started this, so")
     {
         let what = if t.starts_with("An email") {
             "Held after an email"
+        } else if t.starts_with("An agent") {
+            "Held after an outside agent"
         } else {
             "Held after outside content"
         };

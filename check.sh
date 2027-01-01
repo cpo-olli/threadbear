@@ -980,13 +980,13 @@ if [ "$RUNNER_ONLY" = 0 ]; then
   else
     skip "unused exports" "no code changed"
   fi
-  # The public site (site/) makes its docs pages from docs/guide.md (and the
+  # The public site (site/) makes its docs pages from docs/guide (and the
   # experiments list from docs/experiments.md), and its build refuses some
   # guide content: a section with no icon in site/docs-icons.json, a link
-  # that isn't #slug or https://. Twice on 13 Nov a guide change landed that
+  # that isn't slug.md or https://. Twice on 13 Nov a guide change landed that
   # it refused, and only the next deploy found out. Plain node, no packages
   # and no git (--check), well under a second.
-  if needed '^site/|^docs/(guide|experiments)\.md$'; then
+  if needed '^site/|^docs/guide/|^docs/(guide|experiments)\.md$'; then
     step "site build" "$ROOT/site" node scripts/build.mjs --check
   else
     skip "site build" "nothing the site reads changed"

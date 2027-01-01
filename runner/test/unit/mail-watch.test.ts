@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeAccounts, makeHarness, tmpDir, withCodex } from '../helpers/fakes.ts';
-import { PATIENCE_MS } from '../helpers/patience.ts';
+import { PATIENCE_MS, patiently } from '../helpers/patience.ts';
 import type { Logger } from '../../src/log.ts';
 import { SessionNotFoundError } from '../../src/adapters/types.ts';
 import type { ModelResult } from '../../src/models/index.ts';
@@ -2485,6 +2485,21 @@ test('mailWatch doorbell: the real process rings on each line, and stopping it e
   assert.equal(ended, '', 'a stop it asked for is not reported as ending');
   const quick = await new Promise<string>((resolve) => spawnBell('echo oops >&2; exit 3', {}, { ring() {}, ended: resolve }, dir));
   assert.match(quick, /exited 3: oops/);
+});
+
+test('mailWatch doorbell: one that ends by itself says why, and what it left running is stopped, asked or not', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = tmpDir();
+  const pidFile = path.join(dir, 'pid');
+  const alive = () => { try { process.kill(Number(fs.readFileSync(pidFile, 'utf8').trim()), 0); return true; } catch { return false; } };
+  t.after(() => { if (alive()) process.kill(Number(fs.readFileSync(pidFile, 'utf8').trim()), 'SIGKILL'); });
+  // The second ignores being asked; the third has a lot to say about it.
+  for (const left of ['exec sleep 300', `trap "" TERM; exec sleep 300`, `trap "printf 'a\\nb\\nc\\nd\\n' >&2; exit" TERM; while :; do sleep 0.1; done`]) {
+    fs.rmSync(pidFile, { force: true });
+    const why = await new Promise<string>((resolve) => spawnBell(`(${left}) & echo $! > "${pidFile}"; sleep 0.2; echo oops >&2; exit 4`, {}, { ring() {}, ended: resolve }, dir));
+    assert.match(why, /exited 4: oops/);
+    await patiently(() => !alive());
+    assert.ok(!alive(), left);
+  }
 });
 
 // Mike, 11 Dec 2026: "I'd rather it just be full access. We can make it a

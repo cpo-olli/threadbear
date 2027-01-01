@@ -482,7 +482,7 @@ private fun FoldedMessageLine(m: PhoneMessage, open: () -> Unit) {
             Icon(Line.CornerDownRight, null, Modifier.size(14.dp), tint = signals.faint)
             Spacer(Modifier.width(6.dp))
             Text(
-                header.title.ifEmpty { header.threadId }, style = style, color = signals.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                header.connected?.let { "$it, outside Threadbear" } ?: header.title.ifEmpty { header.threadId }, style = style, color = signals.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = most).clip(RoundedCornerShape(5.dp)).background(signals.accent.copy(alpha = 0.16f)).padding(horizontal = 5.dp),
             )
             if (gist.isNotEmpty()) {
@@ -504,6 +504,7 @@ private fun FoldedMessageLine(m: PhoneMessage, open: () -> Unit) {
 @Composable
 private fun AgentMessageCard(header: AgentHeader, seq: Int, fold: (() -> Unit)?) {
     val from = header.movedTo?.let { "Left by this thread's agent when it moved to ${abbreviate(it)}" }
+        ?: header.connected?.let { "From $it, an agent outside Threadbear" }
         ?: "From the agent in ${header.title.ifEmpty { header.threadId }}"
     MessageCard(if (header.movedTo == null) Line.CornerDownRight else Line.Folder, from, header.body, seq, fold)
 }

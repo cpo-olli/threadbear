@@ -183,6 +183,8 @@ export const dropDevices = internalMutation({
       await ctx.scheduler.runAfter(0, internal.sync.dropSenderCommands, { tokenId });
       // Its hosted pages' tickets and owner tokens (artifacts.ts, Daybreak 247).
       await ctx.scheduler.runAfter(0, internal.artifacts.dropSignInViews, { tokenId });
+      // The agents outside Threadbear it let in (outsideAgents.ts).
+      await ctx.scheduler.runAfter(0, internal.outsideAgents.dropConnections, { tokenId });
     }
     return null;
   },

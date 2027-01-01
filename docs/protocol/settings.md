@@ -695,7 +695,7 @@ older clients omitting it preserve choices. Usage-pool heartbeats send the map f
 explicit edits against older backends are refused with an update message. Older runners ignore the field.
 Failover tries the same provider (main, then backup), other main providers, then backup providers in pool order;
 reset-based selection within each tier stays unchanged. Unhinted new threads prefer main providers; explicit choices may use backups.
-See the [Usage display](../guide.md#accounts) for the desktop fill and tooltip.
+See the [Usage display](../guide/accounts.md) for the desktop fill and tooltip.
 
 A pool is a named, ordered list of logins, of any provider. Mike picks a
 pool and a model; the runner picks which login runs each turn, and moves a

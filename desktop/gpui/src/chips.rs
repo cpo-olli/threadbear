@@ -1491,7 +1491,18 @@ impl ThreadPane {
                 ))
                 .into_any_element();
         }
-        let line = line.child(symbol("arrow.turn.down.right")).child(
+        let line = line.child(symbol("arrow.turn.down.right"));
+        if let Some(name) = &header.connected {
+            return line
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("From {name}, an agent outside Threadbear")),
+                )
+                .into_any_element();
+        }
+        let line = line.child(
             div()
                 .flex_none()
                 .whitespace_nowrap()
@@ -1510,6 +1521,14 @@ impl ThreadPane {
         height: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // An agent outside Threadbear has no thread to open.
+        if let Some(name) = &header.connected {
+            return div()
+                .min_w_0()
+                .truncate()
+                .child(format!("{name}, outside Threadbear"))
+                .into_any_element();
+        }
         let name = if header.title.is_empty() {
             header.thread_id.clone()
         } else {
@@ -1577,7 +1596,7 @@ impl ThreadPane {
                     let mut chips = Vec::new();
                     if let Some(id) = index
                         .resolve(&header.thread_id)
-                        .filter(|_| header.moved_to.is_none())
+                        .filter(|_| header.moved_to.is_none() && header.connected.is_none())
                     {
                         chips.push((
                             if header.title.is_empty() {
